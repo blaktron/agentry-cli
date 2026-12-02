@@ -127,27 +127,37 @@ const (
 	reasonThreshold = proto.CompactionThreshold
 	reasonOverflow  = proto.CompactionOverflow
 	reasonRequest   = proto.CompactionRequest
+	reasonLoop      = proto.CompactionLoop
 )
 
 // The summary request, and the message a summary reaches the model in.
 const (
 	// summaryAsk is the instruction a summary request ends with.
 	summaryAsk = runtimeNote + "this conversation is about to be replaced by a summary of it, " +
-		"because it is close to the most the model can read at once. " +
+		"%s. " +
 		"Write that summary now, as your whole reply, and call no tool. " +
 		"Whoever carries on will have the summary and the tools and nothing else of this conversation, " +
 		"so the summary must hold everything needed to go on from here, and end with the next step to take, " +
 		"said so exactly that it can be taken without reading anything else first. " +
 		"If the conversation opens with an earlier summary, carry over what still matters from it."
+	// summaryWhySize and summaryWhyLoop are why, as summaryAsk says it.
+	// The second also asks the summary to name what was repeated, so
+	// whoever carries on does not make those calls again.
+	summaryWhySize = "because it is close to the most the model can read at once"
+	summaryWhyLoop = "because you have kept repeating calls that return nothing new, and a fresh start from a summary is the way out. " +
+		"Say in the summary which calls you were repeating and what they showed, so they are not made again"
 	// summaryLength says how long the summary may be; its argument is a
 	// number of words.
 	summaryLength = " Make it as short as it can be while it holds all of that, at most about %d words."
 	// summaryShort is added when an earlier attempt ran to the output limit.
 	summaryShort = " Keep it short: the last summary was cut off at the output limit and could not be used."
-	// summaryOpen and summaryClose stand before and after a stored summary.
-	summaryOpen = runtimeNote + "the conversation up to this point was replaced by this summary of it, " +
-		"to stay inside what the model can read at once.\n\n"
-	summaryClose = "\n\nCarry on with the task from where the summary says you are."
+	// summaryHead opens every stored summary; summaryOpen and summaryClose
+	// stand before and after one.
+	summaryHead = runtimeNote + "the conversation up to this point was replaced by this summary of it, "
+	summaryOpen = summaryHead + "to stay inside what the model can read at once.\n\n"
+	// summaryOpenLoop stands before one made for repeated calls.
+	summaryOpenLoop = summaryHead + "to make a fresh start after calls were repeated to no effect.\n\n"
+	summaryClose    = "\n\nCarry on with the task from where the summary says you are."
 	// omitted opens a summary request that leaves out the oldest part of
 	// the conversation.
 	omitted = "[The earlier part of the conversation is left out of this request.]"
@@ -304,7 +314,11 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 	var summary string
 	short := false
 	for level := first; level <= summaryLevels && summary == ""; level++ {
-		ask := summaryAsk + fmt.Sprintf(summaryLength, summaryWords(h.summaryBudget()))
+		why := summaryWhySize
+		if reason == reasonLoop {
+			why = summaryWhyLoop
+		}
+		ask := fmt.Sprintf(summaryAsk, why) + fmt.Sprintf(summaryLength, summaryWords(h.summaryBudget()))
 		if c := h.cfg.Compaction; c != nil && c.Checkpoint != "" {
 			ask += " " + c.Checkpoint
 		}
@@ -354,6 +368,9 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 	}
 
 	stored := summaryOpen + summary
+	if reason == reasonLoop {
+		stored = summaryOpenLoop + summary
+	}
 	if c := h.cfg.Compaction; c != nil && c.Notes != "" {
 		stored += "\n\nYour notes are in " + c.Notes + ": read that file before anything else, then go on from where it says you are, and keep it up to date."
 	}
@@ -396,7 +413,13 @@ func (h *Harness) learn(err error, refused []llm.Message) {
 // beside its summary: an eighth of the window, or a small fixed size when
 // the window is not known.
 func (h *Harness) keepBudget() int {
-	if w := h.window(); w > 0 {
+	w := h.window()
+	// A conversation summarised at a size of its own is held to that size,
+	// so what is kept is a share of it and not of a far larger window.
+	if c := h.cfg.Compaction; c != nil && c.MaxTokens > 0 && (w <= 0 || int64(c.MaxTokens) < w) {
+		w = int64(c.MaxTokens)
+	}
+	if w > 0 {
 		return int(float64(w) * h.rate() / 8)
 	}
 	return 16 << 10
@@ -491,7 +514,7 @@ func summaryInput(msgs []llm.Message, level int) []llm.Message {
 		return out
 	}
 	head := llm.Message{Role: llm.User, Parts: []llm.Part{{Kind: llm.Text, Text: omitted}}}
-	if first := out[0]; first.Role == llm.User && len(first.Parts) > 0 && strings.HasPrefix(first.Parts[0].Text, summaryOpen) {
+	if first := out[0]; first.Role == llm.User && len(first.Parts) > 0 && strings.HasPrefix(first.Parts[0].Text, summaryHead) {
 		head.Parts = []llm.Part{first.Parts[0], head.Parts[0]}
 	}
 	return append([]llm.Message{head}, out[from:]...)

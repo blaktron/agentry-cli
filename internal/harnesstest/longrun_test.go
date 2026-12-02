@@ -323,7 +323,7 @@ func TestARepeatedCallIsAnsweredWithAMessageAfterItsResults(t *testing.T) {
 	if m.Role != "user" || len(m.Results) != 1 || m.Results[0].CallID != "c3" {
 		t.Fatalf("the fourth request ends with %+v", m)
 	}
-	if !strings.HasPrefix(m.Text, runtimeNote+"you have made the same call to fs_read, with the same arguments, 3 times in a row.") || strings.Contains(m.Text, "told this") {
+	if !strings.HasPrefix(m.Text, runtimeNote+"you have made the same call to fs_read, with the same arguments and the same result, 3 times in a row.") || strings.Contains(m.Text, "told this") {
 		t.Errorf("the message: %s", m.Text)
 	}
 	if strings.Contains(m.Text, marker) {
@@ -382,7 +382,7 @@ func TestARepeatedSequenceOfCallsAndACallToNoTool(t *testing.T) {
 	g := newGateway(t, "fs_read", "fs_write")
 	_, events, _ := run(t, model, g, runOpts{configEdit: set("loop", map[string]any{"repeats": 3, "cycleRepeats": 2, "maxPeriod": 4})})
 	reqs := model.Requests()
-	if m := lastMessage(t, reqs[4]); !strings.HasPrefix(m.Text, runtimeNote+"you have made the same 2 calls (fs_read and fs_write), with the same arguments, 2 times in a row.") {
+	if m := lastMessage(t, reqs[4]); !strings.HasPrefix(m.Text, runtimeNote+"you have made the same 2 calls (fs_read and fs_write), with the same arguments and the same results, 2 times in a row.") {
 		t.Errorf("after the sequence: %s", m.Text)
 	}
 	// A name the model made up is its own text, and is not repeated to it
@@ -393,6 +393,256 @@ func TestARepeatedSequenceOfCallsAndACallToNoTool(t *testing.T) {
 	}
 	if w := warnings(events, proto.WarnLoopNudge); len(w) != 2 || w[1].Tool != "a tool" {
 		t.Errorf("warnings: %+v", w)
+	}
+}
+
+func TestACallWhoseResultChangesIsNeverARepeat(t *testing.T) {
+	poll := func(id string) scriptedmodel.Step { return asks(id, "job_status", `{"id":7}`) }
+	model := scriptedmodel.New(t, poll("c1"), poll("c2"), poll("c3"), poll("c4"), poll("c5"), poll("c6"), scriptedmodel.Text("Done."))
+	g := newGateway(t, "job_status")
+	n := 0
+	g.call = func(context.Context, string, json.RawMessage) (string, string) {
+		n++
+		return textResult(fmt.Sprintf("%d%% done", n*10)), ""
+	}
+	code, events, stderr := run(t, model, g, runOpts{configEdit: set("loop", map[string]any{"repeats": 3, "window": 4, "stale": 3, "escalateAfter": 1})})
+	if code != harness.ExitAnswered {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if w := warnings(events, proto.WarnLoopNudge); len(w) != 0 {
+		t.Errorf("a call whose result changed each time was answered as a repeat: %+v", w)
+	}
+}
+
+func TestCallsThatRepeatEarlierOnesInAnyOrderAreAnswered(t *testing.T) {
+	search := func(id string, q int) scriptedmodel.Step {
+		return asks(id, "search", fmt.Sprintf(`{"query":"needle-%d"}`, q))
+	}
+	// Five searches, then the same five again in another order: a
+	// sequence longer than any the watch looks for.
+	var steps []scriptedmodel.Step
+	for i, q := range []int{1, 2, 3, 4, 5, 3, 1, 5, 2, 4} {
+		steps = append(steps, search(fmt.Sprintf("c%d", i+1), q))
+	}
+	steps = append(steps, scriptedmodel.Text("Enough."))
+	model := scriptedmodel.New(t, steps...)
+	g := newGateway(t, "search")
+	code, events, stderr := run(t, model, g, runOpts{configEdit: set("loop", map[string]any{"repeats": 3, "cycleRepeats": 3, "maxPeriod": 4, "window": 6, "stale": 4})})
+	if code != harness.ExitAnswered {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	reqs := model.Requests()
+	// The fourth repeat is the ninth call; the request after it ends with
+	// its result and the runtime's words.
+	m := lastMessage(t, reqs[9])
+	if len(m.Results) != 1 || m.Results[0].CallID != "c9" ||
+		!strings.HasPrefix(m.Text, runtimeNote+"4 of your last 6 calls (search) repeated calls you had already made in this conversation, with the same arguments, and returned the same results.") {
+		t.Errorf("the request after the ninth call ends with: %+v", m)
+	}
+	if strings.Contains(m.Text, "needle") {
+		t.Errorf("the message repeats the calls' arguments: %s", m.Text)
+	}
+	for i := 1; i < 9; i++ {
+		if m := lastMessage(t, reqs[i]); strings.Contains(m.Text, runtimeNote) {
+			t.Errorf("request %d ends with the runtime's message: %s", i+1, m.Text)
+		}
+	}
+	if w := warnings(events, proto.WarnLoopNudge); len(w) != 1 || w[0].Tool != "search" || w[0].Count != 4 || strings.Contains(w[0].Text, "needle") {
+		t.Errorf("warnings: %+v", w)
+	}
+}
+
+func TestRepeatingGoesFromAMessageToASummaryToTheEndOfTheTurn(t *testing.T) {
+	same := func(id string) scriptedmodel.Step { return asks(id, "fs_read", `{"path":"a.txt"}`) }
+	model := scriptedmodel.New(t,
+		same("c1"), same("c2"), // a message
+		same("c3"), same("c4"), // a summary
+		scriptedmodel.Text("SUMMARY: a.txt was read over and over and holds only ok. Next: write the answer."),
+		same("c5"), same("c6"), // a message, the last
+		same("c7"), same("c8"), // the end
+	)
+	g := newGateway(t, "fs_read")
+	dir := t.TempDir()
+	loop := set("loop", map[string]any{"repeats": 2, "escalateAfter": 1, "summaries": 1})
+	code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: both(compaction(1_000_000), loop)})
+	if code != harness.ExitIncomplete {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	reqs := model.Requests()
+	if len(reqs) != 9 {
+		t.Fatalf("%d requests, want 9", len(reqs))
+	}
+	if m := lastMessage(t, reqs[2]); !strings.Contains(m.Text, "2 times in a row") || strings.Contains(m.Text, "last time") {
+		t.Errorf("the first message: %s", m.Text)
+	}
+
+	// The second streak is answered with a summary request: the
+	// conversation as it stands, the reason why, and what to say of it.
+	if err := scriptedmodel.PrefixOf(reqs[3], reqs[4]); err != nil {
+		t.Errorf("the summary request does not continue the conversation: %v", err)
+	}
+	ask := lastMessage(t, reqs[4])
+	if !strings.Contains(ask.Text, "because you have kept repeating calls that return nothing new") ||
+		!strings.Contains(ask.Text, "Say in the summary which calls you were repeating") || !strings.Contains(ask.Text, "call no tool") {
+		t.Errorf("the summary request ends with: %s", ask.Text)
+	}
+
+	// The next request opens with the summary and ends with why it was
+	// made; nothing of the repeated calls is left but the last reply's.
+	after := reqs[5]
+	first := after.Messages[0]
+	if !strings.HasPrefix(first.Text, runtimeNote+"the conversation up to this point was replaced by this summary of it, to make a fresh start after calls were repeated to no effect.") ||
+		!strings.Contains(first.Text, "SUMMARY: a.txt was read over and over") {
+		t.Errorf("the request after the summary opens with: %s", first.Text)
+	}
+	if m := lastMessage(t, after); !strings.Contains(m.Text, runtimeNote+"the conversation was replaced by the summary above because you kept repeating calls (fs_read)") {
+		t.Errorf("the request after the summary ends with: %s", m.Text)
+	}
+	if len(after.Messages) >= len(reqs[3].Messages) {
+		t.Errorf("the request after the summary holds %d messages, the one before it %d", len(after.Messages), len(reqs[3].Messages))
+	}
+
+	// The calls made before the summary are new to a model that no longer
+	// has their results, and the streak after it is answered with the last
+	// message.
+	if m := lastMessage(t, reqs[6]); strings.Contains(m.Text, "times in a row") {
+		t.Errorf("the first call after the summary was a streak: %s", m.Text)
+	}
+	if m := lastMessage(t, reqs[7]); !strings.Contains(m.Text, "2 times in a row") || !strings.HasSuffix(m.Text, "if the repeating goes on, the turn is ended as it stands.") {
+		t.Errorf("the last message: %s", m.Text)
+	}
+
+	// The streak after that ends the turn, and says why.
+	if n := len(g.called()); n != 8 {
+		t.Errorf("%d calls were run, want 8", n)
+	}
+	var failure, end *proto.Event
+	for i := range events {
+		switch events[i].Type {
+		case proto.TypeError:
+			failure = &events[i]
+		case proto.TypeTurnEnd:
+			end = &events[i]
+		}
+	}
+	if failure == nil || failure.Class != proto.ClassLoop || !strings.HasPrefix(failure.Text, "loop detected: the model kept repeating calls (fs_read)") {
+		t.Errorf("the error: %+v", failure)
+	}
+	if end == nil || end.Reason != proto.EndLoop {
+		t.Errorf("the turn's end: %+v", end)
+	}
+	if w := warnings(events, proto.WarnLoopNudge); len(w) != 2 {
+		t.Errorf("loop warnings: %+v", w)
+	}
+	if w := warnings(events, proto.WarnCompaction); len(w) != 1 || w[0].Reason != proto.CompactionLoop {
+		t.Errorf("compaction warnings: %+v", w)
+	}
+
+	// A process that carries the conversation on counts the summary it
+	// opens with: one message, then the end.
+	again := scriptedmodel.New(t, same("d1"), same("d2"), same("d3"), same("d4"))
+	code, events, stderr = run(t, again, g, runOpts{dir: dir, configEdit: both(compaction(1_000_000), loop)})
+	if code != harness.ExitIncomplete {
+		t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+	}
+	if w := warnings(events, proto.WarnCompaction); len(w) != 0 {
+		t.Errorf("a second summary was made for repeated calls: %+v", w)
+	}
+	if w := warnings(events, proto.WarnLoopNudge); len(w) != 1 || len(again.Requests()) != 4 {
+		t.Errorf("carried on: %d requests, loop warnings %+v", len(again.Requests()), w)
+	}
+}
+
+func TestRepeatingWithNoSummaryToBeHadEndsTheTurnAllTheSame(t *testing.T) {
+	same := func(id string) scriptedmodel.Step { return asks(id, "fs_read", `{"path":"a.txt"}`) }
+	model := scriptedmodel.New(t, same("c1"), same("c2"), same("c3"), same("c4"), same("c5"), same("c6"), same("c7"), same("c8"))
+	g := newGateway(t, "fs_read")
+	// No compaction block: the harness makes no summary.
+	code, events, stderr := run(t, model, g, runOpts{configEdit: set("loop", map[string]any{"repeats": 2, "escalateAfter": 1, "summaries": 1})})
+	if code != harness.ExitIncomplete {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if w := warnings(events, proto.WarnLoopNudge); len(w) != 3 || len(model.Requests()) != 8 {
+		t.Errorf("%d requests, loop warnings %+v", len(model.Requests()), w)
+	}
+}
+
+func TestCallAfterCallInSilenceIsAnsweredAndNeverEndsTheTurn(t *testing.T) {
+	// Each call is new, so nothing repeats.
+	n := 0
+	silent := func() scriptedmodel.Step {
+		n++
+		return asks(fmt.Sprintf("c%d", n), "search", fmt.Sprintf(`{"query":"needle-%d"}`, n))
+	}
+	spoken := func() scriptedmodel.Step {
+		n++
+		return asks(fmt.Sprintf("c%d", n), "search", fmt.Sprintf(`{"query":"needle-%d"}`, n)).WithReasoning("Looking further.")
+	}
+	model := scriptedmodel.New(t,
+		// Silence before the model has written a word is its manner.
+		silent(), silent(), silent(), silent(),
+		spoken(),
+		silent(), silent(), silent(), // a message
+		silent(), silent(), silent(), // a summary
+		scriptedmodel.Text("SUMMARY: nine searches found nothing. Next: write the answer."),
+		silent(), silent(), silent(), // a message
+		silent(), silent(), silent(), // a message again: silence ends no turn
+		scriptedmodel.Text("Nothing was found."),
+	)
+	g := newGateway(t, "search")
+	loop := set("loop", map[string]any{"repeats": 3, "quiet": 3, "escalateAfter": 1, "summaries": 1})
+	code, events, stderr := run(t, model, g, runOpts{configEdit: both(compaction(1_000_000), loop)})
+	if code != harness.ExitAnswered {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	reqs := model.Requests()
+	for i := 1; i <= 7; i++ {
+		if m := lastMessage(t, reqs[i]); strings.Contains(m.Text, runtimeNote) {
+			t.Errorf("request %d ends with the runtime's message: %s", i+1, m.Text)
+		}
+	}
+	if m := lastMessage(t, reqs[8]); !strings.HasPrefix(m.Text, runtimeNote+"you have made 3 calls in a row without a word about what they showed or what you are looking for.") || strings.Contains(m.Text, "needle") {
+		t.Errorf("the first message: %s", m.Text)
+	}
+	if ask := lastMessage(t, reqs[11]); !strings.Contains(ask.Text, "this conversation is about to be replaced by a summary of it") {
+		t.Errorf("the request after three more silent calls: %s", ask.Text)
+	}
+	if m := lastMessage(t, reqs[12]); !strings.Contains(m.Text, "because you kept making call after call without taking stock of what they showed") {
+		t.Errorf("the request after the summary ends with: %s", m.Text)
+	}
+	w := warnings(events, proto.WarnLoopNudge)
+	if len(w) != 3 || w[0].Reason != proto.NudgeQuiet || w[0].Count != 3 || w[0].Tool != "" {
+		t.Errorf("loop warnings: %+v", w)
+	}
+	if c := warnings(events, proto.WarnCompaction); len(c) != 1 || c[0].Reason != proto.CompactionLoop {
+		t.Errorf("compaction warnings: %+v", c)
+	}
+}
+
+func TestAConversationIsSummarisedAtASizeOfItsOwnInALargeWindow(t *testing.T) {
+	model := scriptedmodel.New(t,
+		asks("c1", "fs_read", `{"path":"big.txt"}`).WithUsage(scriptedmodel.Usage{Input: 300, Output: 20}),
+		scriptedmodel.Text("SUMMARY: big.txt was read and holds only x.").WithUsage(scriptedmodel.Usage{Input: 760, Output: 40}),
+		scriptedmodel.Text("It holds only x.").WithUsage(scriptedmodel.Usage{Input: 120, Output: 8}),
+	)
+	g := newGateway(t, "fs_read")
+	g.call = func(context.Context, string, json.RawMessage) (string, string) {
+		return textResult(strings.Repeat("x", 1400)), ""
+	}
+	// A window the conversation is nowhere near, and a size of 500 tokens.
+	ceiling := func(c map[string]any) { c["compaction"].(map[string]any)["maxTokens"] = 500 }
+	code, events, stderr := run(t, model, g, runOpts{configEdit: both(compaction(1_000_000), ceiling)})
+	if code != harness.ExitAnswered {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if w := warnings(events, proto.WarnCompaction); len(w) != 1 || w[0].Reason != proto.CompactionThreshold {
+		t.Fatalf("compaction warnings: %+v", w)
+	}
+	// What is kept beside the summary is a share of that size and not of
+	// the window: the 1,400-byte result is not.
+	after := model.Requests()[2]
+	if len(after.Messages) != 1 || !strings.Contains(after.Messages[0].Text, "SUMMARY: big.txt was read") {
+		t.Errorf("the request after the summary: %+v", after.Messages)
 	}
 }
 

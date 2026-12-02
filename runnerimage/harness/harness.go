@@ -112,6 +112,8 @@ type Harness struct {
 	// stopped in it.
 	turn context.Context
 	said strings.Builder
+	// lastResult is the newest call's result as the model was sent it.
+	lastResult string
 }
 
 // New makes a harness that writes its events to out.
@@ -290,6 +292,16 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 		return h.endFailed(proto.ClassHarness, err)
 	}
 	var watch loopWatch
+	// told counts the streaks of repeated calls answered with a message
+	// since the turn began or the last summary made for one, and
+	// summaries the summaries made for one that the conversation rests on.
+	told, summaries := 0, h.loopSummaries()
+	// warned says the model has been told the next streak of repeated
+	// calls ends the turn. No turn is ended for one before that.
+	warned := false
+	// quiet counts the calls made since the model last wrote a word of
+	// reasoning or text, and spoke says it has written some this turn.
+	quiet, spoke := 0, false
 	// recoveries counts this turn's replies taken out as cut off.
 	// shortened says the request about to be sent is the one a refusal as
 	// too long was answered with a summary for: a second refusal ends the
@@ -313,6 +325,9 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 				h.compactPast = size + size/10
 			case err != nil:
 				return h.endModelError(err)
+			default:
+				// The results of the calls made so far are gone.
+				watch.forget()
 			}
 		}
 		msgs := h.log.Messages()
@@ -338,6 +353,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 				return h.endModelError(cerr)
 			}
 			shortened = true
+			watch.forget()
 			step--
 			continue
 		}
@@ -352,6 +368,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 
 		var calls []llm.Part
 		var answer strings.Builder
+		worded := false
 		for _, p := range reply.Parts {
 			switch p.Kind {
 			case llm.Call:
@@ -359,6 +376,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			case llm.Text:
 				answer.WriteString(p.Text)
 			}
+			worded = worded || (p.Kind == llm.Text || p.Kind == llm.Reasoning) && strings.TrimSpace(p.Text) != ""
 		}
 
 		// A reply the output limit cut off is taken out of what the model
@@ -419,8 +437,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			}
 			continue
 		}
-		var round []string
-		times := 0
+		var found streak
 		for _, c := range calls {
 			if ctx.Err() != nil {
 				// Stopped between two calls: the rest are not made.
@@ -432,18 +449,59 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 				}
 				return h.endFailed(proto.ClassHarness, err)
 			}
-			watch.add(h.display(c.Name), c.Arguments)
+			watch.add(h.cfg.Loop, h.display(c.Name), c.Arguments, h.lastResult)
 			// Looked for after every call, so a streak inside one reply's
 			// calls is seen even when a later call of the reply ends it.
-			if r, n := watch.repeating(h.cfg.Loop); n > 0 {
-				round, times = r, n
+			if s := watch.repeating(h.cfg.Loop); s.found() {
+				found = s
 				watch.reset()
 			}
 		}
-		// The message follows the results of all the reply's calls.
-		if times > 0 {
-			if err := h.nudge(round, times); err != nil {
-				return h.endFailed(proto.ClassHarness, err)
+		// The calls of a reply that holds a word were made with it.
+		if worded {
+			quiet, spoke = 0, true
+		} else {
+			quiet += len(calls)
+		}
+		if l := h.cfg.Loop; !found.found() && l != nil && l.Quiet > 0 && spoke && quiet >= l.Quiet {
+			found = streak{quiet: quiet}
+		}
+		// A streak is answered after the results of all the reply's calls:
+		// with a message; after enough of those, with a summary in place of
+		// the conversation; and, once that has been done, by ending the
+		// turn.
+		if found.found() {
+			quiet = 0
+			escalate := h.cfg.Loop.EscalateAfter > 0 && told >= h.cfg.Loop.EscalateAfter
+			spent := summaries >= h.cfg.Loop.Summaries
+			switch {
+			// Only calls that repeat end a turn, and only once the model
+			// has been told they will: a model that works in silence may
+			// still be working.
+			case escalate && spent && found.repeats() && warned:
+				return h.endLoop(found), nil
+			case escalate && !spent:
+				summaries++
+				told, warned = 0, false
+				switch err := h.summariseLoop(ctx, found); {
+				case errors.Is(err, errNoSummary):
+					// No summary could be had, so the model is told once
+					// more in its place.
+					if err := h.nudge(found, false); err != nil {
+						return h.endFailed(proto.ClassHarness, err)
+					}
+				case err != nil:
+					return h.endModelError(err)
+				default:
+					watch.forget()
+				}
+			default:
+				told++
+				last := found.repeats() && h.cfg.Loop.EscalateAfter > 0 && told >= h.cfg.Loop.EscalateAfter && spent
+				warned = warned || last
+				if err := h.nudge(found, last); err != nil {
+					return h.endFailed(proto.ClassHarness, err)
+				}
 			}
 		}
 		// So does what the runner sent while they ran.
@@ -468,17 +526,27 @@ func (h *Harness) unanswered(text string) bool {
 	return false
 }
 
-// nearWindow reports whether the conversation has reached the share of the
-// model's window at which it is summarised, or leaves less of the window
-// than a summary of it needs, whichever comes first: a summary asked for
-// later than that would have no room to be written in.
+// nearWindow reports whether the conversation has reached the size at which
+// it is summarised: the configured share of the model's window, or what
+// leaves less of the window than a summary of it needs (a summary asked for
+// later than that would have no room to be written in), or the configured
+// size in tokens, whichever comes first.
 func (h *Harness) nearWindow() bool {
 	c, w := h.cfg.Compaction, h.window()
-	if c == nil || w <= 0 {
+	if c == nil {
+		return false
+	}
+	at := float64(c.MaxTokens)
+	if w > 0 {
+		share := min(c.Threshold*float64(w), float64(w-int64(h.summaryBudget())-w/20))
+		if at <= 0 || share < at {
+			at = share
+		}
+	}
+	if at <= 0 {
 		return false
 	}
 	now := h.contextTokens()
-	at := min(c.Threshold*float64(w), float64(w-int64(h.summaryBudget())-w/20))
 	return float64(now) >= at && now > h.compactPast
 }
 
@@ -524,21 +592,70 @@ func (h *Harness) recoverCut(reply *llm.Response, n int) error {
 	return nil
 }
 
-// nudge tells the model, after the results of a repeated call, to reach its
-// goal another way. The turn goes on.
-func (h *Harness) nudge(round []string, times int) error {
+// nudge tells the model, after the results of a streak of repeated calls, to
+// reach its goal another way. The turn goes on. last says the next streak
+// ends the turn.
+func (h *Harness) nudge(s streak, last bool) error {
 	earlier := 0
 	for _, e := range h.log.Entries() {
 		if e.Kind == convo.KindUser && e.Note == convo.NoteNudge {
 			earlier++
 		}
 	}
-	if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteNudge, Text: nudgeText(round, times, earlier)}); err != nil {
+	if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteNudge, Text: nudgeText(s, earlier, last)}); err != nil {
 		return err
 	}
-	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnLoopNudge, Tool: round[0], Count: times,
-		Text: fmt.Sprintf("%d identical rounds of calls (%s) in a row; the model was told to reach its goal another way.", times, joinNames(round))})
+	if !s.repeats() {
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnLoopNudge, Count: s.quiet, Reason: proto.NudgeQuiet,
+			Text: fmt.Sprintf("%d calls in a row with no word of reasoning or text; the model was told to take stock.", s.quiet)})
+		return nil
+	}
+	names := s.names()
+	text := fmt.Sprintf("%d identical rounds of calls (%s) in a row; the model was told to reach its goal another way.", s.times, joinNames(names))
+	if len(s.round) == 0 {
+		text = fmt.Sprintf("%d of the last %d calls (%s) repeated earlier calls with the same results; the model was told to reach its goal another way.", s.times, s.window, joinNames(names))
+	}
+	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnLoopNudge, Tool: names[0], Count: s.times, Text: text})
 	return nil
+}
+
+// loopSummaries is how many summaries made for repeated calls the
+// conversation, as the model is sent it, rests on: one when it opens with
+// such a summary, which a turn or a process that carries the conversation on
+// counts as its own.
+func (h *Harness) loopSummaries() int {
+	entries := h.log.Entries()
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Kind == convo.KindCompaction {
+			if entries[i].Reason == reasonLoop {
+				return 1
+			}
+			break
+		}
+	}
+	return 0
+}
+
+// summariseLoop replaces the conversation with a summary of it because the
+// model kept repeating calls after it was told, and tells the model why
+// after the summary. errNoSummary says none could be had and the
+// conversation is as it was.
+func (h *Harness) summariseLoop(ctx context.Context, s streak) error {
+	if h.cfg.Compaction == nil {
+		return errNoSummary
+	}
+	if err := h.compact(ctx, reasonLoop, 0); err != nil {
+		return err
+	}
+	return h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteNudge, Text: loopSummaryNote(s)})
+}
+
+// endLoop ends a turn in which the model went on repeating calls after it
+// was told and after the conversation was summarised.
+func (h *Harness) endLoop(s streak) string {
+	h.fail(proto.ClassLoop, "loop detected: the model kept repeating calls ("+joinNames(s.names())+
+		") that returned nothing new, after it was told and after the conversation was replaced by a summary")
+	return h.end(proto.EndLoop, "")
 }
 
 // delta passes a piece of a streaming reply on as an event.
@@ -703,6 +820,7 @@ func (h *Harness) result(c llm.Part, r llm.Part) error {
 // resultEvent records a call's result and reports it.
 func (h *Harness) resultEvent(c llm.Part, r llm.Part, unchanged bool) error {
 	r = h.shape(c, r)
+	h.lastResult = r.Text
 	if err := h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Result: &r}); err != nil {
 		return err
 	}

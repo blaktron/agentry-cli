@@ -44,11 +44,38 @@ const (
 // What the harness does on a long run, as its configuration is given it.
 const (
 	// agentryHarnessRepeats is how many times in a row the same call is
-	// made before the model is told, and agentryHarnessCycleRepeats how
-	// many times the same sequence of two to agentryHarnessMaxPeriod calls.
-	agentryHarnessRepeats      = 5
+	// made, with the same result, before the model is told, and
+	// agentryHarnessCycleRepeats how many times the same sequence of two to
+	// agentryHarnessMaxPeriod calls.
+	agentryHarnessRepeats      = 3
 	agentryHarnessCycleRepeats = 3
 	agentryHarnessMaxPeriod    = 4
+	// The model is told, too, when agentryHarnessStale of its newest
+	// agentryHarnessWindow calls each repeated an earlier call of the turn
+	// with an unchanged result, whatever order they came in: a model that
+	// goes round a sequence longer than agentryHarnessMaxPeriod, or makes
+	// each call two or three times before the next, never makes a streak
+	// the first two rules see.
+	agentryHarnessWindow = 20
+	agentryHarnessStale  = 12
+	// After agentryHarnessEscalateAfter messages the next streak is
+	// answered with a summary in place of the conversation, which takes
+	// the repeated calls out of what the model reads; a turn has
+	// agentryHarnessLoopSummaries of those, and the streak that would be
+	// answered with one more ends the turn.
+	agentryHarnessEscalateAfter = 2
+	agentryHarnessLoopSummaries = 1
+	// On a server of the person's own, agentryHarnessOwnQuiet calls in a
+	// row with no word of reasoning or text are a streak too: a local
+	// model that stops reasoning mid-run goes on calling tools to no end,
+	// and one that is still working rarely makes so many in silence.
+	agentryHarnessOwnQuiet = 60
+	// agentryHarnessOwnCompactAt is the size, in tokens, at which a
+	// conversation on a server of the person's own is summarised when the
+	// share of the window comes later: a model served locally loses its
+	// reasoning in a conversation of some hundred thousand tokens long
+	// before a window of a million is near.
+	agentryHarnessOwnCompactAt = 160_000
 	// agentryHarnessLengthRecoveries is how many replies cut off at the
 	// output limit one turn goes on from.
 	agentryHarnessLengthRecoveries = 2
@@ -85,7 +112,11 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 	cfg.Results = &proto.Results{MaxBytes: int(PageBudget(AgentryHarnessAdapterName, in.Model).Bytes)}
 	// The person's own inputs reach the model unchanged.
 	cfg.Scrub = &proto.Scrub{Unchanged: append(slices.Clone(InputTools), in.UnchangedTools...)}
-	cfg.Loop = &proto.Loop{Repeats: agentryHarnessRepeats, CycleRepeats: agentryHarnessCycleRepeats, MaxPeriod: agentryHarnessMaxPeriod}
+	cfg.Loop = &proto.Loop{
+		Repeats: agentryHarnessRepeats, CycleRepeats: agentryHarnessCycleRepeats, MaxPeriod: agentryHarnessMaxPeriod,
+		Window: agentryHarnessWindow, Stale: agentryHarnessStale,
+		EscalateAfter: agentryHarnessEscalateAfter, Summaries: agentryHarnessLoopSummaries,
+	}
 	cfg.LengthRecoveries = agentryHarnessLengthRecoveries
 	cfg.ColdClear = &proto.ColdClear{
 		AfterSeconds: int(ColdAfter(AgentryHarnessAdapterName, in.Model.Provider).Seconds()),
@@ -94,15 +125,16 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 		BrowserTools: in.BrowserTools,
 		MinBytes:     coldMinBytes,
 	}
-	threshold, idle := hostedCompaction, agentryHarnessIdleHosted
+	threshold, compactAt, idle := hostedCompaction, 0, agentryHarnessIdleHosted
 	if in.Model.OwnEndpoint() {
-		threshold, idle = ownEndpointCompaction, agentryHarnessIdleOwn
+		threshold, compactAt, idle = ownEndpointCompaction, agentryHarnessOwnCompactAt, agentryHarnessIdleOwn
+		cfg.Loop.Quiet = agentryHarnessOwnQuiet
 	}
 	notes, checkpoint := spec.ChecklistForHarness, checkpointText
 	if in.Persistent {
 		notes, checkpoint = spec.AgentChecklistForHarness, checkpointText+persistentCheckpointText
 	}
-	cfg.Compaction = &proto.Compaction{Threshold: threshold, Checkpoint: checkpoint, Notes: notes}
+	cfg.Compaction = &proto.Compaction{Threshold: threshold, MaxTokens: compactAt, Checkpoint: checkpoint, Notes: notes}
 	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle}
 }
 

@@ -22,9 +22,13 @@
     ]
   },
   "loop": {
-    "repeats": 5,
+    "repeats": 3,
     "cycleRepeats": 3,
-    "maxPeriod": 4
+    "maxPeriod": 4,
+    "window": 20,
+    "stale": 12,
+    "escalateAfter": 2,
+    "summaries": 1
   },
   "lengthRecoveries": 2,
   "coldClear": {
