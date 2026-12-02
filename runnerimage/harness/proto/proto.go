@@ -80,6 +80,25 @@ type Loop struct {
 	// sequence.
 	CycleRepeats int `json:"cycleRepeats,omitempty"`
 	MaxPeriod    int `json:"maxPeriod,omitempty"`
+	// Stale of the newest Window calls each repeating a call made earlier
+	// in the turn, with the same arguments and the same result, is
+	// answered too, whatever order the calls come in. Zero looks for none.
+	Window int `json:"window,omitempty"`
+	Stale  int `json:"stale,omitempty"`
+	// Quiet is how many calls in a row, made in replies that hold no word
+	// of reasoning or text, are answered with a message that asks the
+	// model to take stock, once it has written some in the turn: a model
+	// that never does is left alone. Zero looks for none. Such a streak
+	// is answered like any other, but never ends a turn.
+	Quiet int `json:"quiet,omitempty"`
+	// EscalateAfter is how many answers in a row are a message. The next
+	// streak is answered with a summary that replaces the conversation, so
+	// the model starts again from its notes, and the count begins again.
+	// Zero answers every streak with a message.
+	EscalateAfter int `json:"escalateAfter,omitempty"`
+	// Summaries is how many such summaries one turn has. The streak that
+	// would be answered with one more ends the turn as EndLoop.
+	Summaries int `json:"summaries,omitempty"`
 }
 
 // ColdClear is the clearing of old tool results. It is done on a turn's
@@ -109,6 +128,10 @@ type Compaction struct {
 	// the configuration, the one a server's refusal states, or the size it
 	// refused, is used once there has been a refusal.
 	Threshold float64 `json:"threshold"`
+	// MaxTokens is a size in tokens at which the conversation is
+	// summarised whatever the window, when that comes first. Zero sets
+	// none.
+	MaxTokens int `json:"maxTokens,omitempty"`
 	// Checkpoint is what the summary must keep, in the runner's words.
 	Checkpoint string `json:"checkpoint,omitempty"`
 	// Notes names where the agent keeps its notes, as the summary's last
@@ -260,10 +283,16 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("harness configuration: results.maxBytes must be at least %d", MinResultBytes)
 	case c.Loop != nil && (c.Loop.Repeats < 2 || c.Loop.CycleRepeats < 0 || c.Loop.CycleRepeats == 1 || c.Loop.MaxPeriod < 0 || c.Loop.CycleRepeats > 0 && c.Loop.MaxPeriod < 2):
 		return Config{}, fmt.Errorf("harness configuration: loop.repeats and loop.cycleRepeats count at least 2 repeats, and loop.maxPeriod at least 2 calls")
+	case c.Loop != nil && (c.Loop.Window < 0 || c.Loop.Stale < 0 || c.Loop.Stale > c.Loop.Window || (c.Loop.Stale == 0) != (c.Loop.Window == 0) || c.Loop.Window > 0 && c.Loop.Stale < 2):
+		return Config{}, fmt.Errorf("harness configuration: loop.stale counts at least 2 and at most loop.window calls, and the two are set together")
+	case c.Loop != nil && (c.Loop.EscalateAfter < 0 || c.Loop.Summaries < 0 || c.Loop.Quiet < 0):
+		return Config{}, fmt.Errorf("harness configuration: loop.escalateAfter, loop.summaries and loop.quiet must not be negative")
 	case c.ColdClear != nil && (c.ColdClear.AfterSeconds <= 0 || c.ColdClear.KeepTurns < 0 || c.ColdClear.KeepBrowser < 0 || c.ColdClear.MinBytes < 0):
 		return Config{}, fmt.Errorf("harness configuration: coldClear.afterSeconds must be positive, and keepTurns, keepBrowser and minBytes not negative")
 	case c.Compaction != nil && (c.Compaction.Threshold <= 0 || c.Compaction.Threshold >= 1):
 		return Config{}, fmt.Errorf("harness configuration: compaction.threshold must be above 0 and below 1")
+	case c.Compaction != nil && c.Compaction.MaxTokens < 0:
+		return Config{}, fmt.Errorf("harness configuration: compaction.maxTokens must not be negative")
 	case c.Compaction != nil && strings.ContainsAny(c.Compaction.Notes, "\r\n"):
 		return Config{}, fmt.Errorf("harness configuration: compaction.notes must be one line")
 	case c.Retry != nil && (c.Retry.Attempts < 0 || c.Retry.BaseSeconds < 0 || c.Retry.MaxSeconds < c.Retry.BaseSeconds || c.Retry.IdleSeconds < 0):
@@ -327,6 +356,8 @@ const (
 const (
 	// WarnLoopNudge: the model repeated a call and was told to reach its
 	// goal another way. Tool names the call, Count how often it repeated.
+	// With the reason NudgeQuiet it made Count calls in a row without a
+	// word of reasoning or text, and was told to take stock.
 	WarnLoopNudge = "loop_nudge"
 	// WarnLengthRecovery: a reply cut off at the output limit was taken out
 	// of what the model is sent, and the model was told. Reason is what was
@@ -357,6 +388,10 @@ const (
 	CutToolCall  = "tool call"
 )
 
+// NudgeQuiet is the reason of a loop_nudge warning for calls made in
+// silence, with nothing repeated.
+const NudgeQuiet = "quiet"
+
 // Why a conversation was summarised (a compaction warning's reason).
 const (
 	// CompactionThreshold: it reached the configured share of the window.
@@ -365,6 +400,9 @@ const (
 	CompactionOverflow = "overflow"
 	// CompactionRequest: the runner asked for it with a compact command.
 	CompactionRequest = "request"
+	// CompactionLoop: the model kept repeating calls, or making call after
+	// call without a word, after it was told.
+	CompactionLoop = "loop"
 )
 
 // Commands the runner writes to the harness, one JSON object a line.
@@ -426,6 +464,9 @@ const (
 	EndError = "error"
 	// EndMaxSteps: the configuration's step limit was reached.
 	EndMaxSteps = "max_steps"
+	// EndLoop: the model kept repeating calls after it was told and after
+	// the conversation was summarised.
+	EndLoop = "loop"
 	// EndInterrupted: the runner stopped the turn. Text is what the model
 	// had written of the reply it was stopped in.
 	EndInterrupted = "interrupted"
@@ -451,6 +492,9 @@ const (
 	ClassServer = "server"
 	// ClassGateway: the tool gateway could not be reached or refused.
 	ClassGateway = "gateway"
+	// ClassLoop: the model kept repeating calls after it was told and
+	// after the conversation was summarised.
+	ClassLoop = "loop"
 	// ClassHarness: a fault of the harness's own.
 	ClassHarness = "harness"
 )

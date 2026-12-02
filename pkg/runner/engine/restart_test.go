@@ -130,10 +130,11 @@ func TestAnEarlyEndAfterAToolCallStartsTheHarnessAgain(t *testing.T) {
 		message string
 		note    string
 	}{
-		"empty answer":    {endStart{tools: 1, end: "empty"}, receipt.RestartEmptyAnswer, emptyAnswerMessage, "an empty answer"},
-		"reasoning only":  {endStart{tools: 1, end: "reasoning"}, receipt.RestartReasoningOnly, emptyAnswerMessage, "an answer of reasoning only"},
-		"harness warning": {endStart{tools: 1, end: "warning"}, receipt.RestartEmptyAnswer, emptyAnswerMessage, "an empty answer"},
-		"loop exit":       {endStart{tools: 1, end: "empty", exit: 1, errText: "Error: loop_detected: the same call repeated"}, receipt.RestartLoopDetected, loopDetectedMessage, "a repeated call ended it"},
+		"empty answer":                        {endStart{tools: 1, end: "empty"}, receipt.RestartEmptyAnswer, emptyAnswerMessage, "an empty answer"},
+		"reasoning only":                      {endStart{tools: 1, end: "reasoning"}, receipt.RestartReasoningOnly, emptyAnswerMessage, "an answer of reasoning only"},
+		"harness warning":                     {endStart{tools: 1, end: "warning"}, receipt.RestartEmptyAnswer, emptyAnswerMessage, "an empty answer"},
+		"loop exit":                           {endStart{tools: 1, end: "empty", exit: 1, errText: "Error: loop_detected: the same call repeated"}, receipt.RestartLoopDetected, loopDetectedMessage, "a repeated call ended it"},
+		"loop exit, the runner's own harness": {endStart{tools: 1, end: "empty", exit: 3, errText: "loop detected: the model kept repeating calls (grep) that returned nothing new, after it was told and after the conversation was replaced by a summary"}, receipt.RestartLoopDetected, loopDetectedMessage, "a repeated call ended it"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := &endHarness{script: []endStart{tc.first, {tools: 1, end: "answer"}}}

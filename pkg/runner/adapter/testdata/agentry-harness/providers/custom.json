@@ -37,9 +37,14 @@
     ]
   },
   "loop": {
-    "repeats": 5,
+    "repeats": 3,
     "cycleRepeats": 3,
-    "maxPeriod": 4
+    "maxPeriod": 4,
+    "window": 20,
+    "stale": 12,
+    "quiet": 60,
+    "escalateAfter": 2,
+    "summaries": 1
   },
   "lengthRecoveries": 2,
   "coldClear": {
@@ -50,6 +55,7 @@
   },
   "compaction": {
     "threshold": 0.7,
+    "maxTokens": 160000,
     "checkpoint": "Keep, under these headings: the task, in the words the person used; the checklist, every step with its status, copied from the latest checklist result above; done, in progress, and blocked with why; the next step; the files, paths and identifiers in play; the constraints the task set and the approaches that failed.",
     "notes": "checklist.md in your scratch folder, which the checklist tool reads"
   },

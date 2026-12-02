@@ -133,12 +133,13 @@ func TestLoopWatchSeesTheSameCallAndTheSameSequence(t *testing.T) {
 	cfg := &proto.Loop{Repeats: 3, CycleRepeats: 2, MaxPeriod: 3}
 	feed := func(calls ...string) (round []string, times int) {
 		var w loopWatch
+		var s streak
 		for _, c := range calls {
 			name, args, _ := strings.Cut(c, " ")
-			w.add(name, args)
-			round, times = w.repeating(cfg)
+			w.add(cfg, name, args, "the same result")
+			s = w.repeating(cfg)
 		}
-		return round, times
+		return s.round, s.times
 	}
 	if round, times := feed(`read {"p":1}`, `read { "p": 1 }`, `read {"p":1}`); times != 3 || strings.Join(round, ",") != "read" {
 		t.Errorf("the same call three times: %v %d", round, times)
@@ -161,24 +162,100 @@ func TestLoopWatchSeesTheSameCallAndTheSameSequence(t *testing.T) {
 	if _, times := feed(`a {}`, `b {}`, `c {}`, `d {}`, `a {}`, `b {}`, `c {}`, `d {}`); times != 0 {
 		t.Error("a sequence longer than maxPeriod was looked for")
 	}
-	if _, times := (&loopWatch{}).repeating(nil); times != 0 {
+	if s := (&loopWatch{}).repeating(nil); s.found() {
 		t.Error("no configuration looked for a streak")
 	}
 }
 
+func TestLoopWatchTakesACallWhoseResultChangedForANewCall(t *testing.T) {
+	cfg := &proto.Loop{Repeats: 3, CycleRepeats: 2, MaxPeriod: 3, Window: 4, Stale: 3}
+	var w loopWatch
+	// A status asked for again and again, each answer new.
+	for i := range 12 {
+		w.add(cfg, "job_status", `{"id":7}`, "progress "+string(rune('a'+i)))
+		if s := w.repeating(cfg); s.found() {
+			t.Fatalf("call %d of a changing result was a streak: %+v", i+1, s)
+		}
+	}
+	// The answer stops changing: the third unchanged one is a streak.
+	for i := range 3 {
+		w.add(cfg, "job_status", `{"id":7}`, "done")
+		if s := w.repeating(cfg); s.found() != (i == 2) {
+			t.Fatalf("unchanged answer %d: %+v", i+1, s)
+		}
+	}
+}
+
+func TestLoopWatchSeesCallsThatRepeatEarlierOnesInAnyOrder(t *testing.T) {
+	cfg := &proto.Loop{Repeats: 3, CycleRepeats: 2, MaxPeriod: 3, Window: 8, Stale: 6}
+	var w loopWatch
+	arg := func(i int) string { return `{"q":` + string(rune('0'+i)) + `}` }
+	// Seven different searches, a sequence too long to be looked for.
+	for i := range 7 {
+		w.add(cfg, "search", arg(i), "none")
+		if s := w.repeating(cfg); s.found() {
+			t.Fatalf("first round, call %d: %+v", i+1, s)
+		}
+	}
+	// The same seven again, in another order with a new call among them:
+	// the sixth that repeats is the streak.
+	var got streak
+	n := 0
+	for _, i := range []int{3, 0, 6, 9, 1, 5, 2, 4} {
+		tool := "search"
+		if i == 9 {
+			tool = "read"
+		}
+		w.add(cfg, tool, arg(i), "none")
+		n++
+		if got = w.repeating(cfg); got.found() {
+			break
+		}
+	}
+	if n != 7 || got.times != 6 || got.window != 8 || len(got.round) != 0 || strings.Join(got.tools, ",") != "search" {
+		t.Fatalf("after %d calls: %+v", n, got)
+	}
+	// Counted afresh after a streak, but the calls are remembered.
+	w.reset()
+	for i := range 5 {
+		w.add(cfg, "search", arg(i), "none")
+		if s := w.repeating(cfg); s.found() {
+			t.Fatalf("call %d after a reset: %+v", i+1, s)
+		}
+	}
+	w.add(cfg, "search", arg(5), "none")
+	if s := w.repeating(cfg); s.times != 6 {
+		t.Fatalf("six repeats after a reset: %+v", s)
+	}
+	// A model that has lost sight of its results reads them again.
+	w.forget()
+	for i := range 7 {
+		w.add(cfg, "search", arg(i), "none")
+		if s := w.repeating(cfg); s.found() {
+			t.Fatalf("call %d after the results were gone: %+v", i+1, s)
+		}
+	}
+}
+
 func TestTheNudgeNamesToolsAndCountsAndNeverArguments(t *testing.T) {
-	one := nudgeText([]string{"fs_read"}, 5, 0)
-	if !strings.HasPrefix(one, "Note from the agent runtime, not the user: you have made the same call to fs_read, with the same arguments, 5 times in a row.") {
+	one := nudgeText(streak{round: []string{"fs_read"}, times: 5}, 0, false)
+	if !strings.HasPrefix(one, "Note from the agent runtime, not the user: you have made the same call to fs_read, with the same arguments and the same result, 5 times in a row.") {
 		t.Errorf("one call: %s", one)
 	}
-	if strings.Contains(one, "told this") {
-		t.Errorf("a first nudge speaks of an earlier one: %s", one)
+	if strings.Contains(one, "told this") || strings.Contains(one, "last time") {
+		t.Errorf("a first nudge speaks of an earlier one or of the last: %s", one)
 	}
-	if got := nudgeText([]string{"a", "b", "c"}, 3, 1); !strings.Contains(got, "the same 3 calls (a, b and c), with the same arguments, 3 times in a row") || !strings.HasSuffix(got, "You were told this once before in this conversation.") {
+	if got := nudgeText(streak{round: []string{"a", "b", "c"}, times: 3}, 1, false); !strings.Contains(got, "the same 3 calls (a, b and c), with the same arguments and the same results, 3 times in a row") || !strings.HasSuffix(got, "You were told this once before in this conversation.") {
 		t.Errorf("a sequence: %s", got)
 	}
-	if got := nudgeText([]string{"a"}, 5, 4); !strings.HasSuffix(got, "You were told this 4 times before in this conversation.") {
+	if got := nudgeText(streak{round: []string{"a"}, times: 5}, 4, false); !strings.HasSuffix(got, "You were told this 4 times before in this conversation.") {
 		t.Errorf("a fifth nudge: %s", got)
+	}
+	if got := nudgeText(streak{tools: []string{"grep", "read"}, times: 12, window: 20}, 0, false); !strings.Contains(got, "12 of your last 20 calls (grep and read) repeated calls you had already made in this conversation") {
+		t.Errorf("repeats in any order: %s", got)
+	}
+	if got := nudgeText(streak{round: []string{"a"}, times: 3}, 2, true); !strings.HasSuffix(got, "if the repeating goes on, the turn is ended as it stands.") {
+		t.Errorf("the last nudge: %s", got)
 	}
 }
 

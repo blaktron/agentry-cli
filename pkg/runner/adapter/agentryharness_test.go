@@ -46,7 +46,7 @@ func TestAgentryHarnessCompilesAConfigurationItsHarnessReads(t *testing.T) {
 		// The page a 200,000-token window is given, the tools server's own.
 		Results:          &proto.Results{MaxBytes: 48 << 10},
 		Scrub:            &proto.Scrub{Unchanged: []string{"read_input", "search_inputs"}},
-		Loop:             &proto.Loop{Repeats: 5, CycleRepeats: 3, MaxPeriod: 4},
+		Loop:             &proto.Loop{Repeats: 3, CycleRepeats: 3, MaxPeriod: 4, Window: 20, Stale: 12, EscalateAfter: 2, Summaries: 1},
 		LengthRecoveries: 2,
 		ColdClear:        &proto.ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, MinBytes: 4096},
 		Compaction:       &proto.Compaction{Threshold: 0.8, Checkpoint: checkpointText, Notes: spec.ChecklistForHarness},
@@ -472,7 +472,7 @@ func TestAgentryHarnessLongRunEvents(t *testing.T) {
 	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"cold_clear","count":7,"reason":"cold cache","text":"7 old tool results…"}`); ev.Kind != EventResultsCleared || ev.Text != "cold cache" {
 		t.Errorf("a clear: %+v", ev)
 	}
-	for _, reason := range []string{"threshold", "overflow"} {
+	for _, reason := range []string{"threshold", "overflow", "loop"} {
 		if ev := one(`{"v":2,"seq":5,"type":"warning","code":"compaction","reason":"` + reason + `","text":"The conversation was replaced…"}`); ev.Kind != EventCompaction || ev.Text != reason {
 			t.Errorf("a compaction for %s: %+v", reason, ev)
 		}
@@ -491,6 +491,11 @@ func TestAgentryHarnessLongRunEvents(t *testing.T) {
 	}
 	if ev := one(`{"v":2,"seq":7,"type":"turn_ending"}`); ev.Kind != EventTurnEnding {
 		t.Errorf("a turn about to end: %+v", ev)
+	}
+	// A turn ended for repeated calls is an error in words the engine
+	// reads as a loop, so it starts the harness again with its message.
+	if ev := one(`{"v":2,"seq":8,"type":"error","class":"loop","text":"loop detected: the model kept repeating calls (grep) that returned nothing new, after it was told and after the conversation was replaced by a summary"}`); ev.Kind != EventError || !strings.HasPrefix(ev.Text, "loop detected: ") {
+		t.Errorf("a turn ended for repeated calls: %+v", ev)
 	}
 }
 

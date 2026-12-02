@@ -355,7 +355,7 @@ func (s *harnessSession) Prompt(ctx context.Context, text string) (*Turn, error)
 		out.Usage = &TurnUsage{InputTokens: int(t.in), OutputTokens: int(t.out), TotalTokens: int(t.in + t.out)}
 	}
 	switch t.end.Reason {
-	case proto.EndError:
+	case proto.EndError, proto.EndLoop:
 		if t.failure == "" {
 			return nil, errors.New("the harness ended the turn on a failure it did not name")
 		}
@@ -510,7 +510,7 @@ func (s *harnessSession) readLoop() {
 			}
 			s.forward(line)
 		case proto.TypeTurnEnd:
-			if ev.Reason == proto.EndAnswered || ev.Reason == proto.EndInterrupted || ev.Reason == proto.EndError {
+			if ev.Reason == proto.EndAnswered || ev.Reason == proto.EndInterrupted || ev.Reason == proto.EndError || ev.Reason == proto.EndLoop {
 				// The turn's own outcome says these; the event is kept
 				// for the record.
 				s.observe(ev.Type, line)

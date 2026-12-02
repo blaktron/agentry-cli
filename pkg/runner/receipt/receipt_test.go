@@ -502,6 +502,7 @@ stage
 status
 usage
 usage.compactions
+usage.compactions.loop
 usage.compactions.overflow
 usage.compactions.request
 usage.compactions.threshold
@@ -583,6 +584,7 @@ runhost.adapterAsked
 runhost.unsafeMode
 stage
 usage.compactions
+usage.compactions.loop
 usage.compactions.overflow
 usage.compactions.request
 usage.compactions.threshold
