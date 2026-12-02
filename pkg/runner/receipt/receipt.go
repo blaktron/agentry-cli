@@ -667,24 +667,28 @@ type Usage struct {
 }
 
 // Compactions counts the summaries that replaced a conversation, by reason:
-// the conversation neared the model's window (Threshold), the model's
-// server refused it as too long (Overflow), or the runner asked the harness
-// for one (Request), as it does for a persistent agent's conversation. The
-// first two are the harness's own.
+// the conversation neared the model's window or the size it is held to
+// (Threshold), the model's server refused it as too long (Overflow), the
+// runner asked the harness for one (Request), as it does for a persistent
+// agent's conversation, or the model kept repeating calls after it was told
+// (Loop). All but Request are the harness's own.
 type Compactions struct {
 	Threshold int `json:"threshold,omitempty"`
 	Overflow  int `json:"overflow,omitempty"`
 	Request   int `json:"request,omitempty"`
+	Loop      int `json:"loop,omitempty"`
 }
 
-// Add counts one compaction made for reason: "overflow", "request", or the
-// threshold for anything else.
+// Add counts one compaction made for reason: "overflow", "request", "loop",
+// or the threshold for anything else.
 func (c *Compactions) Add(reason string) {
 	switch reason {
 	case "overflow":
 		c.Overflow++
 	case "request":
 		c.Request++
+	case "loop":
+		c.Loop++
 	default:
 		c.Threshold++
 	}
@@ -692,11 +696,11 @@ func (c *Compactions) Add(reason string) {
 
 // Plus is the two counts together.
 func (c Compactions) Plus(o Compactions) Compactions {
-	return Compactions{Threshold: c.Threshold + o.Threshold, Overflow: c.Overflow + o.Overflow, Request: c.Request + o.Request}
+	return Compactions{Threshold: c.Threshold + o.Threshold, Overflow: c.Overflow + o.Overflow, Request: c.Request + o.Request, Loop: c.Loop + o.Loop}
 }
 
 // Total is how many compactions there were.
-func (c Compactions) Total() int { return c.Threshold + c.Overflow + c.Request }
+func (c Compactions) Total() int { return c.Threshold + c.Overflow + c.Request + c.Loop }
 
 // LengthRecoveries counts cut-off answers by what the output limit cut: an
 // answer's text, reasoning with no reply yet, or a tool call, which was not

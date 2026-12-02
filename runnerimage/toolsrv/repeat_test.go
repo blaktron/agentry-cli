@@ -20,14 +20,15 @@ func beforeNotice(text string) string {
 
 func hasNotice(text string) bool { return strings.Contains(text, "\n\nNote: ") }
 
-// TestTheThirdIdenticalCallCarriesTheNoticeAndTheSixthRepeatsIt: the second
-// call has none, the notice says how many times and that nothing changed, and
-// the tool's own answer comes first, unchanged.
-func TestTheThirdIdenticalCallCarriesTheNoticeAndTheSixthRepeatsIt(t *testing.T) {
+// TestTheThirdIdenticalCallCarriesTheNoticeAndEverySixthRepeatsIt: the
+// second call has none, the notice says how many times and that nothing
+// changed, the tool's own answer comes first, unchanged, and the notice goes
+// on for as long as the repeating does.
+func TestTheThirdIdenticalCallCarriesTheNoticeAndEverySixthRepeatsIt(t *testing.T) {
 	s := repeatServer(t)
 	args := map[string]any{"path": "notes.txt"}
 	var got []string
-	for i := 0; i < 7; i++ {
+	for i := 0; i < 19; i++ {
 		text, isErr := s.callTool(s.tools[ToolScratchRead], rawArgs(t, args))
 		if isErr {
 			t.Fatalf("call %d failed: %s", i+1, text)
@@ -35,7 +36,7 @@ func TestTheThirdIdenticalCallCarriesTheNoticeAndTheSixthRepeatsIt(t *testing.T)
 		got = append(got, text)
 	}
 	for i, text := range got {
-		want := i == 2 || i == 5
+		want := i == 2 || i == 5 || i == 11 || i == 17
 		if hasNotice(text) != want {
 			t.Fatalf("call %d: notice = %v, want %v (%q)", i+1, hasNotice(text), want, text)
 		}
@@ -48,8 +49,8 @@ func TestTheThirdIdenticalCallCarriesTheNoticeAndTheSixthRepeatsIt(t *testing.T)
 	if !strings.Contains(got[2], "call 3") || !strings.Contains(got[2], "has not changed") || !strings.Contains(got[2], "read the checklist") {
 		t.Fatalf("notice text: %q", got[2])
 	}
-	if !strings.Contains(got[5], "call 6") {
-		t.Fatalf("sixth notice text: %q", got[5])
+	if !strings.Contains(got[5], "call 6") || !strings.Contains(got[17], "call 18") {
+		t.Fatalf("later notice texts: %q / %q", got[5], got[17])
 	}
 }
 
@@ -96,7 +97,7 @@ func TestTheThirdFailureWithTheSameErrorCarriesTheNotice(t *testing.T) {
 		if !isErr {
 			t.Fatalf("call %d should fail: %q", i+1, text)
 		}
-		want := i == 2 || i == 5
+		want := i == 2 || i == 5 || i == 11 || i == 17
 		if hasNotice(text) != want {
 			t.Fatalf("failure %d: notice = %v, want %v (%q)", i+1, hasNotice(text), want, text)
 		}

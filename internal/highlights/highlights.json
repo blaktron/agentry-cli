@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.7.64",
+      "highlights": [
+        "On the Agentry harness, a model that keeps repeating calls it already made is told, then given a summary, then stopped.",
+        "A long task on a model server of your own is summarised well before a very large context window fills.",
+        "A tool call with a near-miss path or argument is taken as meant, or answered with the names that are there.",
+        "A run that ends because the model kept repeating itself now says so in its failure report."
+      ]
+    },
+    {
       "version": "0.7.63",
       "highlights": [
         "An agent's remote MCP servers, such as Fastmail or the AWS MCP Server, keep working in a chat that stays open for hours.",

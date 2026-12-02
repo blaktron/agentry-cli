@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -512,6 +513,7 @@ func (s *server) toolFSRead(raw json.RawMessage) (string, bool) {
 		return "fs_read: " + err.Error(), true
 	}
 	defer func() { _ = f.Close() }()
+	s.noteFileRead(ToolFSRead, rel)
 	if inShare, ok := s.shareRel(rel); ok {
 		if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() {
 			// The bytes checked are the bytes served: the file is read once,
@@ -1253,6 +1255,10 @@ func (s *server) toolListInputs(raw json.RawMessage) (string, bool) {
 	if rel == "" {
 		rel = "."
 	}
+	rel, err := s.folderRel(s.spec.InputsDir, rel)
+	if err != nil {
+		return s.failed("list_inputs", err)
+	}
 	abs, err := resolveUnder(s.spec.InputsDir, path.Clean(rel))
 	if err != nil {
 		return s.failed("list_inputs", err)
@@ -1262,9 +1268,15 @@ func (s *server) toolListInputs(raw json.RawMessage) (string, bool) {
 		return s.failed("list_inputs", err)
 	}
 	if idx != nil {
+		if clean := path.Clean(rel); clean != "." && len(idx.under(clean)) == 0 {
+			return s.failed("list_inputs", s.noInputAt(idx, clean))
+		}
 		return listIndexed(idx, path.Clean(rel), a.Offset, s.spec.Limits.budget())
 	}
 	entries, err := os.ReadDir(abs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s.failed("list_inputs", s.noInputAt(nil, path.Clean(rel)))
+	}
 	if err != nil {
 		return s.failed("list_inputs", err)
 	}
@@ -1296,6 +1308,10 @@ func (s *server) toolReadInput(raw json.RawMessage) (string, bool) {
 	if s.spec.InputsDir == "" {
 		return "read_input: no inputs channel configured", true
 	}
+	var err error
+	if a.Path, err = s.folderRel(s.spec.InputsDir, a.Path); err != nil {
+		return s.failed("read_input", err)
+	}
 	abs, err := resolveUnder(s.spec.InputsDir, a.Path)
 	if err != nil {
 		return s.failed("read_input", err)
@@ -1325,12 +1341,16 @@ func (s *server) toolReadInput(raw json.RawMessage) (string, bool) {
 		}
 	}
 	fi, err := os.Stat(abs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s.failed("read_input", s.noInputAt(idx, path.Clean(a.Path)))
+	}
 	if err != nil {
 		return s.failed("read_input", err)
 	}
 	if fi.IsDir() {
 		return fmt.Sprintf("read_input: %q is a directory (use list_inputs)", path.Clean(a.Path)), true
 	}
+	s.noteFileRead(ToolReadInput, path.Clean(a.Path))
 	if !s.spec.Review.Enabled {
 		if view == ViewOriginal && isBinary(abs) {
 			// A binary original is answered, not refused, every page

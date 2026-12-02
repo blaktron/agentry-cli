@@ -74,7 +74,7 @@ func TestAConfigurationForALongRunGoesThroughUnchanged(t *testing.T) {
 	want := valid()
 	want.Results = &Results{MaxBytes: 48 << 10}
 	want.Scrub = &Scrub{Unchanged: []string{"read_input", "search_inputs"}}
-	want.Loop = &Loop{Repeats: 5, CycleRepeats: 3, MaxPeriod: 4}
+	want.Loop = &Loop{Repeats: 3, CycleRepeats: 3, MaxPeriod: 4, Window: 20, Stale: 12, EscalateAfter: 2, Summaries: 1}
 	want.LengthRecoveries = 2
 	want.ColdClear = &ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, BrowserTools: []string{"browser_snapshot"}, MinBytes: 4096}
 	want.Compaction = &Compaction{Threshold: 0.8, Checkpoint: "Keep the task.", Notes: "checklist.md in your scratch folder"}
@@ -173,11 +173,11 @@ func TestTheContractIsWhatTheSchemaSays(t *testing.T) {
 		"values": map[string][]string{
 			"command.type":                   {CmdPrompt, CmdAccept, CmdContinue, CmdOpen, CmdSteer, CmdInterrupt, CmdPermit, CmdDeny, CmdCompact},
 			"event.type":                     {TypeReady, TypeText, TypeReasoning, TypeToolCall, TypeToolResult, TypeUsage, TypeWarning, TypeError, TypeTurnEnding, TypeTurnEnd, TypePermission, TypeSteered},
-			"event.reason":                   {EndAnswered, EndAnswerCut, EndError, EndMaxSteps, EndInterrupted},
+			"event.reason":                   {EndAnswered, EndAnswerCut, EndError, EndMaxSteps, EndLoop, EndInterrupted},
 			"event.code":                     {WarnLoopNudge, WarnLengthRecovery, WarnColdClear, WarnCompaction, WarnCompactionFailed, WarnRetry, WarnCommandRefused},
 			"warning.reason.length_recovery": {CutAnswer, CutReasoning, CutToolCall},
-			"warning.reason.compaction":      {CompactionThreshold, CompactionOverflow, CompactionRequest},
-			"event.class":                    {ClassOverflow, ClassCapacity, ClassRateLimit, ClassCredits, ClassAuth, ClassRequest, ClassTransport, ClassServer, ClassGateway, ClassHarness},
+			"warning.reason.compaction":      {CompactionThreshold, CompactionOverflow, CompactionRequest, CompactionLoop},
+			"event.class":                    {ClassOverflow, ClassCapacity, ClassRateLimit, ClassCredits, ClassAuth, ClassRequest, ClassTransport, ClassServer, ClassGateway, ClassLoop, ClassHarness},
 			"model.api":                      {APIAnthropic, APIChat, APIResponses, APIGemini},
 		},
 	}

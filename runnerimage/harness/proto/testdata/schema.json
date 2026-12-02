@@ -17,6 +17,7 @@
     },
     "compaction": {
       "checkpoint": "string, optional",
+      "maxTokens": "int, optional",
       "notes": "string, optional",
       "threshold": "float64"
     },
@@ -27,8 +28,13 @@
     "lengthRecoveries": "int, optional",
     "loop": {
       "cycleRepeats": "int, optional",
+      "escalateAfter": "int, optional",
       "maxPeriod": "int, optional",
-      "repeats": "int"
+      "quiet": "int, optional",
+      "repeats": "int",
+      "stale": "int, optional",
+      "summaries": "int, optional",
+      "window": "int, optional"
     },
     "maxSteps": "int, optional",
     "model": {
@@ -127,6 +133,7 @@
       "transport",
       "server",
       "gateway",
+      "loop",
       "harness"
     ],
     "event.code": [
@@ -143,6 +150,7 @@
       "answer_cut",
       "error",
       "max_steps",
+      "loop",
       "interrupted"
     ],
     "event.type": [
@@ -168,7 +176,8 @@
     "warning.reason.compaction": [
       "threshold",
       "overflow",
-      "request"
+      "request",
+      "loop"
     ],
     "warning.reason.length_recovery": [
       "answer",
