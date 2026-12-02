@@ -55,7 +55,7 @@ func validateDeliverables(spec *Spec) error {
 func deliverableProps() map[string]any {
 	return map[string]any{
 		"deliverable": boolProp("true when this file is what the person asked this run for, so that it is listed first among the run's results; leave it out for a working note, a draft or data you only used along the way"),
-		"title":       strProp(fmt.Sprintf("with deliverable: a short name for the file, one line of plain text of at most %d characters (default: the file's name)", MaxDeliverableTitleRunes)),
+		"title":       strProp(fmt.Sprintf("a deliverable's short name, one line of plain text of at most %d characters (default: the file's name); a title alone marks the file as a deliverable", MaxDeliverableTitleRunes)),
 	}
 }
 
@@ -67,18 +67,18 @@ type deliverableMark struct {
 	title string
 }
 
-// parseDeliverableMark reads the two arguments. A title without
-// deliverable: true is refused, as is one that is not a line of plain text,
-// before the tool writes anything.
+// parseDeliverableMark reads the two arguments. Only a deliverable has a
+// title, so a title alone marks the file as one; a title beside
+// deliverable: false is refused, as is one that is not a line of plain
+// text, before the tool writes anything.
 func parseDeliverableMark(tool string, deliverable *bool, title string) (deliverableMark, error) {
 	title = strings.TrimSpace(title)
-	if deliverable == nil || !*deliverable {
-		if title != "" {
-			return deliverableMark{}, fmt.Errorf("%s: title names a deliverable: set deliverable to true with it, or leave title out", tool)
-		}
-		if deliverable != nil {
-			return deliverableMark{set: true}, nil
-		}
+	switch {
+	case deliverable != nil && !*deliverable && title != "":
+		return deliverableMark{}, fmt.Errorf("%s: title names a deliverable, and deliverable is false: set deliverable to true, or leave title out", tool)
+	case deliverable != nil && !*deliverable:
+		return deliverableMark{set: true}, nil
+	case deliverable == nil && title == "":
 		return deliverableMark{}, nil
 	}
 	if title != "" {

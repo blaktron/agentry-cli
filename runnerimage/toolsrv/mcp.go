@@ -113,6 +113,9 @@ type server struct {
 	// repeats is the run's tally of repeated calls and failures
 	// (repeat.go).
 	repeats repeatLog
+	// callNote is a notice the tool in flight asked to have appended to
+	// its answer (repeat.go); a repeat's own notice comes before it.
+	callNote string
 	// callFault says the call being handled failed on the run's own
 	// machinery (calls.go): set by failed, read and cleared by recordCall.
 	callFault bool
@@ -125,8 +128,10 @@ type server struct {
 	// (search.go), set when they are granted, and by a test;
 	// searchTimeout is how long one call of grep, glob or search_inputs
 	// may take: SearchTimeout, which a test shortens.
-	search        searchConfinement
-	rgBin         string
+	search searchConfinement
+	rgBin  string
+	// rgTypes is ripgrep's file types and the names each is, once asked.
+	rgTypes       map[string][]string
 	searchTimeout time.Duration
 	// fsCalls are the calls the search tools check their inputs with
 	// (paths.go), osResolverCalls but in a test.
@@ -495,13 +500,16 @@ func (s *server) handleToolsCall(req rpcRequest) {
 // in every result first, whichever tool read them back: a program can leave
 // one in a file another tool reads.
 func (s *server) callTool(d toolDef, args json.RawMessage) (string, bool) {
-	s.callFault, s.callStubbed = false, false
+	s.callFault, s.callStubbed, s.callNote = false, false, ""
 	text, isErr := d.call(args)
 	s.recordCall(d.name, !isErr)
 	text = s.spec.Limits.budget().fitResult(d.name, s.scrubStoredSecrets(text))
 	// The tally reads the tool's own answer, before a stub replaces it; the
 	// notice goes after whatever the call answers.
 	notice := s.noteRepeat(d.name, args, text, isErr)
+	if notice == "" && !isErr {
+		notice = s.callNote
+	}
 	if !isErr {
 		text, s.callStubbed = s.reread(d.name, args, text)
 	}

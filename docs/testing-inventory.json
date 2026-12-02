@@ -13228,6 +13228,25 @@
           "dependencyHints": []
         },
         {
+          "path": "runnerimage/toolsrv/near_test.go",
+          "tests": [
+            "TestNearPathsRanksTheLongestSharedEndingFirst",
+            "TestAPathGivenWithItsFolderInFrontIsThePathBeneathIt",
+            "TestAPathInAnotherFolderNamesTheToolThatReadsIt",
+            "TestAnInputThatIsNotThereIsAnsweredWithTheNearest",
+            "TestAReportIsNotAnInput",
+            "TestAScratchPathThatIsNotThereSaysWhatIs",
+            "TestAFileSearchedPieceByPieceIsPointedOut",
+            "TestGrepOfOneFileIsCountedWithItsOtherSearches"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "runnerimage/toolsrv/owner_linux_test.go",
           "tests": [
             "TestWritesAreOwnedBySpecOwner"
@@ -13327,7 +13346,7 @@
         {
           "path": "runnerimage/toolsrv/repeat_test.go",
           "tests": [
-            "TestTheThirdIdenticalCallCarriesTheNoticeAndTheSixthRepeatsIt",
+            "TestTheThirdIdenticalCallCarriesTheNoticeAndEverySixthRepeatsIt",
             "TestArgumentKeyOrderAndSpacingDoNotMakeACallDistinct",
             "TestAChangedResultIsNotARepeat",
             "TestTheThirdFailureWithTheSameErrorCarriesTheNotice",
@@ -13442,6 +13461,8 @@
             "TestGrepSearchesAKnowledgePack",
             "TestGlobMatcherIsRipgrepsGlob",
             "TestGrepFiltersTheInputsByGlob",
+            "TestGrepTakesMoreContextThanItGivesAsTheMost",
+            "TestGrepTakesAPathGivenFromInsideAnArea",
             "TestAGlobIsRelativeToTheNamedFolder",
             "TestAnInputsSearchReachesTheAgentUnchanged",
             "TestACallsGlobNeverBringsGitBack",

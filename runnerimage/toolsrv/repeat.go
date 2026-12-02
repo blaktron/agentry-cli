@@ -10,15 +10,34 @@ import (
 // The repeat notice: across a whole run, the server counts each tool call by
 // the tool and its arguments, and each failing call by the tool and its error
 // text. The third identical call, and the third failure with the same error,
-// have a notice appended to the tool's result, and the sixth repeats it. The
-// notice never blocks a tool: the tool has run and its result comes first,
-// unchanged. A harness's loop check sees only consecutive identical batches;
-// this sees a repeat whatever came between.
+// have a notice appended to the tool's result, and every sixth repeats it,
+// for as long as the repeating goes on. The notice never blocks a tool: the
+// tool has run and its result comes first, unchanged. A harness's loop check
+// sees only consecutive identical batches; this sees a repeat whatever came
+// between.
+//
+// A second notice is for a file searched piece by piece: each search of it
+// is a new call, so none is a repeat, yet a file small enough to read is
+// read once for less than a handful of searches cost. The server counts the
+// searches of each single file since that file was last read, and every
+// fileSearchNotice-th one says how large the file is and which call reads
+// it.
 
-// Notice counts at which a repeat is pointed out.
+// Notice counts at which a repeat is pointed out: the first, then every
+// repeatNoticeEvery-th.
 const (
-	repeatFirstNotice  = 3
-	repeatSecondNotice = 6
+	repeatFirstNotice = 3
+	repeatNoticeEvery = 6
+)
+
+const (
+	// fileSearchNotice is how many searches of one file, with no read of
+	// it between, come before each notice.
+	fileSearchNotice = 5
+	// fileSearchReads is the most read calls a file may take for its
+	// searches to be pointed out: a larger file is searched for good
+	// reason.
+	fileSearchReads = 4
 )
 
 // repeatAdvice ends every notice.
@@ -36,6 +55,51 @@ type callCount struct {
 type repeatLog struct {
 	calls    map[string]*callCount
 	failures map[string]int
+	// searches counts each file's searches since it was last read.
+	searches map[string]int
+}
+
+// searchedFile is one file a search read alone: the folder it is in and
+// its path there, as its read tool takes it, and how the search showed it.
+type searchedFile struct {
+	read, rel, shown string
+	bytes            int64
+}
+
+// noteFileSearch tallies a search of f alone and sets the call's notice
+// when it is due: f is small enough to read in fileSearchReads calls, and
+// this is another fileSearchNotice-th search of it since it was last read.
+// A run without f's read tool is told nothing.
+func (s *server) noteFileSearch(f searchedFile) {
+	if _, ok := s.tools[f.read]; !ok || f.bytes <= 0 {
+		return
+	}
+	page := s.spec.Limits.readCap()
+	reads := (f.bytes + page - 1) / page
+	if reads > fileSearchReads {
+		return
+	}
+	if s.repeats.searches == nil {
+		s.repeats.searches = map[string]int{}
+	}
+	key := f.read + "\x00" + f.rel
+	s.repeats.searches[key]++
+	n := s.repeats.searches[key]
+	if n%fileSearchNotice != 0 {
+		return
+	}
+	how := "returns all of it in one call"
+	if reads > 1 {
+		how = fmt.Sprintf("reads it in %d calls", reads)
+	}
+	s.callNote = fmt.Sprintf("\n\nNote: this is search %d of %s since it was last read. It is %d bytes: %s with path %q %s, and then every question about it is answered without another search.",
+		n, f.shown, f.bytes, f.read, f.rel, how)
+}
+
+// noteFileRead starts the tally of a file's searches again: the model has
+// the file's text.
+func (s *server) noteFileRead(tool, rel string) {
+	delete(s.repeats.searches, tool+"\x00"+rel)
 }
 
 // callKey identifies a call: the tool and its arguments as canonical JSON
@@ -73,7 +137,7 @@ func (s *server) noteRepeat(tool string, args json.RawMessage, text string, fail
 		return ""
 	}
 	if s.repeats.calls == nil {
-		s.repeats = repeatLog{calls: map[string]*callCount{}, failures: map[string]int{}}
+		s.repeats.calls, s.repeats.failures = map[string]*callCount{}, map[string]int{}
 	}
 	sum := sha256.Sum256([]byte(text))
 	key := callKey(tool, args)
@@ -98,4 +162,6 @@ func (s *server) noteRepeat(tool string, args json.RawMessage, text string, fail
 	return ""
 }
 
-func isNoticeCount(n int) bool { return n == repeatFirstNotice || n == repeatSecondNotice }
+func isNoticeCount(n int) bool {
+	return n == repeatFirstNotice || (n > 0 && n%repeatNoticeEvery == 0)
+}
