@@ -182,9 +182,14 @@ func failureReport(err error, receipts string) []string {
 	if receipts != "" {
 		lines = append(lines, "  receipts: "+receipts)
 	}
-	if class.RetryLikelyHelps {
+	switch {
+	case engine.NamesLoop(text):
+		// The run was started again on its conversation before it failed,
+		// so the same run has already been tried.
+		lines = append(lines, "  the model kept repeating calls it had already made; another model, or a narrower task, is likelier to finish than the same run again")
+	case class.RetryLikelyHelps:
 		lines = append(lines, "  running it again with the same inputs may well succeed")
-	} else {
+	default:
 		lines = append(lines, "  running it again with the same inputs is unlikely to help")
 	}
 	return lines

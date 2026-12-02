@@ -166,6 +166,12 @@ func TestAFailureReportNamesTheClassCauseReceiptsAndRetry(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("report:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	// A run its harness ended for repeating was already started again, so
+	// the report does not suggest the same run once more.
+	loop := failureReport(engine.Classify(engine.ExitHarness, errors.New("agent exited 3\nharness error: loop detected: the model kept repeating calls (search_inputs)")), "")
+	if last := loop[len(loop)-1]; !strings.Contains(last, "kept repeating calls") || strings.Contains(strings.Join(loop, "\n"), "may well succeed") {
+		t.Errorf("a loop's report: %q", loop)
+	}
 	// Under --verbose the detail an error carries beside its line is added.
 	flags.verbose = true
 	t.Cleanup(func() { flags.verbose = false })

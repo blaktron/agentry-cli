@@ -186,6 +186,34 @@ func TestLoopWatchTakesACallWhoseResultChangedForANewCall(t *testing.T) {
 	}
 }
 
+// TestLoopWatchComparesResultsWithoutTheirNote: a tool's note on a repeated
+// call counts the repeats, so it differs each time; the result it follows
+// is the same result.
+func TestLoopWatchComparesResultsWithoutTheirNote(t *testing.T) {
+	for _, c := range []struct{ result, want string }{
+		{"3 matches", "3 matches"},
+		{"3 matches\n\nNote: this is call 3 with these arguments, and the result has not changed. Take a different step toward the goal, read the checklist, or finish.", "3 matches"},
+		{"grep: no such area\n\nNote: grep has now failed 6 times with this same error. Take a different step toward the goal, read the checklist, or finish.", "grep: no such area"},
+		{"a.py:1: x\n\nNote: this is search 5 of /inputs/a.py since it was last read. It is 25 bytes: read_input with path \"a.py\" returns all of it in one call, and then every question about it is answered without another search.", "a.py:1: x"},
+		// A note that is not the last paragraph is part of the result.
+		{"intro\n\nNote: see below\n\nthe text", "intro\n\nNote: see below\n\nthe text"},
+		{"Note: a result that is one note", "Note: a result that is one note"},
+		{"a\n\nNote: one\n\nNote: two", "a\n\nNote: one"},
+	} {
+		if got := withoutNote(c.result); got != c.want {
+			t.Errorf("withoutNote(%q) = %q, want %q", c.result, got, c.want)
+		}
+	}
+	cfg := &proto.Loop{Repeats: 3, CycleRepeats: 2, MaxPeriod: 3, Window: 4, Stale: 3}
+	var w loopWatch
+	for i, result := range []string{"3 matches", "3 matches", "3 matches\n\nNote: this is call 3 with these arguments, and the result has not changed."} {
+		w.add(cfg, "search", `{"q":"x"}`, result)
+		if s := w.repeating(cfg); s.found() != (i == 2) {
+			t.Fatalf("call %d, the third carrying a note: %+v", i+1, s)
+		}
+	}
+}
+
 func TestLoopWatchSeesCallsThatRepeatEarlierOnesInAnyOrder(t *testing.T) {
 	cfg := &proto.Loop{Repeats: 3, CycleRepeats: 2, MaxPeriod: 3, Window: 8, Stale: 6}
 	var w loopWatch
