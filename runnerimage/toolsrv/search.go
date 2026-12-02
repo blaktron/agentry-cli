@@ -145,7 +145,7 @@ func grepSchema() map[string]any {
 		"type":         strProp(`search only files of this ripgrep type ("md", "py", "go", "json", "html")`),
 		"ignoreCase":   boolProp("match without regard to case"),
 		"fixedStrings": boolProp("match the pattern as literal text, not a regular expression"),
-		"context":      intProp(fmt.Sprintf("lines of context before and after each match, 0 to %d (output content only)", maxGrepContext)),
+		"context":      intProp(fmt.Sprintf("lines of context before and after each match, at most %d; with no output named, context shows the content", maxGrepContext)),
 		"output":       map[string]any{"type": "string", "enum": grepOutputs, "description": `"files" (the default) lists the files that match; "content" gives each matching line as path:line: text; "count" gives the matching lines per file`},
 		"maxResults":   intProp(fmt.Sprintf("most result lines to return (default %d, at most %d)", defaultGrepResults, maxGrepResults)),
 		"offset":       intProp("result line to start from, for the next page (default 0)"),
@@ -224,6 +224,9 @@ type searchScope struct {
 	display map[string]string
 	// personsInput: the answer is the person's own input.
 	personsInput bool
+	// one is the file the scope is, when it is a single file its folder
+	// has a read tool for.
+	one *searchedFile
 	// filtered says the call's glob was applied to byName's paths before
 	// they were listed; listingCut that the listing stopped at its share
 	// of the deadline.
@@ -264,7 +267,8 @@ func (s *server) scope(tool, p, view string, f inputsFilter, listBy time.Time) (
 	if p == "" {
 		return searchScope{}, fmt.Errorf("path is required: one of %s", s.searchAreaNames())
 	}
-	if !strings.HasPrefix(p, "/") {
+	rooted := strings.HasPrefix(p, "/")
+	if !rooted {
 		p = "/" + p
 	}
 	p = path.Clean(p)
@@ -296,6 +300,9 @@ func (s *server) scope(tool, p, view string, f inputsFilter, listBy time.Time) (
 			return s.workspaceScope(rel)
 		}
 		sc, err := folderScope(a.name, a.dir, rel)
+		if err == nil && a.name == "scratch" && sc.one != nil {
+			sc.one.read = ToolScratchRead
+		}
 		if err == nil && a.name == "knowledge" {
 			sc.hidden = map[string]bool{}
 			for _, k := range s.spec.Knowledge {
@@ -304,7 +311,38 @@ func (s *server) scope(tool, p, view string, f inputsFilter, listBy time.Time) (
 		}
 		return sc, err
 	}
+	if !rooted {
+		// A path given from inside an area, without the area in front, is
+		// that path when one area alone holds it.
+		var in []string
+		for _, a := range areas {
+			if a.ok && s.areaHolds(a.name, a.dir, strings.TrimPrefix(p, "/")) {
+				in = append(in, a.dir+p)
+			}
+		}
+		switch len(in) {
+		case 1:
+			return s.scope(tool, in[0], view, f, listBy)
+		case 0:
+		default:
+			return searchScope{}, fmt.Errorf("%s is in more than one area; give the path in full, one of %s", strings.TrimPrefix(p, "/"), strings.Join(in, ", "))
+		}
+	}
 	return searchScope{}, fmt.Errorf("%s is not an area this run can search; search one of %s", p, s.searchAreaNames())
+}
+
+// areaHolds reports whether rel names something in the area at dir.
+func (s *server) areaHolds(name, dir, rel string) bool {
+	if name == "inputs" {
+		idx, err := s.inputsIndex()
+		return err == nil && s.inputAt(idx, rel)
+	}
+	abs, err := resolveUnder(dir, rel)
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(abs)
+	return err == nil
 }
 
 // inputsFilter is grep's glob and type, for the inputs, which ripgrep is
@@ -322,12 +360,12 @@ func (s *server) inputsScope(rel, view string, f inputsFilter, listBy time.Time)
 	if err := validView(view); err != nil {
 		return searchScope{}, err
 	}
-	if f.typ != "" {
-		return searchScope{}, fmt.Errorf("type does not apply to %s; pass a glob (\"*.%s\")", s.spec.InputsDir, f.typ)
-	}
 	if rel != "." {
 		if _, err := resolveUnder(s.spec.InputsDir, rel); err != nil {
 			return searchScope{}, err
+		}
+		if idx, err := s.inputsIndex(); err == nil && !s.inputAt(idx, rel) {
+			return searchScope{}, s.noInputAt(idx, rel)
 		}
 	}
 	name := func(p string) string {
@@ -347,12 +385,27 @@ func (s *server) inputsScope(rel, view string, f inputsFilter, listBy time.Time)
 		}
 		keep = func(p string) bool { return match(name(p)) }
 	}
+	if f.typ != "" {
+		// ripgrep's own list says which names a type is, so a type
+		// chooses among the inputs as it does anywhere else.
+		ofType, err := s.typeMatcher(f.typ)
+		if err != nil {
+			return searchScope{}, err
+		}
+		glob := keep
+		keep = func(p string) bool { return ofType(p) && (glob == nil || glob(p)) }
+	}
 	targets, cut, err := s.searchTargets(rel, view, keep, listBy)
 	if err != nil {
 		return searchScope{}, err
 	}
 	sc := searchScope{area: "inputs", dir: "/", byName: true, display: map[string]string{}, personsInput: true,
-		read: []string{s.spec.InputsDir}, filtered: f.glob != "", listingCut: cut}
+		read: []string{s.spec.InputsDir}, filtered: f.glob != "" || f.typ != "", listingCut: cut}
+	if len(targets) == 1 && targets[0].path == rel {
+		if fi, err := os.Stat(targets[0].abs); err == nil {
+			sc.one = &searchedFile{read: ToolReadInput, rel: rel, shown: path.Join(filepath.ToSlash(s.spec.InputsDir), rel), bytes: fi.Size()}
+		}
+	}
 	if s.spec.InputsTextDir != "" {
 		sc.read = append(sc.read, s.spec.InputsTextDir)
 	}
@@ -361,6 +414,51 @@ func (s *server) inputsScope(rel, view string, f inputsFilter, listBy time.Time)
 		sc.display[t.abs] = path.Join(s.spec.InputsDir, t.path)
 	}
 	return sc, nil
+}
+
+// typeMatcher matches an input's path against ripgrep's file type typ, by
+// ripgrep's own list of the names each type is (rg --type-list, asked once
+// a run). ripgrep is given the inputs by name and so applies no type
+// itself.
+func (s *server) typeMatcher(typ string) (func(string) bool, error) {
+	if s.rgTypes == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), s.searchTimeout)
+		defer cancel()
+		r, failed := s.runRipgrepOnce(ctx, s.spec.InputsDir, []string{"--type-list"}, []string{s.spec.InputsDir})
+		if failed != "" || r.exit != 0 || r.timedOut {
+			return nil, fmt.Errorf("type could not be applied to %s; pass a glob (\"*.%s\")", s.spec.InputsDir, typ)
+		}
+		s.rgTypes = map[string][]string{}
+		for _, line := range strings.Split(string(r.stdout), "\n") {
+			name, globs, ok := strings.Cut(line, ": ")
+			if !ok {
+				continue
+			}
+			for _, g := range strings.Split(globs, ", ") {
+				if g = strings.TrimSpace(g); g != "" {
+					s.rgTypes[name] = append(s.rgTypes[name], g)
+				}
+			}
+		}
+	}
+	globs := s.rgTypes[typ]
+	if len(globs) == 0 {
+		return nil, fmt.Errorf("%q is not a file type ripgrep knows; pass a glob (\"*.%s\")", typ, typ)
+	}
+	var matchers []func(string) bool
+	for _, g := range globs {
+		if m, err := globMatcher(g); err == nil {
+			matchers = append(matchers, m)
+		}
+	}
+	return func(p string) bool {
+		for _, m := range matchers {
+			if m(p) {
+				return true
+			}
+		}
+		return false
+	}, nil
 }
 
 // folderScope is a folder or a file beneath an area's dir: ripgrep runs in
@@ -372,11 +470,14 @@ func folderScope(area, dir, rel string) (searchScope, error) {
 	}
 	fi, err := os.Stat(abs)
 	if err != nil {
-		return searchScope{}, fmt.Errorf("nothing at %s", path.Join(dir, rel))
+		return searchScope{}, fmt.Errorf("nothing at %s; %s", path.Join(dir, rel), nearby(filepath.ToSlash(dir), rel, osLook(dir)))
 	}
 	sc := searchScope{area: area, dir: abs, paths: []string{"."}, read: []string{dir}}
 	if !fi.IsDir() {
 		sc.dir, sc.paths = filepath.Dir(abs), []string{filepath.Base(abs)}
+		if fi.Mode().IsRegular() {
+			sc.one = &searchedFile{rel: rel, shown: path.Join(filepath.ToSlash(dir), rel), bytes: fi.Size()}
+		}
 	}
 	return sc, nil
 }
@@ -411,6 +512,9 @@ func (s *server) workspaceScope(rel string) (searchScope, error) {
 	sc, err := folderScope("workspace", s.spec.WorkspaceDir, rel)
 	if err == nil && len(grants) > 0 {
 		sc.read = granted
+	}
+	if err == nil && sc.one != nil {
+		sc.one.read = ToolFSRead
 	}
 	return sc, err
 }
@@ -740,8 +844,19 @@ func (s *server) toolGrep(raw json.RawMessage) (string, bool) {
 	if err := unmarshalArgs(raw, &a); err != nil {
 		return "grep: " + err.Error(), true
 	}
+	note := ""
+	if a.Context > maxGrepContext {
+		// More context than a search gives is the most it gives, said
+		// in the answer, not a refusal.
+		note = fmt.Sprintf("(context is at most %d lines before and after a match, so that is what is shown, not the %d asked for; read the file for more of it)", maxGrepContext, a.Context)
+		a.Context = maxGrepContext
+	}
 	if a.Output == "" {
-		a.Output = "files"
+		// Context is lines of content, so asking for it alone asks for
+		// the content.
+		if a.Output = "files"; a.Context > 0 {
+			a.Output = "content"
+		}
 	}
 	switch {
 	case a.Pattern == "":
@@ -752,7 +867,7 @@ func (s *server) toolGrep(raw json.RawMessage) (string, bool) {
 		return "grep: pattern holds a NUL or a newline; a match is one line (use \\n nowhere)", true
 	case !slices.Contains(grepOutputs, a.Output):
 		return fmt.Sprintf("grep: output %q is not one of %s", a.Output, strings.Join(grepOutputs, ", ")), true
-	case a.Context < 0 || a.Context > maxGrepContext:
+	case a.Context < 0:
 		return fmt.Sprintf("grep: context must be 0 to %d", maxGrepContext), true
 	case a.Context > 0 && a.Output != "content":
 		return `grep: context applies to output "content" alone`, true
@@ -771,8 +886,11 @@ func (s *server) toolGrep(raw json.RawMessage) (string, bool) {
 	}
 	if sc.filtered {
 		// ripgrep searches a file given by name whatever --glob says, so
-		// the server applied the inputs' glob as it listed them.
-		a.Glob = ""
+		// the server applied the inputs' glob and type as it listed them.
+		a.Glob, a.Type = "", ""
+	}
+	if sc.one != nil {
+		s.noteFileSearch(*sc.one)
 	}
 	if len(sc.paths) == 0 {
 		if sc.listingCut {
@@ -823,6 +941,9 @@ func (s *server) toolGrep(raw json.RawMessage) (string, bool) {
 	}
 	if failed := s.rgFailed("grep", r); failed != "" {
 		return failed, true
+	}
+	if note != "" {
+		r.lead = strings.TrimSuffix(note+"\n"+r.lead, "\n")
 	}
 	var lines []string
 	switch a.Output {

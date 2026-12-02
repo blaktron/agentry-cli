@@ -30,6 +30,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -76,11 +77,16 @@ func scratchWriteSchema() map[string]any {
 
 // scratchPath checks a name the model gave a scratch tool, as resolveUnder
 // does for the other roots, and returns it cleaned and relative to the
-// folder; "" is refused unless empty is allowed. The beneath.Dir the tool then
+// folder; "" is refused unless empty is allowed. A path given in full
+// beneath the folder is the same path relative to it (folderRel). The beneath.Dir the tool then
 // opens it through is what holds it beneath the folder.
 func (s *server) scratchPath(rel string) (string, error) {
 	if s.spec.ScratchDir == "" {
 		return "", errors.New("this run has no scratch folder")
+	}
+	rel, err := s.folderRel(s.spec.ScratchDir, rel)
+	if err != nil {
+		return "", err
 	}
 	if _, err := resolveUnder(s.spec.ScratchDir, rel); err != nil {
 		return "", err
@@ -90,6 +96,28 @@ func (s *server) scratchPath(rel string) (string, error) {
 
 func (s *server) scratchRoot() (*beneath.Dir, error) {
 	return beneath.Open(s.spec.ScratchDir)
+}
+
+// beneathLook looks at the folder root holds, through root.
+func beneathLook(root *beneath.Dir) folderLook {
+	return folderLook{
+		isDir: func(rel string) bool {
+			fi, err := root.Stat(rel)
+			return err == nil && fi.IsDir()
+		},
+		names: func(rel string) []string {
+			d, err := root.Open(rel)
+			if err != nil {
+				return nil
+			}
+			defer func() { _ = d.Close() }()
+			entries, err := d.ReadDir(-1)
+			if err != nil {
+				return nil
+			}
+			return entryNames(entries)
+		},
+	}
 }
 
 func (s *server) toolScratchRead(raw json.RawMessage) (string, bool) {
@@ -123,9 +151,10 @@ func (s *server) toolScratchRead(raw json.RawMessage) (string, bool) {
 	s.checked("scratch")
 	f, err := root.Open(rel)
 	if err != nil {
-		return "scratch_read: " + err.Error(), true
+		return "scratch_read: " + notThere(err, "the scratch folder", rel, beneathLook(root)).Error(), true
 	}
 	defer func() { _ = f.Close() }()
+	s.noteFileRead(ToolScratchRead, rel)
 	if fi, err := f.Stat(); err == nil && !fi.IsDir() {
 		head, err := binaryHead(f)
 		if err != nil {
@@ -176,6 +205,9 @@ func (s *server) toolScratchSearch(raw json.RawMessage) (string, bool) {
 	}
 	defer func() { _ = root.Close() }()
 	s.checked("scratch")
+	if fi, err := root.Stat(rel); err == nil && fi.Mode().IsRegular() {
+		s.noteFileSearch(searchedFile{read: ToolScratchRead, rel: rel, shown: path.Join(filepath.ToSlash(s.spec.ScratchDir), rel), bytes: fi.Size()})
+	}
 	var m matches
 	err = fs.WalkDir(root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -195,7 +227,7 @@ func (s *server) toolScratchSearch(raw json.RawMessage) (string, bool) {
 		return nil
 	})
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Sprintf("scratch_search: nothing in the scratch folder at %q", rel), true
+		return "scratch_search: " + notThere(err, "the scratch folder", rel, beneathLook(root)).Error(), true
 	}
 	if err != nil {
 		return "scratch_search: " + err.Error(), true
@@ -249,7 +281,7 @@ func (s *server) toolScratchList(raw json.RawMessage) (string, bool) {
 	s.checked("scratch")
 	d, err := root.Open(rel)
 	if err != nil {
-		return "scratch_list: " + err.Error(), true
+		return "scratch_list: " + notThere(err, "the scratch folder", rel, beneathLook(root)).Error(), true
 	}
 	defer func() { _ = d.Close() }()
 	return listDir(ToolScratchList, d, a.Offset, s.spec.Limits.budget())

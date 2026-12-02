@@ -263,17 +263,22 @@ func (s *server) workspacePath(rel string) (string, error) {
 }
 
 // workspaceRel is a path the model gave a workspace tool, in the form the
-// tools take: relative to the workspace. The System Prompt and the search
-// tools show the workspace's folders by their full paths, so a path beneath
-// the workspace given in full is the same path relative to it, and the
-// workspace itself is ".". Any other path is returned as given, for the
-// grant and workspacePath to judge: nothing is reached that the relative
-// form would not reach.
+// tools take: relative to the workspace (rootRel).
 func (s *server) workspaceRel(p string) string {
-	if !filepath.IsAbs(s.spec.WorkspaceDir) {
+	return rootRel(s.spec.WorkspaceDir, p)
+}
+
+// rootRel is a path the model gave a tool of the folder at root, in the
+// form the tool takes: relative to root. The System Prompt and the search
+// tools show each folder by its full path, so a path beneath root given in
+// full is the same path relative to it, and root itself is ".". Any other
+// path is returned as given, for the tool's own check to judge: nothing is
+// reached that the relative form would not reach.
+func rootRel(root, p string) string {
+	if root == "" || !filepath.IsAbs(root) {
 		return p
 	}
-	root := path.Clean(s.workspaceRoot())
+	root = path.Clean(filepath.ToSlash(root))
 	clean := path.Clean(p)
 	if clean == root {
 		return "."
@@ -282,6 +287,48 @@ func (s *server) workspaceRel(p string) string {
 		return rel
 	}
 	return p
+}
+
+// toolFolder is one of the folders a run's file tools read, as an answer
+// names it: what it is called, and the tool that reads a file in it.
+type toolFolder struct {
+	dir, what, read string
+}
+
+// toolFolders are the folders this run's tools read, each with the tool
+// that reads it when the run has that tool.
+func (s *server) toolFolders() []toolFolder {
+	var out []toolFolder
+	for _, f := range []toolFolder{
+		{s.spec.InputsDir, "the inputs", ToolReadInput},
+		{s.spec.ScratchDir, "the scratch folder", ToolScratchRead},
+		{s.spec.WorkspaceDir, "the workspace", ToolFSRead},
+	} {
+		if _, ok := s.tools[f.read]; ok && f.dir != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// folderRel is rootRel for a tool of the folder at root, which also answers
+// a path given in full beneath another of the run's folders: the error
+// names the folder and the tool that reads it there, so the next call is
+// the one that works. Any other path is returned as given.
+func (s *server) folderRel(root, p string) (string, error) {
+	rel := rootRel(root, p)
+	if rel != p || !path.IsAbs(p) {
+		return rel, nil
+	}
+	for _, f := range s.toolFolders() {
+		if f.dir == root {
+			continue
+		}
+		if in := rootRel(f.dir, p); in != p {
+			return "", fmt.Errorf("path %q is in %s: %s reads it, with path %q", p, f.what, f.read, in)
+		}
+	}
+	return p, nil
 }
 
 // workspaceRoot is the workspace's path as the model sees it.

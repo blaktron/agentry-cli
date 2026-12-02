@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -184,8 +185,8 @@ func TestRipgrepsArgumentsAreFixed(t *testing.T) {
 		{"pattern": "", "path": s.spec.ScratchDir},
 		{"pattern": "a", "path": s.spec.ScratchDir, "type": "--pre"},
 		{"pattern": "a", "path": s.spec.ScratchDir, "output": "lines"},
-		{"pattern": "a", "path": s.spec.ScratchDir, "context": 6, "output": "content"},
-		{"pattern": "a", "path": s.spec.ScratchDir, "context": 1},
+		{"pattern": "a", "path": s.spec.ScratchDir, "context": -1, "output": "content"},
+		{"pattern": "a", "path": s.spec.ScratchDir, "context": 1, "output": "count"},
 		{"pattern": "a", "path": s.spec.ScratchDir, "glob": "a\nb"},
 		{"pattern": strings.Repeat("a", maxGrepPattern+1), "path": s.spec.ScratchDir},
 	} {
@@ -426,7 +427,7 @@ func TestGlobMatcherIsRipgrepsGlob(t *testing.T) {
 
 // TestGrepFiltersTheInputsByGlob: ripgrep would search every input it is
 // given by name, so the server keeps only the ones the glob matches, and
-// refuses a type there.
+// the ones of a type by ripgrep's own list of what the type is.
 func TestGrepFiltersTheInputsByGlob(t *testing.T) {
 	spec := decodedSpec(t)
 	s := searchServer(t, spec, realRipgrep(t))
@@ -434,8 +435,79 @@ func TestGrepFiltersTheInputsByGlob(t *testing.T) {
 	if isErr || got != spec.InputsDir+"/notes.txt" {
 		t.Errorf("glob over the inputs: (%q, %v)", got, isErr)
 	}
-	if got, isErr := grepCall(t, s, map[string]any{"pattern": "review", "path": spec.InputsDir, "type": "txt"}); !isErr || !strings.Contains(got, "pass a glob") {
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "review", "path": spec.InputsDir, "ignoreCase": true, "type": "txt"}); isErr || got != spec.InputsDir+"/notes.txt" {
 		t.Errorf("type over the inputs: (%q, %v)", got, isErr)
+	}
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "review", "path": spec.InputsDir, "ignoreCase": true, "type": "txt", "glob": "*.md"}); isErr || !strings.HasPrefix(got, "no file in inputs") {
+		t.Errorf("a type and a glob no input is both of: (%q, %v)", got, isErr)
+	}
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "review", "path": spec.InputsDir, "type": "nosuchtype"}); !isErr || !strings.Contains(got, "pass a glob") {
+		t.Errorf("a type ripgrep does not know: (%q, %v)", got, isErr)
+	}
+}
+
+// TestGrepTakesMoreContextThanItGivesAsTheMost: a context past the most is
+// the most, said in the answer, and a context with no output named shows
+// the content it is the context of.
+func TestGrepTakesMoreContextThanItGivesAsTheMost(t *testing.T) {
+	spec := scratchSpec(t)
+	var text strings.Builder
+	for i := 1; i <= 30; i++ {
+		fmt.Fprintf(&text, "line %d\n", i)
+	}
+	mustWrite(t, filepath.Join(spec.ScratchDir, "log.txt"), []byte(text.String()))
+	s := searchServer(t, spec, realRipgrep(t))
+	got, isErr := grepCall(t, s, map[string]any{"pattern": "line 15", "path": spec.ScratchDir, "context": 15})
+	if isErr {
+		t.Fatalf("context 15: %s", got)
+	}
+	if !strings.HasPrefix(got, "(context is at most 5 lines") || !strings.Contains(got, "the 15 asked for") {
+		t.Errorf("the answer does not say what it did with the context: %q", got)
+	}
+	for _, want := range []string{"line 10", "line 15", "line 20"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the answer leaves out %q: %q", want, got)
+		}
+	}
+	for _, not := range []string{"line 9\n", "line 21"} {
+		if strings.Contains(got, not) {
+			t.Errorf("the answer shows %q, past five lines of context: %q", not, got)
+		}
+	}
+	got, isErr = grepCall(t, s, map[string]any{"pattern": "line 15", "path": spec.ScratchDir, "context": 1})
+	if isErr || !strings.Contains(got, "line 14") || !strings.Contains(got, "line 16") || strings.Contains(got, "context is at most") {
+		t.Errorf("context alone: (%q, %v), want the content with its context", got, isErr)
+	}
+}
+
+// TestGrepTakesAPathGivenFromInsideAnArea: a path without its area in
+// front is searched where one area alone holds it, and refused, naming
+// both, where two do.
+func TestGrepTakesAPathGivenFromInsideAnArea(t *testing.T) {
+	spec := inputsSpec(t)
+	spec.ScratchDir = t.TempDir()
+	mustWrite(t, filepath.Join(spec.ScratchDir, "osv", "ids.md"), []byte("GHSA-1234\n"))
+	mustWrite(t, filepath.Join(spec.InputsDir, "repository", "app.py"), []byte("import os\n"))
+	mustWrite(t, filepath.Join(spec.ScratchDir, "both.txt"), []byte("x\n"))
+	mustWrite(t, filepath.Join(spec.InputsDir, "both.txt"), []byte("x\n"))
+	s := searchServer(t, spec, realRipgrep(t))
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "GHSA", "path": "osv/ids.md"}); isErr || got != spec.ScratchDir+"/osv/ids.md" {
+		t.Errorf("a scratch path from inside it: (%q, %v)", got, isErr)
+	}
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "import", "path": "repository"}); isErr || got != spec.InputsDir+"/repository/app.py" {
+		t.Errorf("an inputs path from inside them: (%q, %v)", got, isErr)
+	}
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "x", "path": "both.txt"}); !isErr || !strings.Contains(got, "more than one area") {
+		t.Errorf("a path two areas hold: (%q, %v)", got, isErr)
+	}
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "x", "path": "nowhere/at/all"}); !isErr || !strings.Contains(got, "is not an area") {
+		t.Errorf("a path no area holds: (%q, %v)", got, isErr)
+	}
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "x", "path": spec.ScratchDir + "/osv/id.md"}); !isErr || !strings.Contains(got, "ids.md") {
+		t.Errorf("a scratch file that is not there: (%q, %v), want what the folder holds", got, isErr)
+	}
+	if got, isErr := grepCall(t, s, map[string]any{"pattern": "x", "path": spec.InputsDir + "/app.py"}); !isErr || !strings.Contains(got, "repository/app.py") {
+		t.Errorf("an input that is not there: (%q, %v), want the nearest input", got, isErr)
 	}
 }
 

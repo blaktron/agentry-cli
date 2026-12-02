@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -346,7 +347,11 @@ func (s *server) toolSearchInputs(raw json.RawMessage) (string, bool) {
 	}
 	clean := "."
 	if a.Path != "" {
-		clean = path.Clean(a.Path)
+		rel, err := s.folderRel(s.spec.InputsDir, a.Path)
+		if err != nil {
+			return s.failed("search_inputs", err)
+		}
+		clean = path.Clean(rel)
 		if _, err := resolveUnder(s.spec.InputsDir, clean); err != nil {
 			return s.failed("search_inputs", err)
 		}
@@ -360,6 +365,12 @@ func (s *server) toolSearchInputs(raw json.RawMessage) (string, bool) {
 	if err != nil {
 		return s.failed("search_inputs", err)
 	}
+	if len(targets) == 0 && !cut {
+		if idx, err := s.inputsIndex(); err == nil && !s.inputAt(idx, clean) {
+			return s.failed("search_inputs", s.noInputAt(idx, clean))
+		}
+	}
+	s.noteInputSearch(clean, targets)
 	var m matches
 	for _, t := range targets {
 		if time.Now().After(deadline) {
@@ -507,9 +518,20 @@ func (s *server) searchTargets(clean, view string, keep func(string) bool, deadl
 		return nil
 	})
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, fmt.Errorf("no input at %q", clean)
+		return nil, false, s.noInputAt(nil, clean)
 	}
 	return out, cut, err
+}
+
+// noteInputSearch tallies a search whose path names one input, the only
+// target, for the notice of a file searched piece by piece (repeat.go).
+func (s *server) noteInputSearch(clean string, targets []searchTarget) {
+	if len(targets) != 1 || targets[0].path != clean {
+		return
+	}
+	if fi, err := os.Stat(targets[0].abs); err == nil {
+		s.noteFileSearch(searchedFile{read: ToolReadInput, rel: clean, shown: path.Join(filepath.ToSlash(s.spec.InputsDir), clean), bytes: fi.Size()})
+	}
 }
 
 // readPrefix reads at most limit bytes of a file, cut back to a rune

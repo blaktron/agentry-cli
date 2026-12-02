@@ -87,7 +87,6 @@ func TestADeliverableTitleIsOneLineOfPlainText(t *testing.T) {
 	s := newTestServer(t, spec)
 	bidi := string(rune(0x202e)) // right-to-left override
 	for name, args := range map[string]map[string]any{
-		"a title without the mark": {"path": "a.md", "content": "x", "title": "Summary"},
 		"the mark taken off":       {"path": "a.md", "content": "x", "deliverable": false, "title": "Summary"},
 		"a line break":             {"path": "a.md", "content": "x", "deliverable": true, "title": "one\ntwo"},
 		"a control character":      {"path": "a.md", "content": "x", "deliverable": true, "title": "a" + string(rune(7)) + "b"},
@@ -105,6 +104,13 @@ func TestADeliverableTitleIsOneLineOfPlainText(t *testing.T) {
 	}
 	if got := readDeliverables(t, spec); len(got) != 0 {
 		t.Errorf("a refused call marked %+v", got)
+	}
+	// Only a deliverable has a title, so a title alone marks the file.
+	if got, isErr := s.toolWriteReport(rawArgs(t, map[string]any{"path": "named.md", "content": "x", "title": "Summary"})); isErr || !strings.HasSuffix(got, "; marked as a deliverable: Summary") {
+		t.Errorf("a title without the mark = (%q, %v), want the file marked", got, isErr)
+	}
+	if got := readDeliverables(t, spec); len(got) != 1 || got[0] != (DeliverableEntry{Path: "reports/named.md", Title: "Summary", Marked: true}) {
+		t.Errorf("a title without the mark recorded %+v", got)
 	}
 	if got, isErr := s.toolWriteReport(rawArgs(t, map[string]any{"path": "ok.md", "content": "x", "deliverable": true, "title": strings.Repeat("é", 120)})); isErr {
 		t.Errorf("a 120-character title = %q", got)
@@ -161,8 +167,8 @@ func TestExportPDFMarksADeliverable(t *testing.T) {
 	}
 	// A refused title renders nothing.
 	before, _ := os.ReadDir(filepath.Join(spec.OutDir, "reports"))
-	if got, isErr := exportPDF(t, s, map[string]any{"source": "reports/summary.md", "path": "other.pdf", "title": "x"}); !isErr || !strings.Contains(got, "title") {
-		t.Errorf("a title without the mark = (%q, %v)", got, isErr)
+	if got, isErr := exportPDF(t, s, map[string]any{"source": "reports/summary.md", "path": "other.pdf", "deliverable": false, "title": "x"}); !isErr || !strings.Contains(got, "title") {
+		t.Errorf("a title with the mark taken off = (%q, %v)", got, isErr)
 	}
 	after, _ := os.ReadDir(filepath.Join(spec.OutDir, "reports"))
 	if len(before) != len(after) {
