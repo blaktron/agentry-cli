@@ -43,7 +43,7 @@ const (
 // add notes one call and the result it gave.
 func (w *loopWatch) add(cfg *proto.Loop, name, arguments, result string) {
 	args := name + "\x00" + canonicalJSON(arguments)
-	sum := sha256.Sum256([]byte(result))
+	sum := sha256.Sum256([]byte(withoutNote(result)))
 	w.calls = append(w.calls, watched{name: name, sig: args + "\x00" + string(sum[:])})
 	// No check looks further back than the longest sequence at its
 	// threshold; a generous bound keeps the memory small on a long turn.
@@ -69,6 +69,21 @@ func (w *loopWatch) add(cfg *proto.Loop, name, arguments, result string) {
 		}
 		w.recent = w.recent[1:]
 	}
+}
+
+// noteLead opens a note a tool appends to its result as a last paragraph.
+const noteLead = "\n\nNote: "
+
+// withoutNote is a result without a last paragraph that begins "Note: ".
+// The run's tools end a repeated call's result with such a note, which
+// counts the repeats and so differs every time it comes: compared with it,
+// the very call a note points out would never be the same call twice.
+func withoutNote(result string) string {
+	at := strings.LastIndex(result, noteLead)
+	if at < 0 || strings.Contains(result[at+len(noteLead):], "\n\n") {
+		return result
+	}
+	return result[:at]
 }
 
 // reset forgets the newest calls, so the next streak is counted afresh. The

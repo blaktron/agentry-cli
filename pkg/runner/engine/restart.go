@@ -56,6 +56,10 @@ func exitedOnLoop(p Params, reported, stderrPath string) bool {
 	return namesLoop(reported) || namesLoop(lastLines(stderrPath, capacityStderrLines))
 }
 
+// NamesLoop reports whether a failure's text says a harness ended on its
+// loop detector.
+func NamesLoop(s string) bool { return namesLoop(s) }
+
 func namesLoop(s string) bool {
 	s = strings.ToLower(s)
 	return strings.Contains(s, "loop_detected") || strings.Contains(s, "loop detected")
