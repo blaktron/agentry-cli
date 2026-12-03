@@ -1565,13 +1565,18 @@
           "tests": [
             "TestRunsListsTheRunsNewestFirst",
             "TestRunsWithNoRunsSaysSo",
-            "TestOpenFindsTheRunAndHandsItToTheFileManager"
+            "TestOpenFindsTheRunAndHandsItToTheFileManager",
+            "TestRunsShowSaysWhatAFinishedRunDid",
+            "TestRunsShowLeavesASessionsOwnTranscriptAsItIs",
+            "TestRunsShowWritesNoTranscriptThroughALinkAndPrintsAFoldersNameOnOneLine",
+            "TestRunsShowSaysWhatIsWrongWithARunItCannotShow"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "source/file contract",
+            "explicit skip"
           ]
         },
         {
@@ -2309,6 +2314,19 @@
           ]
         },
         {
+          "path": "internal/harnesstest/recorded_test.go",
+          "tests": [
+            "TestARunWithRepeatsAFailedCallACutReplyAndASummary"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
           "path": "internal/harnesstest/session_test.go",
           "tests": [
             "TestASessionRunsEachPromptAsATurnOfOneConversation",
@@ -2403,6 +2421,34 @@
             "TestAMissingDirectoryListsNothing",
             "TestARunWithoutMetaReadsTheEnvelopeFilesTime",
             "TestFindByPathNameIdAndPrefix"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        }
+      ]
+    },
+    {
+      "owner": "internal/runreport",
+      "behavior": "Reads what a finished run did from its output folder: the model requests, the tools, the repeats, the conversation's size, the summaries and the notices, as text, as JSON and as a transcript",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "internal/runreport/report_test.go",
+          "tests": [
+            "TestARecordedRunOfTheAgentryHarnessIsShownInFull",
+            "TestARecordedRunOfAnotherHarnessIsShownAsFarAsItsEventsGo",
+            "TestARunThatHasNotFinishedOrIsNotThereIsNamedAsSuch",
+            "TestARunWhoseFilesArePartlyMissingSaysWhichAndShowsTheRest",
+            "TestARunOfAnEarlierVersionOfTheHarnessIsReadWithWhatItKept",
+            "TestWhatIsReadFromTheRunFolderIsMadeSafeForATerminal",
+            "TestTwoCallsWithTheSameArgumentsWrittenAnotherWayAreOneRepeat",
+            "TestASessionOfTheAgentryHarnessIsShownLikeARun",
+            "TestASessionOfAnotherHarnessIsShownFromTheSessionsOwnEvents",
+            "TestAReplyThatWasAskedForAgainIsCountedOnce"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7544,12 +7590,15 @@
             "TestAFigureTheHarnessDidNotReportIsLeftOutOfTheEnvelope",
             "TestTheEnvelopeKeepsNoTextOfTheModelsAsAToolsName",
             "TestAStartedAgainHarnesssFiguresAreTheRuns",
-            "TestWhichFiguresEachHarnesssRecordedRunReports"
+            "TestWhichFiguresEachHarnesssRecordedRunReports",
+            "TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
-          "dependencyHints": []
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "pkg/runner/engine/finishcheck_test.go",
@@ -10702,6 +10751,23 @@
             "source/file contract",
             "real-time wait"
           ]
+        }
+      ]
+    },
+    {
+      "owner": "pkg/runner/session",
+      "behavior": "The interactive run API a chat surface talks to: turns as prompts to the harness, inputs as a read-only file drop, both recorded as receipts, and the transcript a conversation is read from",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "pkg/runner/session/transcript_test.go",
+          "tests": [
+            "TestATranscriptReadsTheSameForARunAndASessionButForItsLastLine"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },

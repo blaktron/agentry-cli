@@ -459,7 +459,7 @@ func TestSessionTurnsInputsAndReceipts(t *testing.T) {
 		}
 	}
 	// An error the session recorded is a line of the transcript.
-	if got := transcript(env, []session.Event{{Kind: session.KindError, Text: "the harness said no"}}); !strings.Contains(got, "- error: the harness said no\n") {
+	if got := session.Transcript(env, []session.Event{{Kind: session.KindError, Text: "the harness said no"}}); !strings.Contains(got, "- error: the harness said no\n") {
 		t.Errorf("an error event is missing from the transcript:\n%s", got)
 	}
 	if len(f.Leftover) != 0 {

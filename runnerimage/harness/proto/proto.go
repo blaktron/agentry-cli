@@ -557,7 +557,14 @@ type Event struct {
 	Continued bool `json:"continued,omitempty"`
 	// Tools is the names of the tools the model is offered (ready).
 	Tools []string `json:"tools,omitempty"`
+	// Summary is the text the conversation was replaced by (a compaction
+	// warning).
+	Summary string `json:"summary,omitempty"`
 }
+
+// RequestSummary marks the token count of a request that asked the model
+// for a summary of the conversation (a usage event's request).
+const RequestSummary = "summary"
 
 // Usage is the token count of one model request.
 type Usage struct {
@@ -577,6 +584,9 @@ type Usage struct {
 	// Model is the model that answered, as its server named it; absent
 	// when the server named none.
 	Model string `json:"model,omitempty"`
+	// Request says what the request was when it was not one of the
+	// conversation's own, one of the Request constants; absent otherwise.
+	Request string `json:"request,omitempty"`
 	// Started, FirstByte and Ended are when the request was sent, when the
 	// first byte of its reply was read and when the reply was whole, in UTC
 	// as RFC 3339 with fractions of a second. A request that was sent again

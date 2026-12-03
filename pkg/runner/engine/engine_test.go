@@ -7,6 +7,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
+	"github.com/blaktron/agentry-cli/internal/runreport"
 	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/compile"
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
@@ -1324,6 +1326,29 @@ func assertReceiptsRedact(t *testing.T, p Params, f *dockerx.Fake) {
 	b, err := os.ReadFile(filepath.Join(p.OutDir, "result.json"))
 	if err != nil || strings.Contains(string(b), secret) || strings.Contains(string(b), apiKey) {
 		t.Errorf("result.json leaks: %v %s", err, b)
+	}
+	// What a reader is later shown of the run is read from those receipts:
+	// its report, as text and as JSON, and its transcript carry the masked
+	// form too.
+	report, err := runreport.Load(p.OutDir)
+	if err != nil {
+		t.Fatalf("the run's report: %v", err)
+	}
+	var text bytes.Buffer
+	if err := report.Text(&text); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"the report": text.String(), "the report as JSON": string(doc), "the transcript": report.Transcript()} {
+		if strings.Contains(got, secret) || strings.Contains(got, apiKey) {
+			t.Errorf("%s carries a secret: %s", name, got)
+		}
+	}
+	if got := report.Transcript(); !strings.Contains(got, "the key is [redacted] and the token [redacted]") {
+		t.Errorf("the transcript lost the masked answer: %s", got)
 	}
 }
 

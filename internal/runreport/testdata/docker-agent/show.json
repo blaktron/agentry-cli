@@ -1,0 +1,126 @@
+{
+  "agentry": "run-report/v1",
+  "run": {
+    "dir": "docker-agent",
+    "runId": "c4e94f39f66f4fb4",
+    "ref": "example/hello-report@1.0.0",
+    "status": "ok",
+    "exitCode": 0,
+    "exitClass": "ok",
+    "exitClassMeaning": "the run finished and its result was collected",
+    "retryLikelyHelps": false,
+    "started": "2026-10-30T21:26:27Z",
+    "ended": "2026-10-30T21:26:32Z",
+    "wallMs": 4310,
+    "harness": "docker-agent",
+    "model": "anthropic/claude-sonnet-5-5",
+    "mode": "autonomous"
+  },
+  "requests": [
+    {
+      "n": 1,
+      "inputTokens": 9632,
+      "cachedInputTokens": 0,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": false,
+      "outputTokens": 76,
+      "contextTokens": 0
+    },
+    {
+      "n": 2,
+      "inputTokens": 9799,
+      "cachedInputTokens": 0,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": false,
+      "outputTokens": 155,
+      "contextTokens": 0
+    },
+    {
+      "n": 3,
+      "inputTokens": 9989,
+      "cachedInputTokens": 0,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": false,
+      "outputTokens": 9,
+      "contextTokens": 0
+    }
+  ],
+  "tools": [
+    {
+      "name": "fs_read",
+      "calls": 1,
+      "failed": 0,
+      "timed": 0,
+      "totalMs": 0,
+      "longestMs": 0,
+      "resultBytes": 25
+    },
+    {
+      "name": "fs_list",
+      "calls": 1,
+      "failed": 0,
+      "timed": 0,
+      "totalMs": 0,
+      "longestMs": 0,
+      "resultBytes": 40
+    },
+    {
+      "name": "write_report",
+      "calls": 1,
+      "failed": 0,
+      "timed": 0,
+      "totalMs": 0,
+      "longestMs": 0,
+      "resultBytes": 82
+    }
+  ],
+  "summaries": [],
+  "notices": [
+    {
+      "afterRequest": 2,
+      "code": "loop_nudge",
+      "words": "Loop nudge 1: 5 consecutive identical calls to shell; the agent was told to reach its goal another way."
+    }
+  ],
+  "ending": {
+    "turns": 0
+  },
+  "unavailable": [
+    {
+      "what": "when each request was sent and answered",
+      "why": "this run was made by the harness docker-agent, and what agentry reads of its events holds no times for a request"
+    },
+    {
+      "what": "how long each tool took",
+      "why": "this run was made by the harness docker-agent, and what agentry reads of its events holds no duration for a call"
+    },
+    {
+      "what": "how the conversation grew",
+      "why": "this run was made by the harness docker-agent, and what agentry reads of its events holds no size for the conversation"
+    },
+    {
+      "what": "the share of the input read from the provider's cache",
+      "why": "this run was made by the harness docker-agent, and what agentry reads of its events holds no count of the input read from a cache"
+    },
+    {
+      "what": "why the last turn ended",
+      "why": "this run was made by the harness docker-agent, and what agentry reads of its events holds no reason for a turn's end"
+    },
+    {
+      "what": "the calls made again with the same arguments",
+      "why": "only the events of the Agentry harness are read for it, and this run was made by the harness docker-agent"
+    },
+    {
+      "what": "the replies that carried no reasoning",
+      "why": "only the events of the Agentry harness are read for it, and this run was made by the harness docker-agent"
+    },
+    {
+      "what": "what was added to the conversation",
+      "why": "only the events of the Agentry harness are read for it, and this run was made by the harness docker-agent"
+    },
+    {
+      "what": "each summary's text",
+      "why": "only the events of the Agentry harness are read for it, and this run was made by the harness docker-agent"
+    }
+  ]
+}

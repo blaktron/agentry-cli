@@ -698,6 +698,7 @@ func (h *Harness) usage(reply *answered, what string) error {
 		ContextLimit:  h.window(),
 		CostUSD:       h.cost(),
 		Model:         model,
+		Request:       what,
 		Started:       started, FirstByte: first, Ended: ended,
 	}})
 	return nil
