@@ -1672,6 +1672,9 @@ type eventCollector struct {
 
 	turns      int
 	loopNudges int
+	// figures are the counts the envelope gives of the run's tools, its
+	// conversation's size and the model server's cache.
+	figures runFigures
 	// lengthRecoveries counts the answers the harness took out at the
 	// output limit (adapter.EventLengthRecovery), by what was cut.
 	lengthRecoveries receipt.LengthRecoveries
@@ -1818,6 +1821,7 @@ func (c *eventCollector) recordRaw(line []byte) {
 func (c *eventCollector) record(ev adapter.Event) {
 	ev = c.pair(ev)
 	defer c.notifyEvent(ev)
+	c.figures.record(ev, c.redact.String)
 	switch ev.Kind {
 	case adapter.EventToolCall:
 		c.curText.Reset() // text before a tool call is its own message
@@ -2044,7 +2048,7 @@ func (c *eventCollector) emptyEnd() string {
 }
 
 func (c *eventCollector) usage() receipt.Usage {
-	return withBase(receipt.Usage{
+	u := receipt.Usage{
 		InputTokens:      c.inTok,
 		OutputTokens:     c.outTok,
 		TotalTokens:      c.totTok,
@@ -2054,7 +2058,9 @@ func (c *eventCollector) usage() receipt.Usage {
 		LengthRecoveries: c.lengthRecoveries,
 		ResultClears:     c.resultClears,
 		Compactions:      c.compactions,
-	}, c.base)
+	}
+	c.figures.into(&u)
+	return withBase(u, c.base)
 }
 
 // sandboxHosts pins the run network's two aliases — the gateway and the

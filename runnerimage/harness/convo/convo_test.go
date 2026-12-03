@@ -266,3 +266,115 @@ func TestProjectAppliesTheRecordsEdits(t *testing.T) {
 		t.Errorf("after a compaction that keeps nothing:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// A file whose requests and calls were written without their times has none
+// of those fields. It is read as it is: the messages it gives are the ones
+// it gave when it was written, byte for byte, and opening it changes nothing
+// in it.
+func TestAFileWithNoTimesReadsAsItDid(t *testing.T) {
+	// One file whose conversation was replaced by a summary, and one that
+	// still shows its cut-off reply and its cleared result.
+	for _, id := range []string{"untimed", "untimed-whole"} {
+		t.Run(id, func(t *testing.T) { untimedFileReadsAsItDid(t, id) })
+	}
+}
+
+func untimedFileReadsAsItDid(t *testing.T, id string) {
+	file, err := os.ReadFile(filepath.Join("testdata", id+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join("testdata", id+".messages.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`"started"`, `"firstByte"`, `"ended"`, `"durationMs"`, `"model"`, `"CacheReported"`} {
+		if strings.Contains(string(file), field) {
+			t.Fatalf("the file holds %s", field)
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, id+".jsonl")
+	if err := os.WriteFile(path, file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, existed, err := Open(dir, id)
+	if err != nil || !existed {
+		t.Fatalf("open: existed %v, %v", existed, err)
+	}
+	got, err := json.MarshalIndent(l.Messages(), "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got)+"\n" != string(want) {
+		t.Errorf("the file's messages changed:\n%s", got)
+	}
+	// Every entry is written back as it was read: no field it did not
+	// have appears, none it had is lost.
+	lines := strings.Split(strings.TrimSuffix(string(file), "\n"), "\n")
+	entries := l.Entries()
+	if len(entries) != len(lines) {
+		t.Fatalf("%d entries read from %d lines", len(entries), len(lines))
+	}
+	for i, e := range entries {
+		again, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The file is written without HTML escaping; Marshal escapes.
+		var a, b any
+		if json.Unmarshal(again, &a) != nil || json.Unmarshal([]byte(lines[i]), &b) != nil {
+			t.Fatalf("line %d is not JSON", i+1)
+		}
+		ja, _ := json.Marshal(a)
+		jb, _ := json.Marshal(b)
+		if string(ja) != string(jb) {
+			t.Errorf("line %d reads back as\n%s\nand was\n%s", i+1, ja, jb)
+		}
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(file) {
+		t.Error("opening the file changed it")
+	}
+}
+
+// The times, the model's name and a call's duration are no part of the
+// messages: a record gives the same ones with them and without.
+func TestWhenThingsHappenedIsNoPartOfTheMessages(t *testing.T) {
+	ms := int64(1250)
+	timed := []Entry{
+		{Kind: KindHeader, Version: Version, Conversation: "c"},
+		{Kind: KindUser, Text: "task"},
+		{Kind: KindAssistant, Parts: []llm.Part{{Kind: llm.Reasoning, Text: "hm"}, call("a", "fs_read")}},
+		{Kind: KindUsage, Usage: &llm.Usage{Input: 5, CacheRead: 7, CacheReported: true},
+			Model: "m-1", Started: "2026-01-01T00:00:00Z", FirstByte: "2026-01-01T00:00:01Z", Ended: "2026-01-01T00:00:02Z"},
+		{Kind: KindCall, CallID: "a"},
+		{Kind: KindResult, CallID: "a", Result: result("a", "hello"), DurationMS: &ms},
+		{Kind: KindAssistant, Parts: []llm.Part{{Kind: llm.Text, Text: "done"}}},
+	}
+	bare := append([]Entry(nil), timed...)
+	bare[3] = Entry{Kind: KindUsage, Usage: &llm.Usage{Input: 12}}
+	bare[5] = Entry{Kind: KindResult, CallID: "a", Result: result("a", "hello")}
+	with, _ := json.Marshal(Project(timed))
+	without, _ := json.Marshal(Project(bare))
+	if string(with) != string(without) {
+		t.Errorf("the messages differ:\n%s\n%s", with, without)
+	}
+	// An entry with nothing timed is written with none of the fields, a
+	// duration of zero is written as one.
+	line, _ := json.Marshal(bare[5])
+	if strings.Contains(string(line), "durationMs") {
+		t.Errorf("an untimed result is written as %s", line)
+	}
+	zero := int64(0)
+	line, _ = json.Marshal(Entry{Kind: KindResult, CallID: "a", DurationMS: &zero})
+	if !strings.Contains(string(line), `"durationMs":0`) {
+		t.Errorf("a call that took under a millisecond is written as %s", line)
+	}
+}

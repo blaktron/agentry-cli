@@ -28,14 +28,17 @@ func retried(class llm.Class) bool {
 
 // stream sends one model request, and sends it again after a failure that
 // may pass, as the configuration's retry policy says. Each new attempt is
-// reported as a warning before its wait.
-func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.Delta)) (*llm.Response, error) {
+// reported as a warning before its wait. The times it returns are those of
+// the attempt that was answered.
+func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.Delta)) (*answered, error) {
 	for attempt := 1; ; attempt++ {
 		// What a failed attempt wrote is part of no reply.
 		h.said.Reset()
-		reply, err := h.model.Stream(ctx, req, onDelta)
+		watched, first := watchFirstByte(ctx, h.Now)
+		started := h.Now()
+		reply, err := h.model.Stream(watched, req, onDelta)
 		if err == nil {
-			return reply, nil
+			return &answered{Response: reply, started: started, firstByte: first.time(), ended: h.Now()}, nil
 		}
 		var me *llm.Error
 		policy := h.cfg.Retry

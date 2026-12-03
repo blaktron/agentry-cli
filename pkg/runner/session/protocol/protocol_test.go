@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -890,7 +891,7 @@ func TestUsageIsMeteredAsTheSessionNarratesIt(t *testing.T) {
 		{InputTokens: 110, OutputTokens: 55, TotalTokens: 165, CostUSD: 0.03, Turns: 2},
 		{InputTokens: 111, OutputTokens: 56, TotalTokens: 167, CostUSD: 0.03, Turns: 2},
 	}
-	if !slices.Equal(got, want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("usage totals %+v, want %+v", got, want)
 	}
 }

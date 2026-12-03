@@ -525,6 +525,10 @@ type Event struct {
 	// Unchanged marks a result that held content passed to the model as
 	// the tool sent it and left out of Text.
 	Unchanged bool `json:"unchanged,omitempty"`
+	// DurationMS is how long the tool took to answer, in milliseconds
+	// (tool_result). It is absent from the result of a call the harness
+	// did not send, or whose answer it did not wait for.
+	DurationMS *int64 `json:"durationMs,omitempty"`
 
 	// Usage is set on a usage event. On the ready event of a conversation
 	// that already held a message it says where the conversation stands:
@@ -563,8 +567,25 @@ type Usage struct {
 	Input      int64 `json:"input"`
 	CacheRead  int64 `json:"cacheRead"`
 	CacheWrite int64 `json:"cacheWrite"`
+	// CacheReported says the server stated how much of the input it read
+	// from its cache, so a CacheRead of zero is its count. Without it the
+	// server said nothing of its cache: CacheRead is zero because it is not
+	// known, and Input holds the whole input.
+	CacheReported bool `json:"cacheReported,omitempty"`
 	// Output is the output, reasoning included.
 	Output int64 `json:"output"`
+	// Model is the model that answered, as its server named it; absent
+	// when the server named none.
+	Model string `json:"model,omitempty"`
+	// Started, FirstByte and Ended are when the request was sent, when the
+	// first byte of its reply was read and when the reply was whole, in UTC
+	// as RFC 3339 with fractions of a second. A request that was sent again
+	// after a failure has the times of the attempt that was answered.
+	// FirstByte is absent when it was not seen, and all three from a usage
+	// event that is no request's own.
+	Started   string `json:"started,omitempty"`
+	FirstByte string `json:"firstByte,omitempty"`
+	Ended     string `json:"ended,omitempty"`
 	// ContextTokens is the size of the conversation as of this request:
 	// its input, cached or not. ContextLimit is the model's window, zero
 	// when the configuration gave none.

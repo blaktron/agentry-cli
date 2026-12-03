@@ -283,6 +283,7 @@ type aEvent struct {
 	Type    string `json:"type"`
 	Index   int    `json:"index"`
 	Message struct {
+		Model string `json:"model"`
 		Usage aUsage `json:"usage"`
 	} `json:"message"`
 	ContentBlock struct {
@@ -310,8 +311,9 @@ type aEvent struct {
 type aUsage struct {
 	Input      int64 `json:"input_tokens"`
 	CacheWrite int64 `json:"cache_creation_input_tokens"`
-	CacheRead  int64 `json:"cache_read_input_tokens"`
-	Output     int64 `json:"output_tokens"`
+	// CacheRead is nil when the server's count has no such member.
+	CacheRead *int64 `json:"cache_read_input_tokens"`
+	Output    int64  `json:"output_tokens"`
 }
 
 // block is one content block being put together from its deltas.
@@ -346,7 +348,11 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 		switch ev.Type {
 		case "message_start":
 			u := ev.Message.Usage
-			resp.Usage.Input, resp.Usage.CacheRead, resp.Usage.CacheWrite, resp.Usage.Output = u.Input, u.CacheRead, u.CacheWrite, u.Output
+			resp.Model = ev.Message.Model
+			resp.Usage.Input, resp.Usage.CacheWrite, resp.Usage.Output = u.Input, u.CacheWrite, u.Output
+			if u.CacheRead != nil {
+				resp.Usage.CacheRead, resp.Usage.CacheReported = *u.CacheRead, true
+			}
 		case "content_block_start":
 			b := &block{kind: ev.ContentBlock.Type, id: ev.ContentBlock.ID, name: ev.ContentBlock.Name, redacted: ev.ContentBlock.Data}
 			b.text.WriteString(ev.ContentBlock.Text)

@@ -10,7 +10,9 @@
 // the script. A step is a reply (text, tool calls, reasoning, usage) or a
 // failure a real server produces: an answer cut at the output limit, an HTTP
 // error, a refusal of a conversation that is too long worded as a given
-// server words it, a stream that stalls, a connection that drops.
+// server words it, a stream that stalls, a connection that drops. A reply
+// can be held back before its first byte, and can name another model than
+// the one asked for.
 //
 // The package uses the standard library only and makes no outside
 // connection.
@@ -23,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // API names the wire API a request used.
@@ -163,6 +166,8 @@ type exchange struct {
 	req  Request
 	n    int // the request's number, from 1
 	quit <-chan struct{}
+	// bodyWait holds an event stream's body back after its headers.
+	bodyWait time.Duration
 }
 
 // sse starts an event stream.
@@ -172,6 +177,9 @@ func (x *exchange) sse() {
 	h.Set("Cache-Control", "no-cache")
 	x.w.WriteHeader(http.StatusOK)
 	x.flush()
+	if x.bodyWait > 0 {
+		x.pause(x.bodyWait)
+	}
 }
 
 // event writes one server-sent event. An empty name writes a data-only event.
@@ -196,6 +204,19 @@ func (x *exchange) json(status int, body string) {
 	x.w.Header().Set("Content-Type", "application/json")
 	x.w.WriteHeader(status)
 	_, _ = io.WriteString(x.w, body)
+}
+
+// pause waits for d and reports whether the client is still there.
+func (x *exchange) pause(d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-x.r.Context().Done():
+	case <-x.quit:
+	}
+	return false
 }
 
 // hold blocks until the client goes away or the server closes.

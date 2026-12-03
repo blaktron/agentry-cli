@@ -8,8 +8,10 @@ package receipt
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -631,8 +633,27 @@ type SavedModel struct {
 
 // Usage is the measured cost of the run.
 type Usage struct {
+	// InputTokens is the input the model's server processed over the run's
+	// requests, whether it read it fresh, read it from its cache or wrote
+	// it to its cache: Docker Agent, Codex and the Agentry harness count
+	// all three. The adapters that drive Claude Code are the exception:
+	// their figure is the fresh input alone, without what was read from or
+	// written to the cache. Any other harness's figure is what that
+	// harness reports as its input.
 	InputTokens  int64 `json:"inputTokens"`
 	OutputTokens int64 `json:"outputTokens"`
+	// CachedInputTokens is the part of InputTokens the model's server read
+	// from its cache, so the cached share of the input is this over
+	// InputTokens. It is present, zero included, once the harness has
+	// reported the count for a request, and absent when the harness or the
+	// model's server says nothing of the cache: absent is not zero. It
+	// adds up what was stated: a request whose server said nothing of its
+	// cache adds to InputTokens and nothing here, so the share is then the
+	// least that was read from the cache.
+	CachedInputTokens *int64 `json:"cachedInputTokens,omitempty"`
+	// CacheWriteInputTokens is the part of InputTokens the model's server
+	// wrote to its cache. Absent when none was reported.
+	CacheWriteInputTokens int64 `json:"cacheWriteInputTokens,omitempty"`
 	// TotalTokens is set when the harness reports context tokens without an
 	// input/output split (docker-agent's ACP usage_update); input and output
 	// are then zero, not estimates.
@@ -641,6 +662,22 @@ type Usage struct {
 	WallMS      int64   `json:"wallMs"`
 	// Turns counts tool-call events (the --max-turns meter).
 	Turns int `json:"turns"`
+	// CallsByTool is Turns by the name the model called a tool by, whether
+	// or not the run had such a tool: a call to none is a turn, and its
+	// result one of ToolErrors. A name that is not shaped like a tool's or
+	// is longer than MaxToolNameLen, and any past MaxToolNames different
+	// ones, is counted under OtherTools. Absent when no call named its
+	// tool.
+	CallsByTool map[string]int `json:"callsByTool,omitempty"`
+	// ToolErrors counts the tool results that were errors: a tool's own
+	// failure, a refusal, a call that was not run. It is present, zero
+	// included, once the harness has reported a tool's result, and absent
+	// when it reported none: absent is not zero.
+	ToolErrors *int `json:"toolErrors,omitempty"`
+	// PeakContextTokens is the largest the conversation was, in tokens, as
+	// a model request's input. Absent when the harness does not say how
+	// large the conversation is.
+	PeakContextTokens int64 `json:"peakContextTokens,omitempty"`
 	// UserTurns counts the user's messages in an interactive session.
 	UserTurns int `json:"userTurns,omitempty"`
 	// The four counts below say what the harness did to carry the
@@ -664,6 +701,82 @@ type Usage struct {
 	// Compactions counts the times the harness replaced the conversation
 	// with a summary of it, by why. Absent when none.
 	Compactions Compactions `json:"compactions,omitzero"`
+}
+
+// MaxToolNames is the most different tools CallsByTool counts by name. The
+// key OtherTools is one more.
+const MaxToolNames = 128
+
+// MaxToolNameLen is the longest name, in bytes, CallsByTool counts a tool
+// under.
+const MaxToolNameLen = 128
+
+// OtherTools is the key CallsByTool counts every other call under.
+const OtherTools = "(other)"
+
+// ToolKey is the key CallsByTool counts a call to name under, given the
+// keys it already holds: the name itself when it is shaped like a tool's
+// and there is room for it, OtherTools otherwise. A model can ask for a
+// tool by any text at all, and the envelope keeps none of that.
+func ToolKey(name string, have map[string]int) string {
+	if _, ok := have[name]; ok && name != "" {
+		return name
+	}
+	named := len(have)
+	if _, ok := have[OtherTools]; ok {
+		named--
+	}
+	if len(name) == 0 || len(name) > MaxToolNameLen || named >= MaxToolNames {
+		return OtherTools
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		if !letter && (i == 0 || c != '_' && c != '-' && c != '.' && c != ':' && c != '/') {
+			return OtherTools
+		}
+	}
+	return name
+}
+
+// AddFigures is u with o's counts of tools, of the conversation's size and
+// of the model server's cache added to its own, for two parts of one run:
+// the counts add up, the conversation's largest size is the larger of the
+// two, and a figure neither part reported stays unreported. Nothing else of
+// u changes, and what is returned shares no map with u or o.
+func (u Usage) AddFigures(o Usage) Usage {
+	if len(u.CallsByTool)+len(o.CallsByTool) > 0 {
+		calls := make(map[string]int, len(u.CallsByTool)+len(o.CallsByTool))
+		for _, part := range []map[string]int{u.CallsByTool, o.CallsByTool} {
+			// In the names' order, so that which of them are kept past
+			// MaxToolNames is the same every time.
+			for _, name := range slices.Sorted(maps.Keys(part)) {
+				calls[ToolKey(name, calls)] += part[name]
+			}
+		}
+		u.CallsByTool = calls
+	}
+	u.ToolErrors = addReported(u.ToolErrors, o.ToolErrors)
+	u.PeakContextTokens = max(u.PeakContextTokens, o.PeakContextTokens)
+	u.CachedInputTokens = addReported(u.CachedInputTokens, o.CachedInputTokens)
+	u.CacheWriteInputTokens += o.CacheWriteInputTokens
+	return u
+}
+
+// addReported adds two counts of which either may be unreported: nil when
+// both are, and otherwise a new count of what was reported.
+func addReported[N int | int64](a, b *N) *N {
+	if a == nil && b == nil {
+		return nil
+	}
+	var n N
+	if a != nil {
+		n += *a
+	}
+	if b != nil {
+		n += *b
+	}
+	return &n
 }
 
 // Compactions counts the summaries that replaced a conversation, by reason:

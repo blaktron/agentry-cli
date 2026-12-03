@@ -37,7 +37,7 @@ func TestGeminiReadsAReplyAndSendsItsPartsBack(t *testing.T) {
 		`{"candidates":[{"content":{"role":"model","parts":[{"text":"ding."}]}}]}`,
 		`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"fs_read","args":{"path":"a"}},"thoughtSignature":"c2ln"}]}}]}`,
 		`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"id":"srv-2","name":"fs_list","args":{}}}]}}]}`,
-		`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"cachedContentTokenCount":900,"candidatesTokenCount":30,"thoughtsTokenCount":14}}`,
+		`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1000,"cachedContentTokenCount":900,"candidatesTokenCount":30,"thoughtsTokenCount":14},"modelVersion":"gemini-x-001"}`,
 	))
 	var deltas []string
 	resp, err := c.Stream(context.Background(), Request{
@@ -82,8 +82,11 @@ func TestGeminiReadsAReplyAndSendsItsPartsBack(t *testing.T) {
 	if got := strings.Join(deltas, " "); got != "reasoning:hm text:Rea text:ding." {
 		t.Errorf("deltas: %s", got)
 	}
-	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 100, CacheRead: 900, Output: 44}) {
+	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 100, CacheRead: 900, Output: 44, CacheReported: true}) {
 		t.Errorf("finish %q, usage %+v", resp.Finish, resp.Usage)
+	}
+	if resp.Model != "gemini-x-001" {
+		t.Errorf("the model that answered: %q", resp.Model)
 	}
 	if len(resp.Parts) != 4 || resp.Parts[0].Kind != Reasoning || resp.Parts[1].Text != "Reading." {
 		t.Fatalf("parts: %+v", resp.Parts)

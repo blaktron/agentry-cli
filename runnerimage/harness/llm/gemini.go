@@ -287,7 +287,8 @@ type gChunk struct {
 		Candidates int64 `json:"candidatesTokenCount"`
 		Thoughts   int64 `json:"thoughtsTokenCount"`
 	} `json:"usageMetadata"`
-	Error json.RawMessage `json:"error"`
+	ModelVersion string          `json:"modelVersion"`
+	Error        json.RawMessage `json:"error"`
 }
 
 func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Response, error) {
@@ -325,8 +326,13 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 		if len(ch.Error) > 0 && string(ch.Error) != "null" {
 			return nil, geminiFailure(0, data)
 		}
+		if ch.ModelVersion != "" {
+			resp.Model = ch.ModelVersion
+		}
 		if u := ch.UsageMetadata; u != nil {
-			resp.Usage = Usage{Input: u.Prompt - u.Cached, CacheRead: u.Cached, Output: u.Candidates + u.Thoughts}
+			// The API leaves a count of zero out, so a count with no
+			// cached member says nothing was read from the cache.
+			resp.Usage = Usage{Input: u.Prompt - u.Cached, CacheRead: u.Cached, Output: u.Candidates + u.Thoughts, CacheReported: true}
 		}
 		for _, cand := range ch.Candidates {
 			for _, raw := range cand.Content.Parts {

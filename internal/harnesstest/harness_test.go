@@ -250,6 +250,12 @@ func last(t *testing.T, events []proto.Event, typ string) proto.Event {
 	return proto.Event{}
 }
 
+// untimed is a request's count without its times, which no two runs share.
+func untimed(u proto.Usage) proto.Usage {
+	u.Started, u.FirstByte, u.Ended = "", "", ""
+	return u
+}
+
 func joined(events []proto.Event, typ string) string {
 	var b strings.Builder
 	for _, ev := range events {
@@ -309,10 +315,10 @@ func TestOneRunEndToEnd(t *testing.T) {
 		t.Errorf("tool_result: %+v", result)
 	}
 	want := []proto.Usage{
-		{Input: 40, CacheWrite: 900, Output: 30, ContextTokens: 940, ContextLimit: 200000},
-		{Input: 12, CacheRead: 940, Output: 9, ContextTokens: 952, ContextLimit: 200000},
+		{Input: 40, CacheWrite: 900, CacheReported: true, Output: 30, Model: "claude-test", ContextTokens: 940, ContextLimit: 200000},
+		{Input: 12, CacheRead: 940, CacheReported: true, Output: 9, Model: "claude-test", ContextTokens: 952, ContextLimit: 200000},
 	}
-	if len(usages) != 2 || usages[0] != want[0] || usages[1] != want[1] {
+	if len(usages) != 2 || untimed(usages[0]) != want[0] || untimed(usages[1]) != want[1] {
 		t.Errorf("usage %+v\nwant  %+v", usages, want)
 	}
 	if end := last(t, events, proto.TypeTurnEnd); end.Reason != proto.EndAnswered || end.Text != "It holds one word: hello." || end.Conversation != "run-1" {
@@ -733,10 +739,10 @@ func TestOneRunOnAChatCompletionsModel(t *testing.T) {
 		}
 	}
 	want := []proto.Usage{
-		{Input: 940, Output: 30, ContextTokens: 940, ContextLimit: 32768},
-		{Input: 12, CacheRead: 940, Output: 9, ContextTokens: 952, ContextLimit: 32768},
+		{Input: 940, CacheReported: true, Output: 30, Model: "local-test", ContextTokens: 940, ContextLimit: 32768},
+		{Input: 12, CacheRead: 940, CacheReported: true, Output: 9, Model: "local-test", ContextTokens: 952, ContextLimit: 32768},
 	}
-	if len(usages) != 2 || usages[0] != want[0] || usages[1] != want[1] {
+	if len(usages) != 2 || untimed(usages[0]) != want[0] || untimed(usages[1]) != want[1] {
 		t.Errorf("usage %+v\nwant  %+v", usages, want)
 	}
 	if end := last(t, events, proto.TypeTurnEnd); end.Reason != proto.EndAnswered || end.Text != "It holds one word: hello." {
@@ -884,7 +890,7 @@ func TestOneRunOnOpenAIsOwnAPI(t *testing.T) {
 			usages = append(usages, *ev.Usage)
 		}
 	}
-	if len(usages) != 2 || usages[1] != (proto.Usage{Input: 12, CacheRead: 940, Output: 9, ContextTokens: 952, ContextLimit: 400000}) {
+	if len(usages) != 2 || untimed(usages[1]) != (proto.Usage{Input: 12, CacheRead: 940, CacheReported: true, Output: 9, Model: "gpt-test", ContextTokens: 952, ContextLimit: 400000}) {
 		t.Errorf("usage: %+v", usages)
 	}
 
