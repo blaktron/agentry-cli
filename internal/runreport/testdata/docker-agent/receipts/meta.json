@@ -1,0 +1,7 @@
+{
+  "adapter": "docker-agent",
+  "ended": "2026-10-30T21:26:32Z",
+  "ref": "example/hello-report@1.0.0",
+  "runId": "c4e94f39f66f4fb4",
+  "started": "2026-10-30T21:26:27Z"
+}

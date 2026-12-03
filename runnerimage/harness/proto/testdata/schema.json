@@ -93,6 +93,7 @@
     "retryAfterSeconds": "int, optional",
     "seq": "int64",
     "status": "int, optional",
+    "summary": "string, optional",
     "text": "string, optional",
     "tool": "string, optional",
     "tools": [
@@ -113,6 +114,7 @@
       "input": "int64",
       "model": "string, optional",
       "output": "int64",
+      "request": "string, optional",
       "started": "string, optional"
     },
     "v": "int"

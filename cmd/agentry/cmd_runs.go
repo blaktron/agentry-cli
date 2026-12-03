@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,13 +13,16 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/blaktron/agentry-cli/internal/pastruns"
+	"github.com/blaktron/agentry-cli/internal/runreport"
 	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/pkg/termtext"
 )
 
 // `agentry runs` lists the runs made from here, from their output folders;
-// `agentry open` opens one's folder in the system's file manager. Both read
-// the folders as they are and change nothing.
+// `agentry runs show` says what one of them did; `agentry open` opens one's
+// folder in the system's file manager. All three read the folders as they
+// are. Only `runs show --transcript` writes into one: the transcript it is
+// asked for.
 
 // runsOutput is the `runs --json` shape.
 type runsOutput struct {
@@ -37,7 +41,8 @@ func newRunsCmd() *cobra.Command {
 			"Each line is when the run started, its outcome (ok, or the exit class of a\n" +
 			"failure), how long it took, the QuickAgent and its folder. --json prints the\n" +
 			"runs as data, each with its class's meaning and retry hint. Nothing is changed.\n" +
-			"agentry open RUN opens one's folder; agentry deliver RUN-FOLDER copies its files.",
+			"agentry runs show RUN says what one run did; agentry open RUN opens its folder;\n" +
+			"agentry deliver RUN-FOLDER copies its files.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			runs, err := pastruns.List(dir)
@@ -65,7 +70,114 @@ func newRunsCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&dir, "dir", pastruns.DefaultDir, "the output directory to read the runs from")
+	cmd.AddCommand(newRunsShowCmd())
 	return cmd
+}
+
+func newRunsShowCmd() *cobra.Command {
+	var (
+		dir        string
+		transcript bool
+	)
+	cmd := &cobra.Command{
+		Use:   "show RUN",
+		Short: "Say what a finished run did: its requests, tools, repeats, summaries and ending",
+		Long: "Read a finished run from its output folder and print what it did: each model\n" +
+			"request in order with its times and tokens; the tools called, how often, for how\n" +
+			"long and how many calls failed; the calls made again with the same arguments, and\n" +
+			"whether their results differed; the replies that carried no reasoning; how large\n" +
+			"the conversation grew, what was added to it and the share of the input read from\n" +
+			"the provider's cache; each summary that replaced the conversation and what set it\n" +
+			"off; each notice of the runtime; and how the run ended. --json prints the same\n" +
+			"as one document.\n\n" +
+			"RUN is the folder's path, the folder's name under the output directory\n" +
+			"(./agentry-out, or --dir), or the run's id, whole or its first characters when\n" +
+			"they name one run; agentry runs lists them. The run is read from the events its\n" +
+			"harness wrote, which the run kept with every secret already masked. A run made\n" +
+			"with --adapter agentry-harness is shown in full. A run of another harness is\n" +
+			"shown as far as its events go, and the report ends with what it could not read.\n" +
+			"A run that is still working has no result yet and is not shown.\n\n" +
+			"--transcript also writes the run's conversation for reading to\n" +
+			"receipts/transcript.md in the run's folder, in the form a session's transcript\n" +
+			"has, and prints where. A session already has one, which is left as it is.\n" +
+			"Without --transcript nothing is changed.",
+		Example: "  agentry runs show 3f9a1c2e\n  agentry runs show ./agentry-out/acme-weekly-3f9a1c2e --json\n  agentry runs show 3f9a1c2e --transcript",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			run, err := runreport.Find(dir, args[0])
+			if err != nil {
+				return engine.Classify(engine.ExitUsage, shownError(err))
+			}
+			report, err := runreport.Load(run.Dir)
+			if err != nil {
+				return engine.Classify(engine.ExitCLI, shownError(err))
+			}
+			var wrote string
+			if transcript {
+				if wrote, err = writeTranscript(report); err != nil {
+					return engine.Classify(engine.ExitCLI, shownError(err))
+				}
+			}
+			if flags.jsonOut {
+				return emitJSON(cmd.OutOrStdout(), runsShowOutput{Report: report, Transcript: wrote})
+			}
+			if err := report.Text(cmd.OutOrStdout()); err != nil {
+				return err
+			}
+			if wrote != "" {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\nTranscript: %s\n", cell(wrote))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&dir, "dir", pastruns.DefaultDir, "the output directory to look the run up in")
+	cmd.Flags().BoolVar(&transcript, "transcript", false, "also write the run's conversation to receipts/transcript.md in its folder")
+	return cmd
+}
+
+// runsShowOutput is the `runs show --json` shape: the report, and where the
+// transcript is when --transcript asked for it.
+type runsShowOutput struct {
+	*runreport.Report
+	Transcript string `json:"transcript,omitempty"`
+}
+
+// writeTranscript writes a run's transcript into its folder and returns the
+// file's path. A session wrote its own as it ended, which is the fuller of
+// the two and is left as it is. The folder may have come from someone else,
+// so the file is opened inside it: a link that leads out of the folder is
+// refused, never followed.
+func writeTranscript(r *runreport.Report) (string, error) {
+	path := filepath.Join(r.Run.Dir, filepath.FromSlash(runreport.TranscriptFile))
+	root, err := os.OpenRoot(r.Run.Dir)
+	if err != nil {
+		return "", fmt.Errorf("write the transcript: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	switch st, err := root.Lstat(runreport.TranscriptFile); {
+	case err == nil && !st.Mode().IsRegular():
+		return "", fmt.Errorf("write the transcript: %s is not a file of its own, so it is left as it is", path)
+	case err == nil && r.HasOwnTranscript():
+		return path, nil
+	}
+	f, err := root.OpenFile(runreport.TranscriptFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644) // beside the run's other receipts, which are world-readable
+	if err != nil {
+		return "", fmt.Errorf("write the transcript: %w", err)
+	}
+	if _, err := f.WriteString(r.Transcript()); err != nil {
+		_ = f.Close()
+		return "", fmt.Errorf("write the transcript: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return "", fmt.Errorf("write the transcript: %w", err)
+	}
+	return path, nil
+}
+
+// shownError is an error that names a run folder, worded for the terminal:
+// a folder's name is read from disk, and may carry anything.
+func shownError(err error) error {
+	return errors.New(cell(err.Error()))
 }
 
 // cell is a value read from disk as one table cell: safe for the terminal,

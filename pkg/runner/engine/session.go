@@ -3,7 +3,6 @@ package engine
 import (
 	"archive/tar"
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -2074,7 +2073,7 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 	env.FetchSaves = fetchSaves
 	// Every decode the session made, the files added mid-run included.
 	s.dec.lines(env.CapabilitiesEnforced)
-	_ = os.WriteFile(filepath.Join(s.rd.receiptsDir, "transcript.md"), []byte(transcript(env, log)), 0o644)
+	_ = os.WriteFile(filepath.Join(s.rd.receiptsDir, "transcript.md"), []byte(session.Transcript(env, log)), 0o644)
 
 	var outErr error
 	switch reason {
@@ -2154,47 +2153,6 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 	s.envelope, s.envelopeErr = env, outErr
 	s.mu.Unlock()
 	return env, outErr
-}
-
-// transcript renders the readable conversation from the (already
-// redacted) event log.
-func transcript(env *receipt.Envelope, log []session.Event) string {
-	var b strings.Builder
-	mode := cmp.Or(env.Harness.Mode, "interactive")
-	fmt.Fprintf(&b, "# Transcript: %s\n\nrun %s · %s · %s\n\n", env.Ref, env.RunID, mode, env.Harness.Model)
-	for _, ev := range log {
-		switch ev.Kind {
-		case session.KindUserTurn:
-			who := "User"
-			if ev.Synthetic {
-				who = "Runner"
-			}
-			fmt.Fprintf(&b, "## %s\n\n%s\n\n", who, strings.TrimSpace(ev.Text))
-		case session.KindSteer:
-			who := "User"
-			if ev.Synthetic {
-				who = "Runner"
-			}
-			fmt.Fprintf(&b, "## %s, during the turn\n\n%s\n\n", who, strings.TrimSpace(ev.Text))
-		case session.KindSteered:
-			b.WriteString("- what was sent during the turn joined the conversation here\n")
-		case session.KindAssistantTurn:
-			fmt.Fprintf(&b, "## Assistant\n\n%s\n\n", strings.TrimSpace(ev.Text))
-		case session.KindToolCall:
-			fmt.Fprintf(&b, "- tool call: %s\n", ev.Text)
-		case session.KindPermissionGranted:
-			fmt.Fprintf(&b, "- permission granted: %s\n", ev.Text)
-		case session.KindPermissionDenied:
-			fmt.Fprintf(&b, "- permission request denied: %s\n", ev.Text)
-		case session.KindInputAdded:
-			fmt.Fprintf(&b, "- input added: %s (%s)\n", ev.Path, ev.Digest)
-		case session.KindError:
-			fmt.Fprintf(&b, "- error: %s\n", ev.Text)
-		case session.KindSessionEnd:
-			fmt.Fprintf(&b, "\n_Session ended: %s._\n", ev.Reason)
-		}
-	}
-	return b.String()
 }
 
 // hostSecretValues collects the host-environment values the plan injects
