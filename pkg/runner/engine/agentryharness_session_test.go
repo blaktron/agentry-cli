@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -317,6 +318,14 @@ func TestASessionsEnvelopeCountsWhatItsHarnessDidToCarryTheConversation(t *testi
 	}
 	if _, ok := written.Usage["resultClears"]; ok {
 		t.Errorf("a count of nothing is written: %s", raw)
+	}
+	// So are the calls of each tool, the results that were errors, the
+	// conversation's largest size and what the server read from its cache.
+	if compact("callsByTool") != `{"fs_read":5}` || compact("toolErrors") != "0" || compact("cachedInputTokens") != "0" {
+		t.Errorf("result.json usage: %s", raw)
+	}
+	if u.PeakContextTokens <= 0 || compact("peakContextTokens") != strconv.FormatInt(u.PeakContextTokens, 10) {
+		t.Errorf("the conversation's largest size is %d, written as %s", u.PeakContextTokens, compact("peakContextTokens"))
 	}
 	said := map[string]int{}
 	for _, ev := range get() {

@@ -940,3 +940,87 @@ func TestGeminiRequestsAreRecorded(t *testing.T) {
 		t.Errorf("result message: %+v", m)
 	}
 }
+
+// A reply that is held back sends nothing, its headers included, until its
+// wait is over, and a reply names the model the script says answered, in
+// every API.
+func TestAReplyIsHeldBackAndNamesTheModelThatAnswered(t *testing.T) {
+	const wait = 200 * time.Millisecond
+	for _, c := range []struct{ name, path, body string }{
+		{"anthropic", anthropicPath, `{"model":"asked","stream":true,"messages":[]}`},
+		{"chat", chatPath, `{"model":"asked","stream":true,"messages":[]}`},
+		{"responses", responsesPath, `{"model":"asked","stream":true,"input":[]}`},
+		{"gemini", geminiPath + "?alt=sse", `{"contents":[]}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := New(t, Text("ok").After(wait).AnsweredBy("resolved-1"), Text("ok"))
+			began := time.Now()
+			resp := post(t, context.Background(), s.URL()+c.path, c.body)
+			if got := time.Since(began); got < wait {
+				t.Errorf("the headers arrived after %s, before the wait of %s was over", got, wait)
+			}
+			held, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(held), `"resolved-1"`) {
+				t.Errorf("the reply does not name the model that answered:\n%s", held)
+			}
+			resp = post(t, context.Background(), s.URL()+c.path, c.body)
+			plain, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(plain), "resolved-1") {
+				t.Errorf("a reply with no model of its own names another's:\n%s", plain)
+			}
+		})
+	}
+}
+
+// A reply's headers can come at once and its body later.
+func TestAReplysBodyIsHeldBackAfterItsHeaders(t *testing.T) {
+	const wait = 300 * time.Millisecond
+	for _, c := range []struct{ name, path, body string }{
+		{"anthropic", anthropicPath, `{"model":"asked","stream":true,"messages":[]}`},
+		{"chat", chatPath, `{"model":"asked","stream":true,"messages":[]}`},
+		{"responses", responsesPath, `{"model":"asked","stream":true,"input":[]}`},
+		{"gemini", geminiPath + "?alt=sse", `{"contents":[]}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := New(t, Text("ok").BodyAfter(wait))
+			began := time.Now()
+			resp := post(t, context.Background(), s.URL()+c.path, c.body)
+			if got := time.Since(began); got >= wait {
+				t.Errorf("the headers arrived after %s, and only the body is held for %s", got, wait)
+			}
+			one := make([]byte, 1)
+			if _, err := io.ReadFull(resp.Body, one); err != nil {
+				t.Fatal(err)
+			}
+			if got := time.Since(began); got < wait {
+				t.Errorf("the body began after %s, before the wait of %s was over", got, wait)
+			}
+			if _, err := io.ReadAll(resp.Body); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A client that goes away during the wait is sent nothing.
+func TestAHeldReplyEndsWhenTheClientGoesAway(t *testing.T) {
+	s := New(t, Text("ok").After(time.Minute))
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL()+anthropicPath, strings.NewReader(`{"model":"m","stream":true,"messages":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("a reply arrived inside its wait")
+	} else if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the request ended with %v", err)
+	}
+}

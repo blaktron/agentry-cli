@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
@@ -377,7 +378,12 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 	case proto.TypeToolCall:
 		return []Event{{Kind: EventToolCall, Text: ev.Tool, Tool: ev.Tool, CallID: ev.CallID, Raw: raw}}
 	case proto.TypeToolResult:
-		return []Event{{Kind: EventToolResult, Text: ev.Text, Tool: ev.Tool, CallID: ev.CallID, Failed: ev.Failed, Redacted: ev.Unchanged, Raw: raw}}
+		out := Event{Kind: EventToolResult, Text: ev.Text, Tool: ev.Tool, CallID: ev.CallID, Failed: ev.Failed, Redacted: ev.Unchanged, Raw: raw}
+		// A duration no call can have had is no measurement.
+		if ms := ev.DurationMS; ms != nil && *ms >= 0 && *ms <= int64(maxCallDuration/time.Millisecond) {
+			out.Duration, out.Timed = time.Duration(*ms)*time.Millisecond, true
+		}
+		return []Event{out}
 	case proto.TypeUsage:
 		if ev.Usage == nil {
 			return []Event{{Kind: EventOther, Raw: raw}}
@@ -388,7 +394,7 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			// summary replaced it.
 			return []Event{{Kind: EventUsage, ContextTokens: u.ContextTokens, ContextLimit: u.ContextLimit, ContextCompacted: true, CostUSD: u.CostUSD, Raw: raw}}
 		}
-		return []Event{{
+		out := Event{
 			Kind: EventUsage,
 			// The request's whole input, cached or not, as every other
 			// container harness reports it.
@@ -398,9 +404,19 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			ContextLimit:  u.ContextLimit,
 			// The conversation's running cost, which the engine keeps the
 			// highest of and holds a cost budget to.
-			CostUSD: u.CostUSD,
-			Raw:     raw,
-		}}
+			CostUSD:   u.CostUSD,
+			Model:     u.Model,
+			Started:   agentryHarnessTime(u.Started),
+			FirstByte: agentryHarnessTime(u.FirstByte),
+			Ended:     agentryHarnessTime(u.Ended),
+			Raw:       raw,
+		}
+		if u.CacheReported {
+			// A server that says nothing of its cache has no count of
+			// what it read from one, and none is made up for it.
+			out.CachedInputTokens, out.CacheWriteInputTokens, out.CacheReported = u.CacheRead, u.CacheWrite, true
+		}
+		return []Event{out}
 	case proto.TypeError:
 		text := agentryHarnessErrorText(ev)
 		if ev.Class == proto.ClassCredits {
@@ -433,6 +449,22 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 		}
 	}
 	return []Event{{Kind: EventOther, Raw: raw}}
+}
+
+// maxCallDuration is the longest a tool call is taken to have run.
+const maxCallDuration = 30 * 24 * time.Hour
+
+// agentryHarnessTime reads a time as the harness writes it: the zero time
+// for none, and for one that cannot be read.
+func agentryHarnessTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // agentryHarnessErrorText is an error event as one line: the server's own

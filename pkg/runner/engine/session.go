@@ -444,8 +444,11 @@ type liveSession struct {
 	lengthRecoveries receipt.LengthRecoveries
 	resultClears     int
 	compactions      receipt.Compactions
-	lastText         string
-	harnessErr       string
+	// figures are the counts the envelope gives of the session's tools, its
+	// conversation's size and the model server's cache.
+	figures    runFigures
+	lastText   string
+	harnessErr string
 	// planLimit is the harness's first plan-limit event (EndPlanLimit).
 	planLimit *adapter.Event
 	// orgPolicy is the harness's first organization-policy event
@@ -1318,11 +1321,22 @@ func (s *liveSession) syncPump() {
 	}
 }
 
+// masked is text with the run's secrets masked.
+func (s *liveSession) masked(text string) string {
+	if s.rd == nil {
+		return text
+	}
+	return s.rd.redact.String(text)
+}
+
 // handle records one driver event (the pump's body).
 func (s *liveSession) handle(ev adapter.Event) {
 	if pumpEventHook != nil {
 		pumpEventHook()
 	}
+	s.mu.Lock()
+	s.figures.record(ev, s.masked)
+	s.mu.Unlock()
 	switch ev.Kind {
 	case adapter.EventAssistantText:
 		s.emit(session.Event{Kind: session.KindAssistantText, Text: ev.Text, Raw: ev.Raw})
@@ -2030,6 +2044,7 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 	env := s.env
 	env.Usage = receipt.Usage{InputTokens: s.inTok, OutputTokens: s.outTok, TotalTokens: s.totTok, CostUSD: s.costUSD, Turns: s.toolCalls, UserTurns: s.userTurns,
 		LoopNudges: s.loopNudges, LengthRecoveries: s.lengthRecoveries, ResultClears: s.resultClears, Compactions: s.compactions}
+	s.figures.into(&env.Usage)
 	tokensUnreported := !s.usageSeen && s.userTurns > 0
 	harnessErr := s.harnessErr
 	panicErr := s.panicErr

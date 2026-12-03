@@ -227,6 +227,28 @@ type Event struct {
 	InputTokens  int64
 	OutputTokens int64
 	CostUSD      float64
+	// CachedInputTokens and CacheWriteInputTokens are set on EventUsage by
+	// a harness that says how much of the request's input the model's
+	// server read from its cache and wrote to it. Both are parts of
+	// InputTokens. CacheReported says the harness gave the count read from
+	// the cache, so zero is a count; without it nothing is known of the
+	// cache, and the two are zero for that reason alone.
+	CachedInputTokens     int64
+	CacheWriteInputTokens int64
+	CacheReported         bool
+	// Model is set on EventUsage by a harness that names the model that
+	// answered the request, as the model's server named it.
+	Model string
+	// Started, FirstByte and Ended are set on EventUsage by a harness that
+	// times its model requests: when the request was sent, when the first
+	// byte of its reply was read and when the reply was whole. A zero time
+	// was not reported.
+	Started, FirstByte, Ended time.Time
+	// Duration is set on EventToolResult, with Timed, by a harness that
+	// says how long the tool took to answer. Without Timed it was not
+	// reported, and a Duration of zero says nothing.
+	Duration time.Duration
+	Timed    bool
 	// TotalTokens is set on EventUsage by a harness that reports context
 	// tokens without an input/output split: docker-agent's ACP
 	// `usage_update` carries a cumulative `used`, and the driver emits the

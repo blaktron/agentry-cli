@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -529,7 +530,7 @@ func harnessRestartBookkeeping(t *testing.T) {
 	t.Run("usage", func(t *testing.T) {
 		got := withBase(receipt.Usage{InputTokens: 1, OutputTokens: 2, TotalTokens: 3, CostUSD: 0.5, Turns: 4},
 			receipt.Usage{InputTokens: 10, OutputTokens: 20, TotalTokens: 30, CostUSD: 5, Turns: 40})
-		if got != (receipt.Usage{InputTokens: 11, OutputTokens: 22, TotalTokens: 33, CostUSD: 5.5, Turns: 44}) {
+		if !reflect.DeepEqual(got, receipt.Usage{InputTokens: 11, OutputTokens: 22, TotalTokens: 33, CostUSD: 5.5, Turns: 44}) {
 			t.Errorf("usage %+v", got)
 		}
 	})

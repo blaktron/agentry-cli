@@ -317,6 +317,7 @@ func chatClass(status int, code, message string) Class {
 // A chunk of the reply, as far as the client reads it. Reasoning arrives
 // under one of three names, depending on the server.
 type cChunk struct {
+	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
 			Content          string `json:"content"`
@@ -337,8 +338,10 @@ type cChunk struct {
 	Usage *struct {
 		Prompt     int64 `json:"prompt_tokens"`
 		Completion int64 `json:"completion_tokens"`
-		Details    struct {
-			Cached int64 `json:"cached_tokens"`
+		// Details, and its count, are nil on a server that says nothing
+		// of its cache.
+		Details *struct {
+			Cached *int64 `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 	Error json.RawMessage `json:"error"`
@@ -406,11 +409,14 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 			}
 			return nil, withWindow(&Error{Class: chatClass(0, code, msg), Message: msg})
 		}
+		if ch.Model != "" {
+			resp.Model = ch.Model
+		}
 		if ch.Usage != nil {
-			resp.Usage = Usage{
-				Input:     ch.Usage.Prompt - ch.Usage.Details.Cached,
-				CacheRead: ch.Usage.Details.Cached,
-				Output:    ch.Usage.Completion,
+			resp.Usage = Usage{Input: ch.Usage.Prompt, Output: ch.Usage.Completion}
+			if d := ch.Usage.Details; d != nil && d.Cached != nil {
+				resp.Usage.Input -= *d.Cached
+				resp.Usage.CacheRead, resp.Usage.CacheReported = *d.Cached, true
 			}
 		}
 		for _, choice := range ch.Choices {

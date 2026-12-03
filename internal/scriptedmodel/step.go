@@ -62,6 +62,14 @@ type Step struct {
 	dialect   Dialect
 	window    int
 	requested int
+
+	// wait is how long the server holds the answer before its first byte.
+	wait time.Duration
+	// bodyWait is how long it holds a reply's body after its headers.
+	bodyWait time.Duration
+	// model is the model the answer names, when it is not the one asked
+	// for.
+	model string
 }
 
 // Text is a reply of text alone, which ends the model's turn.
@@ -90,6 +98,20 @@ func (s Step) WithReasoning(text string) Step { s.reasoning = text; return s }
 
 // WithUsage sets the token count a reply reports.
 func (s Step) WithUsage(u Usage) Step { s.usage = u; return s }
+
+// After holds the answer back for wait before its first byte, headers
+// included, as a server does that reads the whole conversation first.
+func (s Step) After(wait time.Duration) Step { s.wait = wait; return s }
+
+// BodyAfter sends a reply's headers at once and holds its body back for
+// wait, as a server does that accepts a request before it has read the
+// conversation.
+func (s Step) BodyAfter(wait time.Duration) Step { s.bodyWait = wait; return s }
+
+// AnsweredBy names the model the reply says answered, as a router or an
+// alias does that resolves the model asked for to another id. A reply names
+// the model asked for otherwise.
+func (s Step) AnsweredBy(model string) Step { s.model = model; return s }
 
 // WithHeader adds a response header to an HTTP answer.
 func (s Step) WithHeader(name, value string) Step {
@@ -168,6 +190,13 @@ func Overflow(dialect Dialect, window int) Step {
 }
 
 func (s Step) play(x *exchange) {
+	if s.wait > 0 && !x.pause(s.wait) {
+		return
+	}
+	if s.model != "" {
+		x.req.Model = s.model
+	}
+	x.bodyWait = s.bodyWait
 	for k, v := range s.header {
 		x.w.Header().Set(k, v)
 	}

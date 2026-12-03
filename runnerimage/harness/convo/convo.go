@@ -7,6 +7,10 @@
 // result; such a call is shown to the model as failed and is never run
 // again.
 //
+// An entry also says when things happened and what answered: the times of a
+// model request, the model's name, how long a tool took. None of that is
+// part of the messages, which are the same with or without it.
+//
 // What the model is sent can still change: a cut-off reply gives way to a
 // stub, old tool results to placeholders, and the whole conversation to a
 // summary of it. Each such change is an entry of its own, an edit, that says
@@ -109,6 +113,19 @@ type Entry struct {
 
 	// Usage is set on a usage entry.
 	Usage *llm.Usage `json:"usage,omitempty"`
+	// Model, on a usage entry, is the model that answered the request, as
+	// its server named it. Started, FirstByte and Ended are when the request
+	// was sent, when the first byte of its reply was read and when the reply
+	// was whole, each written like At. One that is not known is left out,
+	// and a file written before they were recorded has none.
+	Model     string `json:"model,omitempty"`
+	Started   string `json:"started,omitempty"`
+	FirstByte string `json:"firstByte,omitempty"`
+	Ended     string `json:"ended,omitempty"`
+	// DurationMS, on a result entry, is how long the tool took to answer,
+	// in milliseconds. It is left out of a result the harness wrote for a
+	// call it did not send, or whose answer it did not wait for.
+	DurationMS *int64 `json:"durationMs,omitempty"`
 
 	// Cleared is set on a clear entry: each result it replaces.
 	Cleared []Cleared `json:"cleared,omitempty"`

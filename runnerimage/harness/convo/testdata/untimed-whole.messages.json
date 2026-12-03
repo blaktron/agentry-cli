@@ -1,0 +1,142 @@
+[
+  {
+    "role": "user",
+    "parts": [
+      {
+        "kind": "text",
+        "text": "Read the two files and say what they hold."
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "parts": [
+      {
+        "kind": "text",
+        "text": "Reading \u003cboth\u003e \u0026 more."
+      },
+      {
+        "kind": "call",
+        "callId": "c1",
+        "name": "fs_read",
+        "arguments": "{\"path\":\"a.txt\"}"
+      },
+      {
+        "kind": "call",
+        "callId": "c2",
+        "name": "fs_read",
+        "arguments": "{\"path\":\"b.txt\"}"
+      },
+      {
+        "kind": "call",
+        "callId": "c3",
+        "name": "browser_snapshot",
+        "arguments": "{}"
+      }
+    ]
+  },
+  {
+    "role": "user",
+    "parts": [
+      {
+        "kind": "result",
+        "text": "[An old result, cleared.]",
+        "callId": "c1",
+        "name": "fs_read"
+      },
+      {
+        "kind": "result",
+        "text": "no such file",
+        "callId": "c2",
+        "name": "fs_read",
+        "failed": true
+      },
+      {
+        "kind": "result",
+        "text": "a page",
+        "callId": "c3",
+        "name": "browser_snapshot",
+        "images": [
+          {
+            "mediaType": "image/png",
+            "data": "aGVsbG8="
+          }
+        ]
+      },
+      {
+        "kind": "text",
+        "text": "A message from the runtime: reach your goal another way."
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "parts": [
+      {
+        "kind": "text",
+        "text": "[A reply that was cut off at the output limit.]"
+      }
+    ]
+  },
+  {
+    "role": "user",
+    "parts": [
+      {
+        "kind": "text",
+        "text": "A message from the runtime: your reply was cut off."
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "parts": [
+      {
+        "kind": "call",
+        "callId": "c4",
+        "name": "fs_read",
+        "arguments": "{\"path\":\"c.txt\"}"
+      },
+      {
+        "kind": "call",
+        "callId": "c5",
+        "name": "fs_read",
+        "arguments": "{\"path\":\"d.txt\"}"
+      }
+    ]
+  },
+  {
+    "role": "user",
+    "parts": [
+      {
+        "kind": "result",
+        "text": "sea",
+        "callId": "c4",
+        "name": "fs_read"
+      },
+      {
+        "kind": "result",
+        "text": "This call was interrupted before its result was recorded. It may have run in part. It was not run again.",
+        "callId": "c5",
+        "name": "fs_read",
+        "failed": true
+      },
+      {
+        "kind": "text",
+        "text": "And the third?"
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    "parts": [
+      {
+        "kind": "reasoning",
+        "text": "After the summary."
+      },
+      {
+        "kind": "text",
+        "text": "The third holds sea."
+      }
+    ]
+  }
+]

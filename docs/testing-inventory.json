@@ -2331,6 +2331,20 @@
             "source/file contract",
             "real-time wait"
           ]
+        },
+        {
+          "path": "internal/harnesstest/timing_test.go",
+          "tests": [
+            "TestARunRecordsWhenEachRequestAndEachCallHappened",
+            "TestARequestSentAgainIsTimedAsTheAttemptThatWasAnswered",
+            "TestASummaryRequestIsTimedToo"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
         }
       ]
     },
@@ -2424,7 +2438,10 @@
             "TestResponsesStreamsAReply",
             "TestResponsesRequestsAreRecorded",
             "TestGeminiStreamsAReply",
-            "TestGeminiRequestsAreRecorded"
+            "TestGeminiRequestsAreRecorded",
+            "TestAReplyIsHeldBackAndNamesTheModelThatAnswered",
+            "TestAReplysBodyIsHeldBackAfterItsHeaders",
+            "TestAHeldReplyEndsWhenTheClientGoesAway"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7521,6 +7538,20 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/figures_test.go",
+          "tests": [
+            "TestTheEnvelopeCountsARunsToolsItsLargestSizeAndItsCachedInput",
+            "TestAFigureTheHarnessDidNotReportIsLeftOutOfTheEnvelope",
+            "TestTheEnvelopeKeepsNoTextOfTheModelsAsAToolsName",
+            "TestAStartedAgainHarnesssFiguresAreTheRuns",
+            "TestWhichFiguresEachHarnesssRecordedRunReports"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/engine/finishcheck_test.go",
           "tests": [
             "TestARunThatAnswersWithOpenStepsIsAskedAboutThem",
@@ -10536,6 +10567,17 @@
           ]
         },
         {
+          "path": "pkg/runner/receipt/figures_test.go",
+          "tests": [
+            "TestACallIsCountedUnderItsToolsNameOnlyWhenItIsOne",
+            "TestTheFiguresOfTwoPartsOfARunAddUp"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/receipt/reason_test.go",
           "tests": [
             "TestReasonCleanKeepsOnlyTheClosedList",
@@ -11867,7 +11909,9 @@
             "TestProjectNamesAResultByItsCall",
             "TestALogIsCarriedOnAcrossProcesses",
             "TestOpenRefuses",
-            "TestProjectAppliesTheRecordsEdits"
+            "TestProjectAppliesTheRecordsEdits",
+            "TestAFileWithNoTimesReadsAsItDid",
+            "TestWhenThingsHappenedIsNoPartOfTheMessages"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -11942,6 +11986,16 @@
           ]
         },
         {
+          "path": "runnerimage/harness/llm/usage_test.go",
+          "tests": [
+            "TestACacheCountIsReportedOnlyWhenTheServerGaveOne"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/harness/llm/window_test.go",
           "tests": [
             "TestStatedWindowReadsEachServersRefusal"
@@ -11995,6 +12049,16 @@
             "TestACompactionKeepsWhatTheModelHasNotAnswered",
             "TestASummaryRequestIsMadeSmallerLevelByLevel",
             "TestWhatStandsForACutOffReplyNeverRepeatsIt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/timing_test.go",
+          "tests": [
+            "TestAModelsNameIsWrittenDownOnlyWhenItIsOne"
           ],
           "fuzz": [],
           "benchmarks": [],

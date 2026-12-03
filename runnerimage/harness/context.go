@@ -345,7 +345,7 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 			return err
 		}
 		// A summary request is a request like any other: counted and paid.
-		if err := h.usage(reply.Usage, usageSummary); err != nil {
+		if err := h.usage(reply, usageSummary); err != nil {
 			return err
 		}
 		var text strings.Builder
