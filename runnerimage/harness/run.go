@@ -138,6 +138,7 @@ func build(path string, stdout, stderr io.Writer, env Env) (*Harness, int) {
 	if cfg.Retry != nil && cfg.Retry.IdleSeconds > 0 {
 		toModel = &idleTransport{base: plain, idle: time.Duration(cfg.Retry.IdleSeconds) * time.Second}
 	}
+	toModel = &firstByteTransport{base: toModel}
 	return New(cfg, modelClient(cfg, &http.Client{Transport: toModel}, env), &mcp.Client{
 		URL:   cfg.Gateway.URL,
 		Token: func() string { return env(cfg.Gateway.TokenEnv) },

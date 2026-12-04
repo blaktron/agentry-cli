@@ -1,0 +1,200 @@
+package scriptedmodel
+
+import (
+	"fmt"
+	"net/http"
+)
+
+// The endings below are written from each API's published reference. None
+// was captured from a running server, so a client that reads them is shown
+// to read what the reference describes.
+
+// Refused is a reply in which the model declines to answer. Chat
+// Completions and the Responses API carry words in the reply's refusal
+// member, apart from its text. The Anthropic API ends the reply with the
+// stop reason refusal and carries no words. The Gemini API answers with no
+// candidate and a block reason, and words as the block reason's message.
+func Refused(words string) Step { return Step{kind: kindRefusal, text: words} }
+
+// Filtered is a reply the server's own content filter ended, after text
+// had arrived: Chat Completions ends it with the finish reason
+// content_filter, the Responses API as incomplete for content_filter and
+// the Gemini API with the finish reason SAFETY. The Anthropic API has one
+// ending for a filter and a refusal, the stop reason refusal.
+func Filtered(text string) Step { return Step{kind: kindReply, text: text, filtered: true} }
+
+// Overloaded starts a stream, sends text, and then reports in the stream
+// that the server is overloaded, as each API does once it has answered 200.
+// A request that asks for no stream has no reply to break off: it is
+// refused with the status the API gives an overloaded server.
+func Overloaded(text string) Step { return Step{kind: kindOverload, text: text} }
+
+// overloadedWhole is the refusal an overloaded server gives a request that
+// asked for no stream.
+func (s Step) overloadedWhole(api API) Step {
+	whole := Status(http.StatusServiceUnavailable, overloadedWords)
+	if api == Anthropic {
+		whole = Status(529, "Overloaded")
+	}
+	whole.header = s.header
+	return whole
+}
+
+// Garbled puts into a reply's stream what no API sends: a data line that is
+// not JSON, a comment line, and an event of a type the API does not have.
+// The reply goes on to its end after them. A reply that is not streamed is
+// sent as it is.
+func (s Step) Garbled() Step { s.garbled = true; return s }
+
+// WithoutCallIDs sends a reply's calls with no id, as some servers of
+// Chat Completions do, whatever ids the script names. The Gemini API gives
+// a call an id only when the script names one, and none with this. The
+// Anthropic and Responses APIs cannot leave one out: there the step answers
+// 500 and fails the test.
+func (s Step) WithoutCallIDs() Step { s.noCallIDs = true; return s }
+
+// broken says the script breaks the reply's stream off part way.
+func (s Step) broken() bool {
+	return s.kind == kindStall || s.kind == kindDrop || s.kind == kindOverload
+}
+
+// breakOff ends a stream as a broken step ends it: it stalls, drops, or
+// reports the server overloaded. It reports whether the step is such a one.
+func (s Step) breakOff(x *exchange) bool {
+	switch s.kind {
+	case kindStall:
+		x.hold()
+	case kindDrop:
+		x.drop()
+	case kindOverload:
+		s.overload(x)
+	}
+	return s.broken()
+}
+
+const overloadedWords = "The server is overloaded. Please try again later."
+
+// overload is the failure a server reports inside a stream it has already
+// begun.
+func (s Step) overload(x *exchange) {
+	switch x.req.API {
+	case Anthropic:
+		x.event("error", `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`)
+	case Responses:
+		x.event("error", fmt.Sprintf(`{"type":"error","code":"server_is_overloaded","message":%s,"param":null}`, q(overloadedWords)))
+	case Gemini:
+		x.event("", fmt.Sprintf(`{"error":{"code":503,"message":%s,"status":"UNAVAILABLE"}}`, q(overloadedWords)))
+	default:
+		x.event("", fmt.Sprintf(`{"error":{"message":%s,"type":"server_error","param":null,"code":"overloaded"}}`, q(overloadedWords)))
+	}
+}
+
+// garble writes what a client has to pass over.
+func (s Step) garble(x *exchange) {
+	if !s.garbled {
+		return
+	}
+	x.line(": a comment line")
+	x.line(`data: {"cut": "off in the midd`)
+	x.line("")
+	x.event("x-not-in-the-api", `{"type":"x-not-in-the-api","note":"no client knows this event"}`)
+}
+
+// unsupported answers a step the request's API has no form of, and fails
+// the test.
+func (x *exchange) unsupported(what string) {
+	x.fail("scriptedmodel: the %s API has no %s", x.req.API, what)
+	http.Error(x.w, "scriptedmodel: the script asks for what this API cannot send", http.StatusInternalServerError)
+}
+
+// playRefusal answers a request with the model's refusal.
+func (s Step) playRefusal(x *exchange) {
+	switch x.req.API {
+	case Anthropic:
+		s.refuseAnthropic(x)
+	case Responses:
+		s.refuseResponses(x)
+	case Gemini:
+		s.refuseGemini(x)
+	default:
+		s.refuseChat(x)
+	}
+}
+
+func (s Step) refuseAnthropic(x *exchange) {
+	id := fmt.Sprintf("msg_%d", x.n)
+	usage := s.anthropicUsage()
+	if !x.req.Stream {
+		x.json(http.StatusOK, fmt.Sprintf(`{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":"refusal","stop_sequence":null,"usage":%s}`,
+			q(id), q(x.req.Model), usage))
+		return
+	}
+	x.sse()
+	x.event("message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":%s}}`,
+		q(id), q(x.req.Model), usage))
+	s.garble(x)
+	x.event("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null},"usage":{"output_tokens":%d}}`, s.usage.Output))
+	x.event("message_stop", `{"type":"message_stop"}`)
+}
+
+func (s Step) refuseChat(x *exchange) {
+	id := fmt.Sprintf("chatcmpl-%d", x.n)
+	usage := s.chatUsage()
+	if !x.req.Stream {
+		x.json(http.StatusOK, fmt.Sprintf(`{"id":%s,"object":"chat.completion","created":0,"model":%s,"choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":%s},"finish_reason":"stop"}],"usage":%s}`,
+			q(id), q(x.req.Model), q(s.text), usage))
+		return
+	}
+	chunk := func(delta, finishReason string) {
+		x.event("", fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":0,"model":%s,"choices":[{"index":0,"delta":%s,"finish_reason":%s}]}`,
+			q(id), q(x.req.Model), delta, finishReason))
+	}
+	x.sse()
+	chunk(`{"role":"assistant","content":null,"refusal":""}`, "null")
+	s.garble(x)
+	a, b := halves(s.text)
+	chunk(`{"refusal":`+q(a)+`}`, "null")
+	chunk(`{"refusal":`+q(b)+`}`, "null")
+	chunk(`{}`, `"stop"`)
+	if x.req.IncludeUsage {
+		x.event("", fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":0,"model":%s,"choices":[],"usage":%s}`, q(id), q(x.req.Model), usage))
+	}
+	x.event("", "[DONE]")
+}
+
+func (s Step) refuseResponses(x *exchange) {
+	id := fmt.Sprintf("resp_%d", x.n)
+	usage := s.responsesUsage()
+	item := fmt.Sprintf(`{"type":"message","id":"msg_%d","role":"assistant","status":"completed","content":[{"type":"refusal","refusal":%s}]}`, x.n, q(s.text))
+	response := fmt.Sprintf(`{"id":%s,"object":"response","model":%s,"status":"completed","incomplete_details":null,"output":[%s],"usage":%s}`,
+		q(id), q(x.req.Model), item, usage)
+	if !x.req.Stream {
+		x.json(http.StatusOK, response)
+		return
+	}
+	send := func(typ, rest string) {
+		x.event(typ, fmt.Sprintf(`{"type":%s,%s}`, q(typ), rest))
+	}
+	x.sse()
+	send("response.created", fmt.Sprintf(`"response":{"id":%s,"object":"response","model":%s,"status":"in_progress","output":[]}`, q(id), q(x.req.Model)))
+	s.garble(x)
+	send("response.output_item.added", fmt.Sprintf(`"output_index":0,"item":{"type":"message","id":"msg_%d","role":"assistant","status":"in_progress","content":[]}`, x.n))
+	a, b := halves(s.text)
+	send("response.refusal.delta", `"output_index":0,"content_index":0,"delta":`+q(a))
+	send("response.refusal.delta", `"output_index":0,"content_index":0,"delta":`+q(b))
+	send("response.refusal.done", `"output_index":0,"content_index":0,"refusal":`+q(s.text))
+	send("response.output_item.done", `"output_index":0,"item":`+item)
+	send("response.completed", `"response":`+response)
+}
+
+func (s Step) refuseGemini(x *exchange) {
+	body := fmt.Sprintf(`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT","blockReasonMessage":%s},"usageMetadata":{"promptTokenCount":%d,"totalTokenCount":%d},"modelVersion":%s}`,
+		q(s.text), s.usage.Input+s.usage.CacheRead, s.usage.Input+s.usage.CacheRead, q(x.req.Model))
+	if !x.req.Stream {
+		x.json(http.StatusOK, body)
+		return
+	}
+	x.sse()
+	s.garble(x)
+	x.event("", body)
+}

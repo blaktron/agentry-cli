@@ -1,0 +1,25 @@
+{"kind":"header","at":"2026-12-03T18:20:34.906169111Z","version":1,"conversation":"untimed-whole"}
+{"kind":"frame","at":"2026-12-03T18:20:34.906182799Z","frame":"5d41402abc4b2a76b9719d911017c592"}
+{"kind":"user","at":"2026-12-03T18:20:34.906186751Z","text":"Read the two files and say what they hold."}
+{"kind":"assistant","at":"2026-12-03T18:20:34.906190886Z","parts":[{"kind":"reasoning","text":"The files come first.","meta":{"signature":"sig-1"}},{"kind":"text","text":"Reading <both> & more."},{"kind":"call","callId":"c1","name":"fs_read","arguments":"{\"path\":\"a.txt\"}"},{"kind":"call","callId":"c2","name":"fs_read","arguments":"{\"path\":\"b.txt\"}"},{"kind":"call","callId":"c3","name":"browser_snapshot","arguments":"{}"}],"finish":"tool_calls"}
+{"kind":"usage","at":"2026-12-03T18:20:34.906198625Z","usage":{"Input":40,"CacheRead":0,"CacheWrite":900,"Output":30}}
+{"kind":"call","at":"2026-12-03T18:20:34.906204035Z","callId":"c1"}
+{"kind":"result","at":"2026-12-03T18:20:34.906207267Z","callId":"c1","result":{"kind":"result","text":"hello","callId":"c1","name":"fs_read"}}
+{"kind":"call","at":"2026-12-03T18:20:34.906210964Z","callId":"c2"}
+{"kind":"result","at":"2026-12-03T18:20:34.906213967Z","callId":"c2","result":{"kind":"result","text":"no such file","callId":"c2","name":"fs_read","failed":true}}
+{"kind":"call","at":"2026-12-03T18:20:34.906218076Z","callId":"c3"}
+{"kind":"result","at":"2026-12-03T18:20:34.906221165Z","callId":"c3","result":{"kind":"result","text":"a page","callId":"c3","name":"browser_snapshot","images":[{"mediaType":"image/png","data":"aGVsbG8="}]}}
+{"kind":"user","at":"2026-12-03T18:20:34.906225314Z","text":"A message from the runtime: reach your goal another way.","note":"nudge"}
+{"kind":"assistant","at":"2026-12-03T18:20:34.906228363Z","parts":[{"kind":"text","text":"The first holds hello and the sec"}],"finish":"length"}
+{"kind":"usage","at":"2026-12-03T18:20:34.906234676Z","usage":{"Input":12,"CacheRead":940,"CacheWrite":0,"Output":9}}
+{"kind":"stub","at":"2026-12-03T18:20:34.906240547Z","text":"[A reply that was cut off at the output limit.]","reason":"answer"}
+{"kind":"user","at":"2026-12-03T18:20:34.906246284Z","text":"A message from the runtime: your reply was cut off.","note":"cut"}
+{"kind":"assistant","at":"2026-12-03T18:20:34.906252654Z","parts":[{"kind":"reasoning","text":"One more read.","meta":{"signature":"sig-2"}},{"kind":"call","callId":"c4","name":"fs_read","arguments":"{\"path\":\"c.txt\"}"},{"kind":"call","callId":"c5","name":"fs_read","arguments":"{\"path\":\"d.txt\"}"}],"finish":"tool_calls"}
+{"kind":"usage","at":"2026-12-03T18:20:34.906261887Z","usage":{"Input":20,"CacheRead":960,"CacheWrite":0,"Output":14}}
+{"kind":"call","at":"2026-12-03T18:20:34.906279904Z","callId":"c4"}
+{"kind":"result","at":"2026-12-03T18:20:34.906286247Z","callId":"c4","result":{"kind":"result","text":"sea","callId":"c4","name":"fs_read"}}
+{"kind":"call","at":"2026-12-03T18:20:34.906292874Z","callId":"c5"}
+{"kind":"clear","at":"2026-12-03T18:20:34.906300431Z","cleared":[{"callId":"c1","text":"[An old result, cleared.]"}],"reason":"cold"}
+{"kind":"user","at":"2026-12-03T18:20:34.906307Z","text":"And the third?","note":"steer"}
+{"kind":"assistant","at":"2026-12-03T18:20:34.906311897Z","parts":[{"kind":"reasoning","text":"After the summary."},{"kind":"text","text":"The third holds sea."}],"finish":"stop"}
+{"kind":"usage","at":"2026-12-03T18:20:34.906320276Z","usage":{"Input":90,"CacheRead":0,"CacheWrite":0,"Output":7}}

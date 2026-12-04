@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.7.65",
+      "highlights": [
+        "agentry runs show says what a finished run did: its requests, tool calls, repeated calls, summaries and its ending.",
+        "With --transcript it also writes the run's conversation to a file in the run's folder, for reading.",
+        "A run on the Agentry harness now counts its calls by tool, its failed calls, its cached input and its largest context."
+      ]
+    },
+    {
       "version": "0.7.64",
       "highlights": [
         "On the Agentry harness, a model that keeps repeating calls it already made is told, then given a summary, then stopped.",

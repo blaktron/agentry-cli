@@ -107,6 +107,11 @@ type Usage struct {
 	CacheRead  int64
 	CacheWrite int64
 	Output     int64
+	// CacheReported says the server stated how much of the input it read
+	// from its cache, so a CacheRead of zero is its count. Without it the
+	// server said nothing of its cache, and what it read from one, if
+	// anything, is counted in Input.
+	CacheReported bool `json:",omitempty"`
 }
 
 // Response is a whole reply.
@@ -115,6 +120,10 @@ type Response struct {
 	Parts  []Part
 	Finish Finish
 	Usage  Usage
+	// Model is the model that answered, as its server named it: the id a
+	// router or an alias resolved to, which need not be the one asked for.
+	// Empty when the server named none.
+	Model string
 }
 
 // Delta is a piece of a reply as it streams: Text or Reasoning.

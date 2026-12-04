@@ -1,0 +1,21 @@
+{
+  "agentry": "run/v1",
+  "status": "ok",
+  "exitCode": 0,
+  "exitClass": "ok",
+  "exitClassMeaning": "the run finished",
+  "retryLikelyHelps": false,
+  "runId": "4f2c9a1e77b04d21",
+  "ref": "example/notes-report@1.0.0",
+  "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "harness": {
+    "adapter": "agentry-harness",
+    "image": "agentry-runner:test",
+    "model": "anthropic/claude-test"
+  },
+  "usage": {
+    "wallMs": 1840
+  },
+  "result": "The report is written: notes.txt holds one line, hello from the workspace.",
+  "outDir": "agentry-out/notes-report-4f2c9a1e"
+}

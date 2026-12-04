@@ -384,7 +384,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 		// and the turn goes on. Its calls are not run.
 		if reply.Finish == llm.FinishLength && recoveries < h.cfg.LengthRecoveries {
 			recoveries++
-			if err := h.recoverCut(reply, recoveries); err != nil {
+			if err := h.recoverCut(reply.Response, recoveries); err != nil {
 				return h.endFailed(proto.ClassHarness, err)
 			}
 			continue
@@ -669,26 +669,37 @@ func (h *Harness) delta(d llm.Delta) {
 	}
 }
 
-// record writes a whole reply and its token count to the log and reports
-// the count.
-func (h *Harness) record(reply *llm.Response) error {
+// record writes a whole reply, its token count and its times to the log
+// and reports the count.
+func (h *Harness) record(reply *answered) error {
 	if err := h.log.Append(convo.Entry{Kind: convo.KindAssistant, Parts: reply.Parts, Finish: string(reply.Finish)}); err != nil {
 		return err
 	}
-	return h.usage(reply.Usage, "")
+	return h.usage(reply, "")
 }
 
-// usage records one model request's token count and reports it. what is ""
-// for a request of the conversation, and says what else the request was.
-func (h *Harness) usage(u llm.Usage, what string) error {
-	if err := h.log.Append(convo.Entry{Kind: convo.KindUsage, Usage: &u, Reason: what}); err != nil {
+// usage records one answered model request (its token count, the model
+// that answered and its times) and reports it. what is "" for a request of
+// the conversation, and says what else the request was.
+func (h *Harness) usage(reply *answered, what string) error {
+	u := reply.Usage
+	model := modelName(reply.Model)
+	started, first, ended := stamp(reply.started), stamp(reply.firstByte), stamp(reply.ended)
+	if err := h.log.Append(convo.Entry{
+		Kind: convo.KindUsage, Usage: &u, Reason: what,
+		Model: model, Started: started, FirstByte: first, Ended: ended,
+	}); err != nil {
 		return err
 	}
 	h.emit(proto.Event{Type: proto.TypeUsage, Usage: &proto.Usage{
 		Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output,
+		CacheReported: u.CacheReported,
 		ContextTokens: u.Input + u.CacheRead + u.CacheWrite,
 		ContextLimit:  h.window(),
 		CostUSD:       h.cost(),
+		Model:         model,
+		Request:       what,
+		Started:       started, FirstByte: first, Ended: ended,
 	}})
 	return nil
 }
@@ -730,9 +741,9 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 	var obj map[string]json.RawMessage
 	switch {
 	case !h.known[c.Name]:
-		return h.resultEvent(c, llm.Part{Failed: true, Text: fmt.Sprintf("Not run: there is no tool named %q.", c.Name)}, false)
+		return h.resultEvent(c, llm.Part{Failed: true, Text: fmt.Sprintf("Not run: there is no tool named %q.", c.Name)}, false, untimed)
 	case json.Unmarshal(args, &obj) != nil || obj == nil:
-		return h.resultEvent(c, llm.Part{Failed: true, Text: notRunArguments}, false)
+		return h.resultEvent(c, llm.Part{Failed: true, Text: notRunArguments}, false, untimed)
 	}
 
 	if h.Permit != nil {
@@ -740,7 +751,7 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 		h.emit(proto.Event{Type: proto.TypePermission, CallID: c.CallID, Tool: c.Name})
 		switch ok, err := answer(ctx); {
 		case err != nil && h.stopped():
-			if rerr := h.resultEvent(c, llm.Part{Failed: true, Text: notRunStopped}, false); rerr != nil {
+			if rerr := h.resultEvent(c, llm.Part{Failed: true, Text: notRunStopped}, false, untimed); rerr != nil {
 				return rerr
 			}
 			return err
@@ -749,19 +760,21 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 		case !ok:
 			// The denial is the call's result: the model reads it and the
 			// turn goes on.
-			return h.resultEvent(c, llm.Part{Failed: true, Text: notRunDenied}, false)
+			return h.resultEvent(c, llm.Part{Failed: true, Text: notRunDenied}, false, untimed)
 		}
 	}
 
 	if err := h.log.Append(convo.Entry{Kind: convo.KindCall, CallID: c.CallID}); err != nil {
 		return err
 	}
+	sent := h.Now()
 	res, err := h.src.CallTool(ctx, c.Name, args)
+	took := max(h.Now().Sub(sent), 0)
 	if err != nil {
 		if ctx.Err() != nil {
 			if h.stopped() {
 				// The call was sent and its answer never read.
-				if rerr := h.resultEvent(c, llm.Part{Failed: true, Text: stoppedDuring}, false); rerr != nil {
+				if rerr := h.resultEvent(c, llm.Part{Failed: true, Text: stoppedDuring}, false, untimed); rerr != nil {
 					return rerr
 				}
 			}
@@ -769,10 +782,10 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 		}
 		// The gateway's refusal, or a failure to reach it, is the call's
 		// result: the model can read why and choose what to do.
-		return h.resultEvent(c, llm.Part{Failed: true, Text: err.Error()}, false)
+		return h.resultEvent(c, llm.Part{Failed: true, Text: err.Error()}, false, took)
 	}
 	part, unchanged := resultPart(res)
-	return h.resultEvent(c, part, unchanged)
+	return h.resultEvent(c, part, unchanged, took)
 }
 
 // resultPart turns a tool's result into what the model is sent. Text items
@@ -817,14 +830,24 @@ func (h *Harness) result(c llm.Part, r llm.Part) error {
 	return h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Result: &r})
 }
 
-// resultEvent records a call's result and reports it.
-func (h *Harness) resultEvent(c llm.Part, r llm.Part, unchanged bool) error {
+// untimed is the time taken by a call that has none: one the harness did
+// not send, or whose answer it did not wait for.
+const untimed = time.Duration(-1)
+
+// resultEvent records a call's result and reports it. took is how long the
+// tool took to answer, or untimed.
+func (h *Harness) resultEvent(c llm.Part, r llm.Part, unchanged bool, took time.Duration) error {
 	r = h.shape(c, r)
 	h.lastResult = r.Text
-	if err := h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Result: &r}); err != nil {
+	var ms *int64
+	if took >= 0 {
+		n := took.Milliseconds()
+		ms = &n
+	}
+	if err := h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Result: &r, DurationMS: ms}); err != nil {
 		return err
 	}
-	ev := proto.Event{Type: proto.TypeToolResult, CallID: c.CallID, Tool: c.Name, Failed: r.Failed, Unchanged: unchanged}
+	ev := proto.Event{Type: proto.TypeToolResult, CallID: c.CallID, Tool: c.Name, Failed: r.Failed, Unchanged: unchanged, DurationMS: ms}
 	if !unchanged {
 		ev.Text = r.Text
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -377,10 +378,19 @@ func TestADraftThatReadNoPageIsStillHeld(t *testing.T) {
 
 // Two turns' usage add up field by field, the loop nudges included.
 func TestAddUsageSumsEveryCount(t *testing.T) {
-	a := receipt.Usage{InputTokens: 1, OutputTokens: 2, TotalTokens: 3, CostUSD: 0.5, WallMS: 10, Turns: 4, UserTurns: 1, LoopNudges: 2}
-	b := receipt.Usage{InputTokens: 10, OutputTokens: 20, TotalTokens: 30, CostUSD: 0.25, WallMS: 5, Turns: 6, UserTurns: 2, LoopNudges: 1}
-	want := receipt.Usage{InputTokens: 11, OutputTokens: 22, TotalTokens: 33, CostUSD: 0.75, WallMS: 15, Turns: 10, UserTurns: 3, LoopNudges: 3}
-	if got := addUsage(a, b); got != want {
+	n := func(v int64) *int64 { return &v }
+	errs := 1
+	a := receipt.Usage{InputTokens: 1, OutputTokens: 2, TotalTokens: 3, CostUSD: 0.5, WallMS: 10, Turns: 4, UserTurns: 1, LoopNudges: 2,
+		CallsByTool: map[string]int{"fs_read": 3, "fetch": 1}, ToolErrors: &errs, PeakContextTokens: 900, CachedInputTokens: n(0), CacheWriteInputTokens: 1}
+	b := receipt.Usage{InputTokens: 10, OutputTokens: 20, TotalTokens: 30, CostUSD: 0.25, WallMS: 5, Turns: 6, UserTurns: 2, LoopNudges: 1,
+		CallsByTool: map[string]int{"fs_read": 6}, PeakContextTokens: 400, CachedInputTokens: n(8)}
+	want := receipt.Usage{InputTokens: 11, OutputTokens: 22, TotalTokens: 33, CostUSD: 0.75, WallMS: 15, Turns: 10, UserTurns: 3, LoopNudges: 3,
+		CallsByTool: map[string]int{"fs_read": 9, "fetch": 1}, ToolErrors: &errs, PeakContextTokens: 900, CachedInputTokens: n(8), CacheWriteInputTokens: 1}
+	if got := addUsage(a, b); !reflect.DeepEqual(got, want) {
 		t.Fatalf("addUsage = %+v, want %+v", got, want)
+	}
+	// A figure neither turn reported is not made up by the sum.
+	if got := addUsage(receipt.Usage{Turns: 1}, receipt.Usage{Turns: 2}); got.CallsByTool != nil || got.ToolErrors != nil || got.CachedInputTokens != nil || got.PeakContextTokens != 0 {
+		t.Fatalf("a sum of two turns that reported no figure holds one: %+v", got)
 	}
 }

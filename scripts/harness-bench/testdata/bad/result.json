@@ -1,0 +1,1 @@
+{"agentry":"run/v1","status":"ok","exitCode":0,"exitClass":"ok","usage":{"inputTokens":9000,"outputTokens":400,"costUsd":0,"wallMs":61000,"turns":3},"checklist":{"ending":"finished with 2 open steps: check the lockfiles; write the report","steps":4,"open":["check the lockfiles","write the report"]}}

@@ -119,7 +119,7 @@ func TestResponsesBuildsTheRequest(t *testing.T) {
 
 func TestResponsesReadsAReply(t *testing.T) {
 	c, _, _ := responsesServer(t, 200, sse(
-		`{"type":"response.created","response":{"status":"in_progress"}}`,
+		`{"type":"response.created","response":{"model":"gpt-x-2026-01-01","status":"in_progress"}}`,
 		`{"type":"response.output_item.added","item":{"type":"reasoning","id":"rs_1","summary":[]}}`,
 		`{"type":"response.reasoning_summary_text.delta","delta":"hm"}`,
 		`{"type":"response.output_item.done","item":{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"hm"}],"encrypted_content":"opaque"}}`,
@@ -139,8 +139,11 @@ func TestResponsesReadsAReply(t *testing.T) {
 	if got := strings.Join(deltas, " "); got != "reasoning:hm text:Rea text:ding." {
 		t.Errorf("deltas: %s", got)
 	}
-	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 100, CacheRead: 900, Output: 44}) {
+	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 100, CacheRead: 900, Output: 44, CacheReported: true}) {
 		t.Errorf("finish %q, usage %+v", resp.Finish, resp.Usage)
+	}
+	if resp.Model != "gpt-x-2026-01-01" {
+		t.Errorf("the model that answered: %q", resp.Model)
 	}
 	if len(resp.Parts) != 4 {
 		t.Fatalf("parts: %+v", resp.Parts)

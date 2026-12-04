@@ -1,0 +1,15 @@
+{
+  "name": "advisories",
+  "run": ["--local", "{dir}/agent", "--allow-unsigned", "--file", "{dir}/tree"],
+  "task": "Audit every lockfile; call out anything critical or high first.",
+  "timeoutSeconds": 1800,
+  "grade": {
+    "files": ["reports/*.pdf"],
+    "names": [
+      {"label": "vulnerable packages", "file": "advisories.names", "atLeast": 5},
+      {"label": "direct dependencies", "names": ["marked", "mongodb", "ms"], "atLeast": 3}
+    ],
+    "patterns": ["(?i)\\bcritical\\b"],
+    "checklistDone": true
+  }
+}

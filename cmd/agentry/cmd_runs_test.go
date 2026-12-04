@@ -204,3 +204,244 @@ func TestOpenFindsTheRunAndHandsItToTheFileManager(t *testing.T) {
 		t.Errorf("without a file manager the path is still printed: %q, %v", stdout, err)
 	}
 }
+
+// recordedRunFolder is the recorded run of the Agentry harness that the
+// report's own tests read. It is found from the test's own folder, so it is
+// asked for before a test moves to another.
+func recordedRunFolder(t *testing.T) string {
+	t.Helper()
+	return repoPath(t, "internal/runreport/testdata/agentry-harness")
+}
+
+// recordedRun copies the recorded run at src into work/agentry-out, as the
+// run folder name.
+func recordedRun(t *testing.T, src, work, name string) string {
+	t.Helper()
+	dir := filepath.Join(work, "agentry-out", name)
+	for _, f := range []string{"result.json", "receipts/events.ndjson", "receipts/task.txt", "receipts/meta.json"} {
+		b, err := os.ReadFile(filepath.Join(src, filepath.FromSlash(f)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		to := filepath.Join(dir, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestRunsShowSaysWhatAFinishedRunDid(t *testing.T) {
+	isolateEnv(t)
+	src := recordedRunFolder(t)
+	work := t.TempDir()
+	t.Chdir(work)
+	dir := recordedRun(t, src, work, "notes-report-4f2c9a1e")
+	transcript := filepath.Join(dir, "receipts", "transcript.md")
+
+	// By the start of its id, as text.
+	stdout, _, err := runCLI(t, nil, "runs", "show", "4f2c9a1e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Run 4f2c9a1e77b04d21  example/notes-report@1.0.0",
+		"Model requests: 10 (1 for a summary)",
+		"Tools: 7 calls, 1 failed",
+		"Calls made again with the same arguments: 1",
+		"5 of 9 replies carried reasoning.",
+		"Summaries: 1",
+		"Notices from the runtime: 2",
+		"The model answered with no call left to run (answered).",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the report lacks %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "Not available") || strings.Contains(stdout, "Transcript:") {
+		t.Errorf("a run of the Agentry harness, with no transcript asked for:\n%s", stdout)
+	}
+	if _, err := os.Stat(transcript); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("showing a run wrote into its folder: %v", err)
+	}
+
+	// The same as one document, by the folder's path.
+	stdout, _, err = runCLI(t, nil, "--json", "runs", "show", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Agentry string `json:"agentry"`
+		Run     struct {
+			RunID   string `json:"runId"`
+			Harness string `json:"harness"`
+		} `json:"run"`
+		Requests   []map[string]any `json:"requests"`
+		Repeats    []map[string]any `json:"repeats"`
+		Summaries  []map[string]any `json:"summaries"`
+		Transcript string           `json:"transcript"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, stdout)
+	}
+	if doc.Agentry != "run-report/v1" || doc.Run.RunID != "4f2c9a1e77b04d21" || doc.Run.Harness != "agentry-harness" ||
+		len(doc.Requests) != 10 || len(doc.Repeats) != 1 || len(doc.Summaries) != 1 || doc.Transcript != "" {
+		t.Errorf("runs show --json: %+v", doc)
+	}
+
+	// --transcript writes the conversation beside the run's receipts, in
+	// the form a session's has, and says where.
+	stdout, _, err = runCLI(t, nil, "runs", "show", "notes-report-4f2c9a1e", "--transcript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "Transcript: "+filepath.Join("agentry-out", "notes-report-4f2c9a1e", "receipts", "transcript.md")) {
+		t.Errorf("where the transcript is:\n%s", stdout)
+	}
+	got, err := os.ReadFile(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join(src, "transcript.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("the transcript written:\n%s", got)
+	}
+	stdout, _, err = runCLI(t, nil, "--json", "runs", "show", "4f2c9a1e", "--transcript")
+	if err != nil || json.Unmarshal([]byte(stdout), &doc) != nil || !strings.HasSuffix(doc.Transcript, "transcript.md") {
+		t.Errorf("runs show --json --transcript: %v\n%s", err, stdout)
+	}
+}
+
+func TestRunsShowLeavesASessionsOwnTranscriptAsItIs(t *testing.T) {
+	isolateEnv(t)
+	src := recordedRunFolder(t)
+	work := t.TempDir()
+	t.Chdir(work)
+	dir := recordedRun(t, src, work, "notes-report-4f2c9a1e")
+	result := filepath.Join(dir, "result.json")
+	b, err := os.ReadFile(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(result, []byte(strings.Replace(string(b), `"harness": {`, `"harness": {"mode": "interactive",`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(dir, "receipts", "transcript.md")
+	const own = "# Transcript: the session's own\n"
+	if err := os.WriteFile(transcript, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, err := runCLI(t, nil, "runs", "show", "4f2c9a1e", "--transcript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(transcript); string(got) != own || !strings.Contains(stdout, "Transcript: ") {
+		t.Errorf("a session's transcript after runs show --transcript: %q\n%s", got, stdout)
+	}
+}
+
+// A run folder can come from someone else. Its transcript is written inside
+// it or not at all, and its name cannot draw a line of its own.
+func TestRunsShowWritesNoTranscriptThroughALinkAndPrintsAFoldersNameOnOneLine(t *testing.T) {
+	isolateEnv(t)
+	src := recordedRunFolder(t)
+	work := t.TempDir()
+	t.Chdir(work)
+	dir := recordedRun(t, src, work, "notes-report-4f2c9a1e")
+	const kept = "a file outside the run folder\n"
+	for _, target := range []string{filepath.Join(work, "outside.txt"), filepath.Join(dir, "result.json")} {
+		before := kept
+		if b, err := os.ReadFile(target); err == nil {
+			before = string(b)
+		} else if err := os.WriteFile(target, []byte(kept), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(dir, "receipts", "transcript.md")
+		_ = os.Remove(link)
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+		_, _, err := runCLI(t, nil, "runs", "show", "4f2c9a1e", "--transcript")
+		if exitCode(err) != engine.ExitCLI || !strings.Contains(err.Error(), "write the transcript") {
+			t.Errorf("a transcript that is a link to %s: %v", target, err)
+		}
+		if got, _ := os.ReadFile(target); string(got) != before {
+			t.Errorf("%s was written through the link: %q", target, got)
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The receipts folder itself a link out of the run folder.
+	away := filepath.Join(work, "elsewhere")
+	if err := os.Rename(filepath.Join(dir, "receipts"), away); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(away, filepath.Join(dir, "receipts")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCLI(t, nil, "runs", "show", "4f2c9a1e", "--transcript"); exitCode(err) != engine.ExitCLI {
+		t.Errorf("receipts that are a link out of the folder: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(away, "transcript.md")); err == nil {
+		t.Error("a transcript was written outside the run folder")
+	}
+
+	named := recordedRun(t, src, work, "notes\nFORGED-5a5a5a5a")
+	stdout, _, err := runCLI(t, nil, "runs", "show", named, "--transcript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stdout, "\nFORGED") || !strings.Contains(stdout, "Transcript: ") {
+		t.Errorf("a folder's name drew a line of its own:\n%s", stdout)
+	}
+	if err := os.Remove(filepath.Join(named, "result.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCLI(t, nil, "runs", "show", named); err == nil || strings.Contains(err.Error(), "\n") {
+		t.Errorf("an unfinished run whose folder's name has a line break: %q", err)
+	}
+}
+
+func TestRunsShowSaysWhatIsWrongWithARunItCannotShow(t *testing.T) {
+	isolateEnv(t)
+	src := recordedRunFolder(t)
+	work := t.TempDir()
+	t.Chdir(work)
+	recordedRun(t, src, work, "notes-report-4f2c9a1e")
+
+	// A run id that names no run.
+	_, _, err := runCLI(t, nil, "runs", "show", "0000aaaa")
+	if exitCode(err) != engine.ExitUsage || !strings.Contains(err.Error(), `no run "0000aaaa"`) || !strings.Contains(err.Error(), "agentry runs lists them") {
+		t.Errorf("an unknown run: %v", err)
+	}
+
+	// A run that is still working has its receipts and no result.
+	if err := os.MkdirAll(filepath.Join(work, "agentry-out", "weekly-3f9a1c2e", "receipts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = runCLI(t, nil, "runs", "show", "weekly-3f9a1c2e")
+	if exitCode(err) != engine.ExitUsage || !strings.Contains(err.Error(), "still working") {
+		t.Errorf("a run that is still working: %v", err)
+	}
+
+	// A finished run whose events are gone.
+	if err := os.Remove(filepath.Join(work, "agentry-out", "notes-report-4f2c9a1e", "receipts", "events.ndjson")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, err := runCLI(t, nil, "runs", "show", "4f2c9a1e")
+	if exitCode(err) != engine.ExitCLI || !strings.Contains(err.Error(), "receipts/events.ndjson") || stdout != "" {
+		t.Errorf("a run with no events: %v\n%s", err, stdout)
+	}
+
+	if _, _, err := runCLI(t, nil, "runs", "show"); err == nil {
+		t.Error("runs show with no run named was taken")
+	}
+}

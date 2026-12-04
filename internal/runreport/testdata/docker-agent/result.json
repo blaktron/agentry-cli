@@ -1,0 +1,21 @@
+{
+  "agentry": "run/v1",
+  "status": "ok",
+  "exitCode": 0,
+  "exitClass": "ok",
+  "exitClassMeaning": "the run finished",
+  "retryLikelyHelps": false,
+  "runId": "c4e94f39f66f4fb4",
+  "ref": "example/hello-report@1.0.0",
+  "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "harness": {
+    "adapter": "docker-agent",
+    "image": "docker-agent:test",
+    "model": "anthropic/claude-sonnet-5-5"
+  },
+  "usage": {
+    "wallMs": 4310
+  },
+  "result": "hello from the workspace",
+  "outDir": "agentry-out/hello-report-c4e94f39"
+}

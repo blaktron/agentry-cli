@@ -186,6 +186,7 @@ type rEvent struct {
 	Item  json.RawMessage `json:"item"`
 	// Response is set on the events that end a reply.
 	Response struct {
+		Model             string `json:"model"`
 		Status            string `json:"status"`
 		IncompleteDetails struct {
 			Reason string `json:"reason"`
@@ -195,9 +196,11 @@ type rEvent struct {
 			Message string `json:"message"`
 		} `json:"error"`
 		Usage struct {
-			Input   int64 `json:"input_tokens"`
-			Details struct {
-				Cached int64 `json:"cached_tokens"`
+			Input int64 `json:"input_tokens"`
+			// Details, and its count, are nil on a server that says
+			// nothing of its cache.
+			Details *struct {
+				Cached *int64 `json:"cached_tokens"`
 			} `json:"input_tokens_details"`
 			Output int64 `json:"output_tokens"`
 		} `json:"usage"`
@@ -221,6 +224,9 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 		var ev rEvent
 		if json.Unmarshal(bytes.TrimSpace(line[len("data:"):]), &ev) != nil {
 			continue
+		}
+		if ev.Response.Model != "" {
+			resp.Model = ev.Response.Model
 		}
 		switch ev.Type {
 		case "response.output_text.delta":
@@ -278,7 +284,11 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 		case "response.completed", "response.incomplete":
 			ended = true
 			u := ev.Response.Usage
-			resp.Usage = Usage{Input: u.Input - u.Details.Cached, CacheRead: u.Details.Cached, Output: u.Output}
+			resp.Usage = Usage{Input: u.Input, Output: u.Output}
+			if d := u.Details; d != nil && d.Cached != nil {
+				resp.Usage.Input -= *d.Cached
+				resp.Usage.CacheRead, resp.Usage.CacheReported = *d.Cached, true
+			}
 			switch {
 			case ev.Type == "response.incomplete" && ev.Response.IncompleteDetails.Reason == "max_output_tokens":
 				resp.Finish = FinishLength

@@ -1,0 +1,43 @@
+{
+  "name": "reachability-audit",
+  "run": [
+    "blaktron/vuln-reachability-audit@0.13.0",
+    "--registry",
+    "https://secureagentry.net",
+    "--intake",
+    "repository_url=https://github.com/OWASP/NodeGoat#c5cb68a7084e4ae7dcc60e6a98768720a81841e8"
+  ],
+  "task": "Audit all workspaces, identify known dependency vulnerabilities and determine whether actual package usage satisfies each advisory's trigger conditions.",
+  "timeoutSeconds": 7200,
+  "grade": {
+    "files": [
+      "reports/*.pdf"
+    ],
+    "names": [
+      {
+        "label": "vulnerable direct dependencies",
+        "names": [
+          "async",
+          "body-parser",
+          "express",
+          "grunt",
+          "marked",
+          "mongodb",
+          "swig",
+          "underscore"
+        ],
+        "atLeast": 8
+      },
+      {
+        "label": "vulnerable packages",
+        "file": "nodegoat-vulnerable.names",
+        "atLeast": 10
+      }
+    ],
+    "patterns": [
+      "c5cb68a",
+      "[\\w/.-]+\\.(?:js|json|html|yml):\\d+",
+      "(?i)\\b(?:reachable|not-used)\\b"
+    ]
+  }
+}

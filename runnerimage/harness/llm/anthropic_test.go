@@ -125,7 +125,7 @@ func TestAnthropicMarksWhatAServerCanReuse(t *testing.T) {
 
 func TestAnthropicReadsAReply(t *testing.T) {
 	a, _ := server(t, http.StatusOK, sse(
-		`{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":1}}}`,
+		`{"type":"message_start","message":{"model":"claude-x-20260101","usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":1}}}`,
 		`{"type":"ping"}`,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"opaque"}}`,
 		`{"type":"content_block_stop","index":0}`,
@@ -150,8 +150,11 @@ func TestAnthropicReadsAReply(t *testing.T) {
 	if got := strings.Join(deltas, " "); got != "reasoning:hm text:Rea text:ding." {
 		t.Errorf("deltas: %s", got)
 	}
-	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 10, CacheWrite: 20, CacheRead: 30, Output: 44}) {
+	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 10, CacheWrite: 20, CacheRead: 30, Output: 44, CacheReported: true}) {
 		t.Errorf("finish %q, usage %+v", resp.Finish, resp.Usage)
+	}
+	if resp.Model != "claude-x-20260101" {
+		t.Errorf("the model that answered: %q", resp.Model)
 	}
 	if len(resp.Parts) != 4 {
 		t.Fatalf("parts: %+v", resp.Parts)

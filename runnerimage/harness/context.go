@@ -232,8 +232,9 @@ func summaryWords(budget int) int {
 	return max(min(budget/2, summaryWordsMost), 1)
 }
 
-// usageSummary marks the token count of a summary request in the record.
-const usageSummary = "summary"
+// usageSummary marks the token count of a summary request in the record
+// and in the event that reports it.
+const usageSummary = proto.RequestSummary
 
 // errNoSummary says no usable summary could be had.
 var errNoSummary = errors.New("no summary of the conversation could be made")
@@ -267,18 +268,18 @@ func (h *Harness) Compact(ctx context.Context) error {
 	case errors.As(err, &me):
 		text = me.Message
 	}
-	h.warnCompaction(proto.WarnCompactionFailed, reasonRequest, "The conversation was not summarised and is as it was: "+text+".")
+	h.warnCompaction(proto.WarnCompactionFailed, reasonRequest, "The conversation was not summarised and is as it was: "+text+".", "")
 	return err
 }
 
 // warnCompaction writes the warning that says how a compaction went. For
 // one the runner asked for it is the command's answer, after which the
 // compaction does nothing more.
-func (h *Harness) warnCompaction(code, reason, text string) {
+func (h *Harness) warnCompaction(code, reason, text, summary string) {
 	if reason == reasonRequest && h.OnTurnEnd != nil {
 		h.OnTurnEnd()
 	}
-	h.emit(proto.Event{Type: proto.TypeWarning, Code: code, Reason: reason, Text: text})
+	h.emit(proto.Event{Type: proto.TypeWarning, Code: code, Reason: reason, Text: text, Summary: summary})
 }
 
 // compact replaces the conversation with a summary of it. The summary is
@@ -345,7 +346,7 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 			return err
 		}
 		// A summary request is a request like any other: counted and paid.
-		if err := h.usage(reply.Usage, usageSummary); err != nil {
+		if err := h.usage(reply, usageSummary); err != nil {
 			return err
 		}
 		var text strings.Builder
@@ -363,7 +364,7 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 		summary = strings.TrimSpace(text.String())
 	}
 	if summary == "" {
-		h.warnCompaction(proto.WarnCompactionFailed, reason, "The conversation could not be summarised, so it was left as it was.")
+		h.warnCompaction(proto.WarnCompactionFailed, reason, "The conversation could not be summarised, so it was left as it was.", "")
 		return errNoSummary
 	}
 
@@ -386,7 +387,7 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 		ContextTokens: after, ContextLimit: h.window(), Compacted: true, CostUSD: h.cost(),
 	}})
 	h.warnCompaction(proto.WarnCompaction, reason,
-		fmt.Sprintf("The conversation was replaced by a summary of it (about %d tokens before, about %d after).", before, after))
+		fmt.Sprintf("The conversation was replaced by a summary of it (about %d tokens before, about %d after).", before, after), stored)
 	return nil
 }
 

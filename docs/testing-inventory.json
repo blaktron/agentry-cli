@@ -1565,13 +1565,18 @@
           "tests": [
             "TestRunsListsTheRunsNewestFirst",
             "TestRunsWithNoRunsSaysSo",
-            "TestOpenFindsTheRunAndHandsItToTheFileManager"
+            "TestOpenFindsTheRunAndHandsItToTheFileManager",
+            "TestRunsShowSaysWhatAFinishedRunDid",
+            "TestRunsShowLeavesASessionsOwnTranscriptAsItIs",
+            "TestRunsShowWritesNoTranscriptThroughALinkAndPrintsAFoldersNameOnOneLine",
+            "TestRunsShowSaysWhatIsWrongWithARunItCannotShow"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "source/file contract",
+            "explicit skip"
           ]
         },
         {
@@ -2309,6 +2314,31 @@
           ]
         },
         {
+          "path": "internal/harnesstest/recorded_test.go",
+          "tests": [
+            "TestARunWithRepeatsAFailedCallACutReplyAndASummary"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "internal/harnesstest/replay_test.go",
+          "tests": [
+            "TestReplays"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "explicit skip"
+          ]
+        },
+        {
           "path": "internal/harnesstest/session_test.go",
           "tests": [
             "TestASessionRunsEachPromptAsATurnOfOneConversation",
@@ -2329,6 +2359,20 @@
           "fixtureEntryPoint": false,
           "dependencyHints": [
             "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "internal/harnesstest/timing_test.go",
+          "tests": [
+            "TestARunRecordsWhenEachRequestAndEachCallHappened",
+            "TestARequestSentAgainIsTimedAsTheAttemptThatWasAnswered",
+            "TestASummaryRequestIsTimedToo"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
             "real-time wait"
           ]
         }
@@ -2400,10 +2444,54 @@
       ]
     },
     {
+      "owner": "internal/runreport",
+      "behavior": "Reads what a finished run did from its output folder: the model requests, the tools, the repeats, the conversation's size, the summaries and the notices, as text, as JSON and as a transcript",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "internal/runreport/report_test.go",
+          "tests": [
+            "TestARecordedRunOfTheAgentryHarnessIsShownInFull",
+            "TestARecordedRunOfAnotherHarnessIsShownAsFarAsItsEventsGo",
+            "TestARunThatHasNotFinishedOrIsNotThereIsNamedAsSuch",
+            "TestARunWhoseFilesArePartlyMissingSaysWhichAndShowsTheRest",
+            "TestARunOfAnEarlierVersionOfTheHarnessIsReadWithWhatItKept",
+            "TestWhatIsReadFromTheRunFolderIsMadeSafeForATerminal",
+            "TestTwoCallsWithTheSameArgumentsWrittenAnotherWayAreOneRepeat",
+            "TestASessionOfTheAgentryHarnessIsShownLikeARun",
+            "TestASessionOfAnotherHarnessIsShownFromTheSessionsOwnEvents",
+            "TestAReplyThatWasAskedForAgainIsCountedOnce"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        }
+      ]
+    },
+    {
       "owner": "internal/scriptedmodel",
       "behavior": "A model server for tests: it plays a script of replies and failures as the Anthropic Messages API and as OpenAI-style Chat Completions, and records every request it receives",
       "disposition": "retain",
       "files": [
+        {
+          "path": "internal/scriptedmodel/endings_test.go",
+          "tests": [
+            "TestARefusalAsEachAPISendsIt",
+            "TestAnAnswerTheContentFilterEnded",
+            "TestAnOverloadReportedInsideAStream",
+            "TestAnOverloadedServerRefusesARequestThatAsksForNoStream",
+            "TestAStreamThatHoldsWhatNoAPISends",
+            "TestCallsWithoutIDs",
+            "TestAStepThatPicksItsAnswerFromTheRequest"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
         {
           "path": "internal/scriptedmodel/scriptedmodel_test.go",
           "tests": [
@@ -2424,7 +2512,10 @@
             "TestResponsesStreamsAReply",
             "TestResponsesRequestsAreRecorded",
             "TestGeminiStreamsAReply",
-            "TestGeminiRequestsAreRecorded"
+            "TestGeminiRequestsAreRecorded",
+            "TestAReplyIsHeldBackAndNamesTheModelThatAnswered",
+            "TestAReplysBodyIsHeldBackAfterItsHeaders",
+            "TestAHeldReplyEndsWhenTheClientGoesAway"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7521,6 +7612,23 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/figures_test.go",
+          "tests": [
+            "TestTheEnvelopeCountsARunsToolsItsLargestSizeAndItsCachedInput",
+            "TestAFigureTheHarnessDidNotReportIsLeftOutOfTheEnvelope",
+            "TestTheEnvelopeKeepsNoTextOfTheModelsAsAToolsName",
+            "TestAStartedAgainHarnesssFiguresAreTheRuns",
+            "TestWhichFiguresEachHarnesssRecordedRunReports",
+            "TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/finishcheck_test.go",
           "tests": [
             "TestARunThatAnswersWithOpenStepsIsAskedAboutThem",
@@ -10536,6 +10644,17 @@
           ]
         },
         {
+          "path": "pkg/runner/receipt/figures_test.go",
+          "tests": [
+            "TestACallIsCountedUnderItsToolsNameOnlyWhenItIsOne",
+            "TestTheFiguresOfTwoPartsOfARunAddUp"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/receipt/reason_test.go",
           "tests": [
             "TestReasonCleanKeepsOnlyTheClosedList",
@@ -10660,6 +10779,23 @@
             "source/file contract",
             "real-time wait"
           ]
+        }
+      ]
+    },
+    {
+      "owner": "pkg/runner/session",
+      "behavior": "The interactive run API a chat surface talks to: turns as prompts to the harness, inputs as a read-only file drop, both recorded as receipts, and the transcript a conversation is read from",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "pkg/runner/session/transcript_test.go",
+          "tests": [
+            "TestATranscriptReadsTheSameForARunAndASessionButForItsLastLine"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -11867,7 +12003,9 @@
             "TestProjectNamesAResultByItsCall",
             "TestALogIsCarriedOnAcrossProcesses",
             "TestOpenRefuses",
-            "TestProjectAppliesTheRecordsEdits"
+            "TestProjectAppliesTheRecordsEdits",
+            "TestAFileWithNoTimesReadsAsItDid",
+            "TestWhenThingsHappenedIsNoPartOfTheMessages"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -11942,6 +12080,16 @@
           ]
         },
         {
+          "path": "runnerimage/harness/llm/usage_test.go",
+          "tests": [
+            "TestACacheCountIsReportedOnlyWhenTheServerGaveOne"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/harness/llm/window_test.go",
           "tests": [
             "TestStatedWindowReadsEachServersRefusal"
@@ -11995,6 +12143,16 @@
             "TestACompactionKeepsWhatTheModelHasNotAnswered",
             "TestASummaryRequestIsMadeSmallerLevelByLevel",
             "TestWhatStandsForACutOffReplyNeverRepeatsIt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/timing_test.go",
+          "tests": [
+            "TestAModelsNameIsWrittenDownOnlyWhenItIsOne"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13813,6 +13971,43 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        }
+      ]
+    },
+    {
+      "owner": "scripts/harness-bench",
+      "behavior": "The harness bench: task files and their graders, the rows kept of each trial, the ceiling a hosted run needs, and the table with a rerun's noise floor",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "scripts/harness-bench/main_test.go",
+          "tests": [
+            "TestARunKeepsARowForEveryTrialAndNeitherTheServersAddressNorItsKey",
+            "TestARunGoesOnFromTheRowsItHas",
+            "TestTasksAreTakenFromEveryPathNamed",
+            "TestAHostedModelIsNotRunWithoutACeiling",
+            "TestTheRunsStopAtTheCeiling",
+            "TestTheCeilingCoversEveryRowTheOutputFolderHolds",
+            "TestACeilingThatIsNoAmountIsRefused",
+            "TestAHostedRunWhoseCostIsNotKnownEndsTheRuns",
+            "TestWhatTheModelIsReadFrom",
+            "TestARowThatHoldsTheServersAddressIsNotWritten",
+            "TestTheGraderOnAKeptGoodResultAndAKeptBadOne",
+            "TestEachKeptTaskGradesItsKeptGoodAndBadResult",
+            "TestAReportOutsideTheOutputFolderIsNotRead",
+            "TestANameIsNamedOnlyWhereItStandsAlone",
+            "TestATaskFileThatCannotBeUsedIsRefused",
+            "TestTheTable",
+            "TestReplaysAreReadFromTheTestsEvents",
+            "TestACommandThatCannotBeReadIsRefused"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": true,
+          "dependencyHints": [
+            "source/file contract",
+            "explicit skip"
+          ]
         }
       ]
     },

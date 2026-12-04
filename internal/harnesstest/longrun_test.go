@@ -204,6 +204,12 @@ func TestSecretShapedValuesAreScrubbedButForThePersonsOwnInputs(t *testing.T) {
 			t.Errorf("request %d does not continue request %d: %v", i+1, i, err)
 		}
 	}
+	// A reader of the finished run is shown what the events hold and no
+	// more: the report and the transcript are without the value too.
+	shown := shownOf(t, events, "Fetch the items.")
+	if strings.Contains(shown, token) || !strings.Contains(shown, "http_get") {
+		t.Errorf("the finished run is shown with the value, or without its calls:\n%s", shown)
+	}
 }
 
 func TestAReplyCutAtTheOutputLimitIsTakenOutAndTheTurnGoesOn(t *testing.T) {

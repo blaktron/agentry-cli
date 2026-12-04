@@ -255,7 +255,7 @@ func keyPaths(prefix string, v any, into map[string]bool) {
 			if prefix != "" {
 				p = prefix + "." + k
 			}
-			if prefix == "capabilities_enforced" {
+			if prefix == "capabilities_enforced" || prefix == "usage.callsByTool" {
 				p = prefix + ".*"
 			}
 			into[p] = true
@@ -325,7 +325,7 @@ func TestEnvelopeWrite(t *testing.T) {
 }
 
 // The envelope's keys, one path per line: a list's elements are written [] and
-// the capabilities map's keys *.
+// the keys of the capabilities map and of the calls by tool *.
 const allEnvelopeKeys = `
 agentry
 attestation
@@ -501,6 +501,10 @@ runhost.unsafeMode
 stage
 status
 usage
+usage.cacheWriteInputTokens
+usage.cachedInputTokens
+usage.callsByTool
+usage.callsByTool.*
 usage.compactions
 usage.compactions.loop
 usage.compactions.overflow
@@ -514,7 +518,9 @@ usage.lengthRecoveries.reasoning
 usage.lengthRecoveries.toolCall
 usage.loopNudges
 usage.outputTokens
+usage.peakContextTokens
 usage.resultClears
+usage.toolErrors
 usage.totalTokens
 usage.turns
 usage.userTurns
@@ -583,6 +589,7 @@ runhost.adapter
 runhost.adapterAsked
 runhost.unsafeMode
 stage
+usage.cacheWriteInputTokens
 usage.compactions
 usage.compactions.loop
 usage.compactions.overflow
@@ -593,6 +600,7 @@ usage.lengthRecoveries.answer
 usage.lengthRecoveries.reasoning
 usage.lengthRecoveries.toolCall
 usage.loopNudges
+usage.peakContextTokens
 usage.resultClears
 usage.totalTokens
 usage.userTurns

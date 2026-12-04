@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
@@ -379,6 +380,35 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	ev := one(`{"v":1,"seq":7,"type":"usage","usage":{"input":10,"cacheRead":900,"cacheWrite":40,"output":30,"contextTokens":950,"contextLimit":200000,"costUsd":0.0123}}`)
 	if ev.Kind != EventUsage || ev.InputTokens != 950 || ev.OutputTokens != 30 || ev.ContextTokens != 950 || ev.ContextLimit != 200000 || ev.CostUSD != 0.0123 {
 		t.Errorf("usage: %+v", ev)
+	}
+	// A harness that says nothing of the cache, the model or the times
+	// leaves each unreported, and a zero is not taken for a count.
+	if ev.CacheReported || ev.CachedInputTokens != 0 || ev.CacheWriteInputTokens != 0 || ev.Model != "" || !ev.Started.IsZero() || !ev.FirstByte.IsZero() || !ev.Ended.IsZero() {
+		t.Errorf("usage with nothing more reported: %+v", ev)
+	}
+	ev = one(`{"v":2,"seq":7,"type":"usage","usage":{"input":10,"cacheRead":900,"cacheWrite":40,"cacheReported":true,"output":30,"model":"claude-x-1","started":"2026-01-02T03:04:05.5Z","firstByte":"2026-01-02T03:04:07.75Z","ended":"2026-01-02T03:04:09Z","contextTokens":950}}`)
+	if ev.InputTokens != 950 || !ev.CacheReported || ev.CachedInputTokens != 900 || ev.CacheWriteInputTokens != 40 || ev.Model != "claude-x-1" {
+		t.Errorf("usage with its cache counts and model: %+v", ev)
+	}
+	if ev.FirstByte.Sub(ev.Started) != 2250*time.Millisecond || ev.Ended.Sub(ev.Started) != 3500*time.Millisecond || ev.Started.UTC().Hour() != 3 {
+		t.Errorf("a request's times: %s, %s, %s", ev.Started, ev.FirstByte, ev.Ended)
+	}
+	if ev := one(`{"v":2,"seq":7,"type":"usage","usage":{"input":10,"cacheRead":0,"cacheWrite":0,"cacheReported":true,"output":30,"started":"yesterday","contextTokens":10}}`); !ev.CacheReported || ev.CachedInputTokens != 0 || !ev.Started.IsZero() {
+		t.Errorf("a count of nothing read from the cache, and a time that cannot be read: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"tool_result","callId":"c1","tool":"fs_read","text":"ok","durationMs":1250}`); !ev.Timed || ev.Duration != 1250*time.Millisecond {
+		t.Errorf("a timed result: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"tool_result","callId":"c1","tool":"fs_read","text":"ok","durationMs":0}`); !ev.Timed || ev.Duration != 0 {
+		t.Errorf("a result timed at under a millisecond: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"tool_result","callId":"c1","tool":"fs_read","text":"ok"}`); ev.Timed {
+		t.Errorf("a result with no time: %+v", ev)
+	}
+	for _, ms := range []string{"-1", "9300000000000000", "2592000001"} {
+		if ev := one(`{"v":2,"seq":5,"type":"tool_result","callId":"c1","tool":"fs_read","text":"ok","durationMs":` + ms + `}`); ev.Kind != EventToolResult || ev.Timed || ev.Duration != 0 {
+			t.Errorf("a result said to have taken %s ms: %+v", ms, ev)
+		}
 	}
 	if ev := one(`{"v":1,"seq":8,"type":"turn_end","reason":"answer_cut"}`); ev.Kind != EventAnswerCut {
 		t.Errorf("a cut answer: %+v", ev)

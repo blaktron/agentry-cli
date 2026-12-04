@@ -1,0 +1,36 @@
+Run c4e94f39f66f4fb4  example/hello-report@1.0.0
+  outcome  ok
+  harness  docker-agent, model anthropic/claude-sonnet-5-5, autonomous
+  started  2026-10-30 21:26:27 UTC, took 4.3s
+  folder   docker-agent
+
+Model requests: 3
+  #  input  output
+  1  9,632  76
+  2  9,799  155
+  3  9,989  9
+
+Tools: 3 calls, 0 failed
+  tool          calls  failed  result bytes
+  fs_read       1      0       25
+  fs_list       1      0       40
+  write_report  1      0       82
+
+Summaries: none
+
+Notices from the runtime: 1
+  after request 2  loop_nudge  Loop nudge 1: 5 consecutive identical calls to shell; the agent was told to reach its goal another way.
+
+Ending
+  The run's outcome is ok.
+
+Not available
+  - when each request was sent and answered: this run was made by the harness docker-agent, and what agentry reads of its events holds no times for a request.
+  - how long each tool took: this run was made by the harness docker-agent, and what agentry reads of its events holds no duration for a call.
+  - how the conversation grew: this run was made by the harness docker-agent, and what agentry reads of its events holds no size for the conversation.
+  - the share of the input read from the provider's cache: this run was made by the harness docker-agent, and what agentry reads of its events holds no count of the input read from a cache.
+  - why the last turn ended: this run was made by the harness docker-agent, and what agentry reads of its events holds no reason for a turn's end.
+  - the calls made again with the same arguments: only the events of the Agentry harness are read for it, and this run was made by the harness docker-agent.
+  - the replies that carried no reasoning: only the events of the Agentry harness are read for it, and this run was made by the harness docker-agent.
+  - what was added to the conversation: only the events of the Agentry harness are read for it, and this run was made by the harness docker-agent.
+  - each summary's text: only the events of the Agentry harness are read for it, and this run was made by the harness docker-agent.

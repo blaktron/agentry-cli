@@ -179,6 +179,13 @@ func TestEveryJSONCommandEmitsOneObject(t *testing.T) {
 			}
 			return stdout
 		}},
+		"runs show": {run: func(t *testing.T) string {
+			stdout, _, err := runCLI(t, nil, "--json", "runs", "show", repoPath(t, "internal/runreport/testdata/agentry-harness"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return stdout
+		}},
 		"destinations list":         {run: local("destinations", "list")},
 		"connections list":          {run: local("connections", "list")},
 		"connections remove":        {run: local("connections", "remove", "--all")},

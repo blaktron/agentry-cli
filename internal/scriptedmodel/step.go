@@ -39,6 +39,9 @@ const (
 	kindOverflow
 	kindStall
 	kindDrop
+	kindRefusal
+	kindOverload
+	kindChosen
 )
 
 // Step is one scripted answer to one request.
@@ -51,6 +54,9 @@ type Step struct {
 	calls     []Call
 	usage     Usage
 	cut       bool // the answer ended at the output limit
+	filtered  bool // the server's content filter ended the answer
+	garbled   bool // the stream also holds what no API sends
+	noCallIDs bool // the calls carry no id
 
 	// An HTTP answer.
 	status      int
@@ -62,6 +68,17 @@ type Step struct {
 	dialect   Dialect
 	window    int
 	requested int
+
+	// wait is how long the server holds the answer before its first byte.
+	wait time.Duration
+	// bodyWait is how long it holds a reply's body after its headers.
+	bodyWait time.Duration
+	// model is the model the answer names, when it is not the one asked
+	// for.
+	model string
+
+	// choose picks the answer once the request is read.
+	choose func(Request) Step
 }
 
 // Text is a reply of text alone, which ends the model's turn.
@@ -90,6 +107,20 @@ func (s Step) WithReasoning(text string) Step { s.reasoning = text; return s }
 
 // WithUsage sets the token count a reply reports.
 func (s Step) WithUsage(u Usage) Step { s.usage = u; return s }
+
+// After holds the answer back for wait before its first byte, headers
+// included, as a server does that reads the whole conversation first.
+func (s Step) After(wait time.Duration) Step { s.wait = wait; return s }
+
+// BodyAfter sends a reply's headers at once and holds its body back for
+// wait, as a server does that accepts a request before it has read the
+// conversation.
+func (s Step) BodyAfter(wait time.Duration) Step { s.bodyWait = wait; return s }
+
+// AnsweredBy names the model the reply says answered, as a router or an
+// alias does that resolves the model asked for to another id. A reply names
+// the model asked for otherwise.
+func (s Step) AnsweredBy(model string) Step { s.model = model; return s }
 
 // WithHeader adds a response header to an HTTP answer.
 func (s Step) WithHeader(name, value string) Step {
@@ -160,6 +191,11 @@ const (
 	GeminiAPI
 )
 
+// Chosen is a step that picks its answer from the request it is given: a
+// script for a conversation whose length the test does not fix, in which a
+// reply depends on what the client last sent.
+func Chosen(choose func(Request) Step) Step { return Step{kind: kindChosen, choose: choose} }
+
 // Overflow is the refusal of a conversation that is too long, as dialect
 // words it, from a server whose window is window tokens. Each dialect answers
 // in its own server's shape whatever API the request used.
@@ -168,8 +204,23 @@ func Overflow(dialect Dialect, window int) Step {
 }
 
 func (s Step) play(x *exchange) {
+	if s.kind == kindChosen {
+		s.choose(x.req).play(x)
+		return
+	}
+	if s.wait > 0 && !x.pause(s.wait) {
+		return
+	}
+	if s.model != "" {
+		x.req.Model = s.model
+	}
+	x.bodyWait = s.bodyWait
 	for k, v := range s.header {
 		x.w.Header().Set(k, v)
+	}
+	if s.kind == kindOverload && !x.req.Stream {
+		s.overloadedWhole(x.req.API).play(x)
+		return
 	}
 	switch s.kind {
 	case kindStatus:
@@ -187,6 +238,8 @@ func (s Step) play(x *exchange) {
 		_, _ = x.w.Write([]byte(s.message))
 	case kindOverflow:
 		s.playOverflow(x)
+	case kindRefusal:
+		s.playRefusal(x)
 	default:
 		switch x.req.API {
 		case Anthropic:

@@ -1,0 +1,368 @@
+{
+  "agentry": "run-report/v1",
+  "run": {
+    "dir": "agentry-harness",
+    "runId": "4f2c9a1e77b04d21",
+    "ref": "example/notes-report@1.0.0",
+    "status": "ok",
+    "exitCode": 0,
+    "exitClass": "ok",
+    "exitClassMeaning": "the run finished and its result was collected",
+    "retryLikelyHelps": false,
+    "started": "2026-12-03T21:28:19Z",
+    "ended": "2026-12-03T21:28:21Z",
+    "wallMs": 1840,
+    "harness": "agentry-harness",
+    "model": "anthropic/claude-test",
+    "mode": "autonomous"
+  },
+  "requests": [
+    {
+      "n": 1,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.340861326Z",
+      "firstByte": "2026-12-03T21:28:20.372268967Z",
+      "ended": "2026-12-03T21:28:20.372500666Z",
+      "waitMs": 31,
+      "tookMs": 31,
+      "inputTokens": 912,
+      "cachedInputTokens": 0,
+      "cacheWriteInputTokens": 900,
+      "cacheReported": true,
+      "outputTokens": 31,
+      "contextTokens": 912,
+      "reasoning": true,
+      "textBytes": 0,
+      "calls": [
+        "fs_list"
+      ]
+    },
+    {
+      "n": 2,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.373181954Z",
+      "firstByte": "2026-12-03T21:28:20.373526714Z",
+      "ended": "2026-12-03T21:28:20.373747837Z",
+      "waitMs": 0,
+      "tookMs": 0,
+      "inputTokens": 948,
+      "cachedInputTokens": 900,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 27,
+      "contextTokens": 948,
+      "reasoning": true,
+      "textBytes": 0,
+      "calls": [
+        "fs_read"
+      ]
+    },
+    {
+      "n": 3,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.374028341Z",
+      "firstByte": "2026-12-03T21:28:20.374812997Z",
+      "ended": "2026-12-03T21:28:20.374958056Z",
+      "waitMs": 0,
+      "tookMs": 0,
+      "inputTokens": 988,
+      "cachedInputTokens": 948,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 18,
+      "contextTokens": 988,
+      "reasoning": false,
+      "textBytes": 0,
+      "calls": [
+        "fs_read"
+      ]
+    },
+    {
+      "n": 4,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.375236785Z",
+      "firstByte": "2026-12-03T21:28:20.375484575Z",
+      "ended": "2026-12-03T21:28:20.375556027Z",
+      "waitMs": 0,
+      "tookMs": 0,
+      "inputTokens": 1028,
+      "cachedInputTokens": 988,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 18,
+      "contextTokens": 1028,
+      "reasoning": false,
+      "textBytes": 0,
+      "calls": [
+        "fs_read"
+      ]
+    },
+    {
+      "n": 5,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.375916371Z",
+      "firstByte": "2026-12-03T21:28:20.376338936Z",
+      "ended": "2026-12-03T21:28:20.376484647Z",
+      "waitMs": 0,
+      "tookMs": 0,
+      "inputTokens": 1124,
+      "cachedInputTokens": 1028,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 35,
+      "contextTokens": 1124,
+      "reasoning": true,
+      "textBytes": 0,
+      "calls": [
+        "fs_read"
+      ]
+    },
+    {
+      "n": 6,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.377742316Z",
+      "firstByte": "2026-12-03T21:28:20.378223837Z",
+      "ended": "2026-12-03T21:28:20.378294717Z",
+      "waitMs": 0,
+      "tookMs": 0,
+      "inputTokens": 1168,
+      "cachedInputTokens": 1124,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 64,
+      "contextTokens": 1168,
+      "reasoning": false,
+      "textBytes": 59,
+      "cut": "answer"
+    },
+    {
+      "n": 7,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.378343444Z",
+      "firstByte": "2026-12-03T21:28:20.399088061Z",
+      "ended": "2026-12-03T21:28:20.399300913Z",
+      "waitMs": 20,
+      "tookMs": 20,
+      "inputTokens": 1240,
+      "cachedInputTokens": 1168,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 29,
+      "contextTokens": 1240,
+      "reasoning": true,
+      "textBytes": 0,
+      "calls": [
+        "grep"
+      ]
+    },
+    {
+      "n": 8,
+      "request": "summary",
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.425068101Z",
+      "firstByte": "2026-12-03T21:28:20.425735724Z",
+      "ended": "2026-12-03T21:28:20.425854309Z",
+      "waitMs": 0,
+      "tookMs": 0,
+      "inputTokens": 1550,
+      "cachedInputTokens": 1240,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 52,
+      "contextTokens": 1550
+    },
+    {
+      "n": 9,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.42593842Z",
+      "firstByte": "2026-12-03T21:28:20.426282119Z",
+      "ended": "2026-12-03T21:28:20.426454856Z",
+      "waitMs": 0,
+      "tookMs": 0,
+      "inputTokens": 260,
+      "cachedInputTokens": 0,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 44,
+      "contextTokens": 260,
+      "reasoning": true,
+      "textBytes": 0,
+      "calls": [
+        "write_report"
+      ]
+    },
+    {
+      "n": 10,
+      "model": "claude-test",
+      "started": "2026-12-03T21:28:20.426889097Z",
+      "firstByte": "2026-12-03T21:28:20.427202949Z",
+      "ended": "2026-12-03T21:28:20.427269342Z",
+      "waitMs": 0,
+      "tookMs": 0,
+      "inputTokens": 296,
+      "cachedInputTokens": 260,
+      "cacheWriteInputTokens": 0,
+      "cacheReported": true,
+      "outputTokens": 21,
+      "contextTokens": 296,
+      "reasoning": false,
+      "textBytes": 74
+    }
+  ],
+  "tools": [
+    {
+      "name": "fs_read",
+      "calls": 4,
+      "failed": 1,
+      "timed": 4,
+      "totalMs": 1,
+      "longestMs": 1,
+      "resultBytes": 100
+    },
+    {
+      "name": "fs_list",
+      "calls": 1,
+      "failed": 0,
+      "timed": 1,
+      "totalMs": 0,
+      "longestMs": 0,
+      "resultBytes": 25
+    },
+    {
+      "name": "grep",
+      "calls": 1,
+      "failed": 0,
+      "timed": 1,
+      "totalMs": 25,
+      "longestMs": 25,
+      "resultBytes": 5317
+    },
+    {
+      "name": "write_report",
+      "calls": 1,
+      "failed": 0,
+      "timed": 1,
+      "totalMs": 0,
+      "longestMs": 0,
+      "resultBytes": 43
+    }
+  ],
+  "repeats": [
+    {
+      "tool": "fs_read",
+      "arguments": "{\"path\":\"notes.txt\"}",
+      "calls": 3,
+      "afterRequests": [
+        2,
+        3,
+        4
+      ],
+      "results": 1,
+      "resultsRead": 3
+    }
+  ],
+  "reasoning": {
+    "replies": 9,
+    "with": 5,
+    "without": [
+      3,
+      4,
+      6,
+      10
+    ]
+  },
+  "conversation": {
+    "firstTokens": 912,
+    "peakTokens": 1550,
+    "lastTokens": 296,
+    "windowTokens": 4000,
+    "inputTokens": 9514,
+    "cachedInputTokens": 7656,
+    "cachedShare": 0.8047088501156191,
+    "added": [
+      {
+        "what": "tool result",
+        "tool": "grep",
+        "bytes": 5317,
+        "share": 0.7997894103489771
+      },
+      {
+        "what": "summary",
+        "bytes": 579,
+        "share": 0.08709386281588448
+      },
+      {
+        "what": "reasoning",
+        "bytes": 210,
+        "share": 0.0315884476534296
+      },
+      {
+        "what": "call arguments",
+        "bytes": 189,
+        "share": 0.028429602888086644
+      },
+      {
+        "what": "answer",
+        "bytes": 133,
+        "share": 0.02000601684717208
+      },
+      {
+        "what": "tool result",
+        "tool": "fs_read",
+        "bytes": 100,
+        "share": 0.015042117930204572
+      },
+      {
+        "what": "task",
+        "bytes": 52,
+        "share": 0.007821901323706379
+      },
+      {
+        "what": "tool result",
+        "tool": "write_report",
+        "bytes": 43,
+        "share": 0.006468110709987966
+      },
+      {
+        "what": "tool result",
+        "tool": "fs_list",
+        "bytes": 25,
+        "share": 0.003760529482551143
+      }
+    ]
+  },
+  "summaries": [
+    {
+      "afterRequest": 7,
+      "reason": "threshold",
+      "failed": false,
+      "requests": [
+        8
+      ],
+      "tokensAfter": 270,
+      "words": "The conversation was replaced by a summary of it (about 2793 tokens before, about 270 after).",
+      "text": "Note from the agent runtime, not the user: the conversation up to this point was replaced by this summary of it, to stay inside what the model can read at once.\n\nThe task is to report what notes.txt holds. It holds one line, hello from the workspace; missing.txt does not exist; a search found the word in notes.txt and in log.txt. The report is not yet written.\n\nYour notes are in checklist.md in your scratch folder: read that file before anything else, then go on from where it says you are, and keep it up to date.\n\nCarry on with the task from where the summary says you are."
+    }
+  ],
+  "notices": [
+    {
+      "afterRequest": 4,
+      "code": "loop_nudge",
+      "tool": "fs_read",
+      "count": 3,
+      "words": "3 identical rounds of calls (fs_read) in a row; the model was told to reach its goal another way."
+    },
+    {
+      "afterRequest": 6,
+      "code": "length_recovery",
+      "reason": "answer",
+      "count": 1,
+      "words": "A reply cut off at the output limit (answer) was taken out of the conversation and the model was told why (1 of 2)."
+    }
+  ],
+  "ending": {
+    "reason": "answered",
+    "turns": 1
+  },
+  "unavailable": []
+}

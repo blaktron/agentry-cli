@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"io"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -73,7 +74,7 @@ func TestUsageIsReportedWhileTheRunIsLive(t *testing.T) {
 		}
 	}
 	// The last thing a driver saw is what the envelope says.
-	if final := c.usage(); seen[len(seen)-1] != final {
+	if final := c.usage(); !reflect.DeepEqual(seen[len(seen)-1], final) {
 		t.Errorf("last live report %+v is not the envelope's usage %+v", seen[len(seen)-1], final)
 	}
 	if got := c.usage().Total(); got != 45 {

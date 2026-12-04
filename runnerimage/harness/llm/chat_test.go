@@ -156,7 +156,7 @@ func TestChatBuildsTheRequest(t *testing.T) {
 
 func TestChatReadsAReply(t *testing.T) {
 	c, _, _ := chatServer(t, 200, "text/event-stream", chunks(
-		`{"choices":[{"delta":{"role":"assistant","content":""}}]}`,
+		`{"model":"local-x-q8","choices":[{"delta":{"role":"assistant","content":""}}]}`,
 		`{"choices":[{"delta":{"reasoning_content":"a"}}]}`,
 		`{"choices":[{"delta":{"reasoning":"b"}}]}`,
 		`{"choices":[{"delta":{"reasoning_text":"c"}}]}`,
@@ -178,8 +178,11 @@ func TestChatReadsAReply(t *testing.T) {
 	if got := strings.Join(deltas, " "); got != "reasoning:a reasoning:b reasoning:c text:Rea text:ding." {
 		t.Errorf("deltas: %s", got)
 	}
-	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 100, CacheRead: 900, Output: 44}) {
+	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 100, CacheRead: 900, Output: 44, CacheReported: true}) {
 		t.Errorf("finish %q, usage %+v", resp.Finish, resp.Usage)
+	}
+	if resp.Model != "local-x-q8" {
+		t.Errorf("the model that answered: %q", resp.Model)
 	}
 	if len(resp.Parts) != 4 || resp.Parts[0].Text != "abc" || resp.Parts[1].Text != "Reading." {
 		t.Fatalf("parts: %+v", resp.Parts)
