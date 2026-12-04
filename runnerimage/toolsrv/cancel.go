@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
+	"unicode"
 )
 
 // openCalls is every tools/call read and not yet answered, by its request's
@@ -26,9 +29,26 @@ const maxCancelReason = 200
 // errCancelled is the reason a call was stopped when its notice gave none.
 var errCancelled = errors.New("the call was cancelled")
 
-// requestKey is a request id as the map holds it: its JSON, compacted, so the
-// same number or string names the same call however it was spaced.
+// requestKey is a request id as the map holds it. A number and a string
+// holding the same integer name the same call, since a peer that renumbers
+// requests may send the id back as either; any other id is its compacted
+// JSON.
 func requestKey(id json.RawMessage) string {
+	d := json.NewDecoder(bytes.NewReader(id))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err == nil {
+		var digits string
+		switch t := v.(type) {
+		case json.Number:
+			digits = t.String()
+		case string:
+			digits = t
+		}
+		if n, err := strconv.ParseInt(digits, 10, 64); err == nil {
+			return strconv.FormatInt(n, 10)
+		}
+	}
 	var b bytes.Buffer
 	if err := json.Compact(&b, id); err != nil {
 		return string(id)
@@ -74,9 +94,15 @@ func (s *server) cancelCall(params json.RawMessage) {
 		return
 	}
 	reason := errCancelled
-	if r := []rune(p.Reason); len(r) > 0 {
+	if r := []rune(strings.TrimSpace(p.Reason)); len(r) > 0 {
 		if len(r) > maxCancelReason {
 			r = r[:maxCancelReason]
+		}
+		// The reason is repeated in the call's answer, on one line.
+		for i, c := range r {
+			if unicode.IsControl(c) {
+				r[i] = ' '
+			}
 		}
 		reason = errors.New(string(r))
 	}

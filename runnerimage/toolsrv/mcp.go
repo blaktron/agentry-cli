@@ -598,7 +598,8 @@ func (s *server) takeCall(call queuedCall) (answer func()) {
 		defer s.closeCall(req.ID)
 		c := &server{serverState: s.serverState, callState: &callState{ctx: call.ctx}}
 		// A call cancelled while it waited for its turn is not run: the
-		// turn that asked for it is over.
+		// turn that asked for it is over. It is answered once it has its
+		// turn, which a stopped turn's running calls give up as they end.
 		if why := c.stoppedReason(); why != "" {
 			c.writeResult(req.ID, map[string]any{
 				"content": []map[string]any{{"type": "text", "text": d.name + ": not run: it was cancelled before it started (" + why + ")"}},

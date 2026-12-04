@@ -93,7 +93,7 @@ func TestACancelledCommandIsEndedWithWhatItStarted(t *testing.T) {
 			pids := filepath.Join(s.spec.WorkspaceDir, "pids")
 			l := serveLive(t, s)
 			l.send(1, "run_command", map[string]any{"command": "sh", "args": []string{"-c",
-				`echo $$ > "$1"; sleep 300 & echo $! >> "$1"; echo started; sleep 300`, "sh", pids}})
+				`echo started; echo $$ > "$1"; sleep 300 & echo $! >> "$1"; sleep 300`, "sh", pids}})
 			started := pidsIn(t, pids, 2)
 			l.cancel(1, "the turn was stopped")
 			resp := l.answer(1)
@@ -133,7 +133,13 @@ func TestACallCancelledBeforeItStartsIsNotRun(t *testing.T) {
 		t.Errorf("the waiting call's answer: %q", got)
 	}
 	l.answer(1)
+	// A notice for a call already answered does nothing: the next call
+	// runs.
 	l.cancel(1, "again")
+	l.send(3, "fs_write", map[string]any{"path": "after.txt", "content": "written"})
+	if r := resultOf(t, l.answer(3)); r["isError"] == true {
+		t.Errorf("the call after a stale notice: %v", r)
+	}
 	if _, err := os.Stat(filepath.Join(s.spec.WorkspaceDir, "late.txt")); !os.IsNotExist(err) {
 		t.Errorf("the cancelled write ran: %v", err)
 	}
