@@ -1056,7 +1056,7 @@ func (s *server) searchAnswer(lines []string, maxResults, offset int, r rgResult
 	if offset >= total {
 		return lead + fmt.Sprintf("(offset %d is past the last of the %d results)", offset, total) + tail
 	}
-	room := s.spec.Limits.budget().less(lead + tail).room()
+	room := s.budget().less(lead + tail).room()
 	var out strings.Builder
 	end := offset
 	for end < total && end-offset < maxResults {

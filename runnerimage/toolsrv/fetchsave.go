@@ -62,7 +62,7 @@ func (s *server) fetchedOverBudget(u *url.URL, head string, data []byte, truncat
 		size = fmt.Sprintf("the first %d bytes of %s; fetch reads no more of a body", len(data), of)
 	}
 	// The page's room is the budget's less the header's.
-	room := s.spec.Limits.budget().less(head).room()
+	room := s.budget().less(head).room()
 	if s.spec.ScratchDir == "" {
 		// Scrubbed whole before the cut, so a secret the cut would split is
 		// still replaced.

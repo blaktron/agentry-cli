@@ -119,7 +119,7 @@ func (s *server) buildTools() {
 	for _, name := range s.spec.GrantedTools() {
 		switch name {
 		case ToolFSRead:
-			add(name, s.fsReadDescription(), fsReadSchema(s.pathWord(), s.spec.ShareChecks != nil), (*server).toolFSRead)
+			add(name, s.fsReadDescription(), withList(fsReadSchema(s.pathWord(), s.spec.ShareChecks != nil), listTools[name], "read as path is"), (*server).toolFSRead)
 		case ToolFSList:
 			add(name, "List one directory level of "+s.workspaceName()+": directories as \"name/\", files as \"name<TAB>size\". Omit path (or pass \".\") for its root. A long listing stops at the result limit and says the offset to continue from.",
 				fsListSchema(s.pathWord()), (*server).toolFSList)
@@ -131,7 +131,7 @@ func (s *server) buildTools() {
 				scratchListSchema(), (*server).toolScratchList)
 		case ToolScratchRead:
 			add(name, "Read a file from this run's scratch folder, one page at a time: a page that is not the whole file ends with the bytes it holds and the offset to continue from. A text file is read as text; a binary file (one fetch saved: an image, a PDF, an archive) as a page of base64 with its size and detected type. view says which: \"text\" or \"original\"; by default the file decides.",
-				scratchReadSchema(), (*server).toolScratchRead)
+				withList(scratchReadSchema(), listTools[name], "read as path is"), (*server).toolScratchRead)
 		case ToolScratchSearch:
 			add(name, "Search the text files in this run's scratch folder for a word or phrase, without regard to case: a file fetch saved, or one you wrote. Returns each matching line as path:line: excerpt; read the file with scratch_read for more. A binary file is not searched.",
 				scratchSearchSchema(), (*server).toolScratchSearch)
@@ -143,13 +143,13 @@ func (s *server) buildTools() {
 		case ToolSkillRead:
 			add(name, s.skillReadDescription(), skillReadSchema(), (*server).toolSkillRead)
 		case ToolGrep:
-			add(name, s.grepDescription(), grepSchema(), (*server).toolGrep)
+			add(name, s.grepDescription(), withList(grepSchema(), listTools[name], "searched as pattern is"), (*server).toolGrep)
 		case ToolGlob:
 			add(name, s.globDescription(), globSchema(), (*server).toolGlob)
 		case ToolFetch:
 			secrets := len(s.spec.Fetch.SecretEnv) > 0
 			add(name, fetchDescription(s.spec.ScratchDir != "", secrets),
-				fetchSchema(s.spec.ScratchDir != "", secrets), (*server).toolFetch)
+				withList(fetchSchema(s.spec.ScratchDir != "", secrets), listTools[name], "fetched as url is"), (*server).toolFetch)
 		case ToolRunCommand:
 			if s.spec.Exec.Any {
 				add(name, s.runAnyDescription(), runAnySchema(), (*server).toolRunAny)
@@ -167,7 +167,7 @@ func (s *server) buildTools() {
 				listInputsSchema(), (*server).toolListInputs)
 		case ToolReadInput:
 			addInput(name, "Read one of the run's provided input files (read-only), in the view list_inputs marks as its default unless view says which: \"text\" is the text decoded from a document, PDF or image before the run (HTML as Markdown), \"original\" the file as uploaded (a binary file as a page of base64, with its size and type). One page at a time: a page that is not the whole file ends with the bytes it holds and the offset to continue from.",
-				readInputSchema(), (*server).toolReadInput)
+				withList(readInputSchema(), listTools[name], "read as path is"), (*server).toolReadInput)
 		case ToolSearchInputs:
 			addInput(name, "Search the run's input files for a word or phrase, without regard to case, each in its default view (the one list_inputs marks) unless view says which; a document, PDF or image is searched in its text unless view is \"original\". Returns each matching line as path:line: excerpt; read the file with read_input for more.",
 				searchInputsSchema(), (*server).toolSearchInputs)
@@ -527,7 +527,7 @@ func (s *server) toolFSRead(raw json.RawMessage) (string, bool) {
 			return s.shareFileRead(rel, data, v, a.View, a.Offset, a.MaxBytes)
 		}
 	}
-	return readText(fileTools{ToolFSRead, ToolFSList}, f, rel, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.spec.Limits.budget())
+	return readText(fileTools{ToolFSRead, ToolFSList}, f, rel, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.budget())
 }
 
 // fileTools names a root's read and list tools, for their messages.
@@ -606,7 +606,7 @@ func (s *server) toolFSList(raw json.RawMessage) (string, bool) {
 			}
 			lines = append(lines, line)
 		}
-		return s.spec.Limits.budget().listPage("", lines, a.Offset, ""), false
+		return s.budget().listPage("", lines, a.Offset, ""), false
 	}
 	if rel != "." && !allowedByGrant(s.spec.FSRead.Paths, rel) {
 		return s.outsideGrant(ToolFSList, s.spec.FSRead.Paths, rel), true
@@ -620,7 +620,7 @@ func (s *server) toolFSList(raw json.RawMessage) (string, bool) {
 		return "fs_list: " + err.Error(), true
 	}
 	defer func() { _ = d.Close() }()
-	return listDir(ToolFSList, d, a.Offset, s.spec.Limits.budget())
+	return listDir(ToolFSList, d, a.Offset, s.budget())
 }
 
 // listDir lists one directory level of the open directory d for the list
@@ -891,7 +891,7 @@ func (s *server) toolFetch(raw json.RawMessage) (string, bool) {
 		data = data[:limit]
 	}
 	head := fmt.Sprintf("HTTP %s\ncontent-type: %s\n\n", clip(resp.Status, maxFetchHeadField), clip(resp.Header.Get("Content-Type"), maxFetchHeadField))
-	if b := s.spec.Limits.budget(); !truncated && b.fits(head+string(data)) {
+	if b := s.budget(); !truncated && b.fits(head+string(data)) {
 		// A 4xx/5xx status is a normal result — the agent must see it to
 		// react; only transport and policy failures are isError above.
 		return s.scrubSecrets(head + string(data)), false
@@ -1278,7 +1278,7 @@ func (s *server) toolListInputs(raw json.RawMessage) (string, bool) {
 		if clean := path.Clean(rel); clean != "." && len(idx.under(clean)) == 0 {
 			return s.failed("list_inputs", s.noInputAt(idx, clean))
 		}
-		return listIndexed(idx, path.Clean(rel), a.Offset, s.spec.Limits.budget())
+		return listIndexed(idx, path.Clean(rel), a.Offset, s.budget())
 	}
 	entries, err := os.ReadDir(abs)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1290,7 +1290,7 @@ func (s *server) toolListInputs(raw json.RawMessage) (string, bool) {
 	if len(entries) == 0 {
 		return "(no input files provided for this run)", false
 	}
-	return s.spec.Limits.budget().listPage("", dirLines(entries), a.Offset, ""), false
+	return s.budget().listPage("", dirLines(entries), a.Offset, ""), false
 }
 
 func (s *server) toolReadInput(raw json.RawMessage) (string, bool) {
@@ -1362,13 +1362,13 @@ func (s *server) toolReadInput(raw json.RawMessage) (string, bool) {
 		if view == ViewOriginal && isBinary(abs) {
 			// A binary original is answered, not refused, every page
 			// of it: the file decides, not a page that happens to decode.
-			text, err := readBase64Page(abs, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.spec.Limits.budget(), mime)
+			text, err := readBase64Page(abs, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.budget(), mime)
 			if err != nil {
 				return s.failed("read_input", err)
 			}
 			return text, false
 		}
-		text, isErr, err := readPaged(abs, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.spec.Limits.budget(), "")
+		text, isErr, err := readPaged(abs, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.budget(), "")
 		if err != nil {
 			return s.failed("read_input", err)
 		}
@@ -1382,7 +1382,7 @@ func (s *server) toolReadInput(raw json.RawMessage) (string, bool) {
 	if instead, isErr, ok := s.reviewedInput(path.Clean(a.Path), view, abs, fi); !ok {
 		return s.scrubSecrets(instead), isErr
 	}
-	text, isErr, err := readPaged(abs, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.spec.Limits.budget(), "")
+	text, isErr, err := readPaged(abs, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.budget(), "")
 	if err != nil {
 		return s.failed("read_input", err)
 	}

@@ -162,26 +162,29 @@ func TestInputsToolsOnTheWire(t *testing.T) {
 	t.Run("with inputs channel", func(t *testing.T) {
 		spec := inputsSpec(t)
 		mustWrite(t, filepath.Join(spec.InputsDir, "in.txt"), []byte("payload"))
+		mustWrite(t, filepath.Join(spec.InputsDir, "in2.txt"), []byte("more"))
 		call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_input","arguments":{"path":"in.txt"}}}`
-		resps := runServe(t, spec, initLine, listLine, call)
+		list := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_input","arguments":{"paths":["in.txt","none.txt"],"fresh":true}}}`
+		stubbed := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_input","arguments":{"paths":["in2.txt","in.txt"]}}}`
+		resps := runServe(t, spec, initLine, listLine, call, list, stubbed)
 
 		names := toolNames(t, resps[1])
 		if got := strings.Join(names, ","); got != "list_inputs,read_input,write_report" {
 			t.Fatalf("tool surface = %q", got)
 		}
-		// Schema spot-checks: read_input requires path; list_inputs does not.
+		// Schema spot-checks: read_input takes path or paths, so neither is
+		// required alone; list_inputs requires nothing.
 		tools := resultOf(t, resps[1])["tools"].([]any)
 		for _, raw := range tools {
 			tool := raw.(map[string]any)
 			schema := tool["inputSchema"].(map[string]any)
 			switch tool["name"] {
 			case ToolReadInput:
-				req, _ := schema["required"].([]any)
-				if len(req) != 1 || req[0] != "path" {
+				if req, ok := schema["required"]; ok {
 					t.Errorf("read_input required = %v", req)
 				}
 				props := schema["properties"].(map[string]any)
-				for _, p := range []string{"path", "offset", "maxBytes"} {
+				for _, p := range []string{"path", "paths", "offset", "maxBytes"} {
 					if _, ok := props[p]; !ok {
 						t.Errorf("read_input schema lacks %q", p)
 					}
@@ -203,6 +206,20 @@ func TestInputsToolsOnTheWire(t *testing.T) {
 		resource, _ := content["resource"].(map[string]any)
 		if content["type"] != "resource" || resource["text"] != "payload" || resource["uri"] != InputResourceURI || resource["mimeType"] != "text/plain" {
 			t.Errorf("read_input content = %v", content)
+		}
+		// A list's answer with a failed part among them holds more than the
+		// person's input, and is scanned as a single call's error is.
+		res = resultOf(t, resps[3])
+		content = res["content"].([]any)[0].(map[string]any)
+		if text, _ := content["text"].(string); res["isError"] != false || content["type"] != "text" ||
+			!strings.HasPrefix(text, "## path \"in.txt\"\npayload\n\n## path \"none.txt\" (failed)\n") {
+			t.Errorf("read_input's list over the wire = %v", res)
+		}
+		// A list whose last item is answered as unchanged is still the
+		// person's input.
+		res = resultOf(t, resps[4])
+		if content := res["content"].([]any)[0].(map[string]any); content["type"] != "resource" {
+			t.Errorf("a list ending in an unchanged item over the wire = %v", res)
 		}
 	})
 	t.Run("without inputs channel the tools do not exist", func(t *testing.T) {

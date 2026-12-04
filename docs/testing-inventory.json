@@ -13785,6 +13785,27 @@
           ]
         },
         {
+          "path": "runnerimage/toolsrv/list_test.go",
+          "tests": [
+            "TestAReadToolTakesAListOfPaths",
+            "TestAnItemThatFailsIsThatPartsError",
+            "TestAListIsAskedForOnce",
+            "TestAListPastTheResultsSizeSaysWhatItLeftOut",
+            "TestEachItemIsCountedAsACallOfItsOwn",
+            "TestAFetchedListPassesTheNetworkRulesItemByItem",
+            "TestGrepTakesAListOfPatterns",
+            "TestTheListsCostTheToolDefinitionsLittle",
+            "TestAGrepListOverTheInputsIsThePersonsInput"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "source/file contract"
+          ]
+        },
+        {
           "path": "runnerimage/toolsrv/logo_test.go",
           "tests": [
             "TestRenderLogoIsReencoded",

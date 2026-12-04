@@ -93,7 +93,7 @@ func (s *server) toolSkillRead(raw json.RawMessage) (string, bool) {
 	} else if fi.IsDir() {
 		return fmt.Sprintf("%s: %s is a folder in the skill %s; name a file", ToolSkillRead, path.Clean(rel), a.Name), true
 	}
-	text, isErr, err := readPaged(abs, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.spec.Limits.budget(), "")
+	text, isErr, err := readPaged(abs, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.budget(), "")
 	if err != nil {
 		return ToolSkillRead + ": " + err.Error(), true
 	}
