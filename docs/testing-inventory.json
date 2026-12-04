@@ -639,6 +639,7 @@
           "path": "cmd/agentry/endpoint_check_test.go",
           "tests": [
             "TestTheModelsCommandShowsWhatTheServerDoes",
+            "TestARunDoesNotWaitOnAServerThatCouldNotBeAskedJustNow",
             "TestARunWarnsOfWhatTheServerGetsWrongAndGoesOn"
           ],
           "fuzz": [],
@@ -6475,6 +6476,8 @@
             "TestTheCheckReadsEachThingAServerDoes",
             "TestTheCheckSendsOnlyItsOwnSmallRequests",
             "TestAHarnessFollowsOnlyWhatChangesItsConfiguration",
+            "TestARefusalOfMoreThanToolsIsNotReadAsRefusedTools",
+            "TestAServersWordsReachTheTerminalPrintable",
             "TestACheckThatCannotAskSaysSoWithoutTheKey",
             "TestTheBuildIsWhatTheServerReports"
           ],
@@ -6490,6 +6493,8 @@
           "tests": [
             "TestKeptFindingsAreUsedAgainOnlyForTheSameServerModelAndBuild",
             "TestAServerWithNoBuildIsAskedAgainAfterAWeek",
+            "TestABuildNamedOnlyByAServerHeaderIsAskedAgainAfterAWeek",
+            "TestACheckThatCouldNotAskIsNotMadeAgainForAWhile",
             "TestKeepingReplacesAndBoundsTheFile",
             "TestWarningsNameTheSettingAndNeverRefuse"
           ],

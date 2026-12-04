@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// headerSource marks a build read from a Server header, which names the
+// server's software and may stay the same while what it serves changes.
+const headerSource = "(Server header)"
+
 // buildTimeout bounds each request that asks a server its version, and
 // buildBudget all of them.
 const (
@@ -50,7 +54,7 @@ func Build(ctx context.Context, baseURL, key string) string {
 	}
 	if _, h, ok := get(ctx, base+"/models", key); ok {
 		if v := oneLine(h.Get("Server")); v != "" {
-			return v + " (Server header)"
+			return v + " " + headerSource
 		}
 	}
 	return ""
@@ -81,10 +85,4 @@ func get(ctx context.Context, endpoint, key string) ([]byte, http.Header, bool) 
 }
 
 // oneLine is a server's word, short, printable and on one line.
-func oneLine(s string) string {
-	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f || r == ' ' }), " ")
-	if r := []rune(s); len(r) > 80 {
-		s = string(r[:80])
-	}
-	return s
-}
+func oneLine(s string) string { return Printable(s, 80) }

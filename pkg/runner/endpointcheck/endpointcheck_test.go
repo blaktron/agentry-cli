@@ -48,9 +48,14 @@ func TestTheCheckReadsEachThingAServerDoes(t *testing.T) {
 			want:  Findings{ToolCalls: CallsText, Replay: ReplayNotAsked},
 		},
 		{
-			name:  "one call a reply",
-			steps: []sm.Step{sm.ToolCalls(red), counting},
+			name:  "one call a reply, asked twice",
+			steps: []sm.Step{sm.ToolCalls(red), sm.ToolCalls(blue), counting},
 			want:  Findings{ToolCalls: CallsParsed, CallIDs: true, Replay: ReplayNotAsked},
+		},
+		{
+			name:  "a model that chose one call once",
+			steps: []sm.Step{sm.ToolCalls(red), sm.ToolCalls(red, blue), counting},
+			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, Replay: ReplayNotAsked},
 		},
 		{
 			name:  "calls without ids",
@@ -64,7 +69,7 @@ func TestTheCheckReadsEachThingAServerDoes(t *testing.T) {
 		},
 		{
 			name:  "tools refused",
-			steps: []sm.Step{sm.Status(http.StatusInternalServerError, "tools param requires --jinja flag"), counting},
+			steps: []sm.Step{sm.Status(http.StatusInternalServerError, "tools param requires --jinja flag"), sm.Text("ready"), counting},
 			want:  Findings{ToolCalls: CallsRefused, Replay: ReplayNotAsked},
 		},
 		{
@@ -76,6 +81,11 @@ func TestTheCheckReadsEachThingAServerDoes(t *testing.T) {
 			name:  "a reasoning member the server refuses, and one it reads",
 			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes").ReasoningIn("reasoning"), sm.Status(http.StatusBadRequest, "unknown member reasoning"), sm.Recall("reasoning_content"), counting},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, ReasoningField: "reasoning", Replay: ReplayTaken, ReplayField: "reasoning_content"},
+		},
+		{
+			name:  "every reasoning member refused",
+			steps: append(append([]sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes")}, sm.Repeat(4, sm.Status(http.StatusBadRequest, "no such member"))...), counting),
+			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, ReasoningField: "reasoning_content", Replay: ReplayNotAsked},
 		},
 		{
 			name:  "reasoning dropped",
@@ -207,6 +217,46 @@ func TestAHarnessFollowsOnlyWhatChangesItsConfiguration(t *testing.T) {
 		if got == nil || *got != c.want {
 			t.Errorf("%+v: %+v, want %+v", c.f, got, c.want)
 		}
+	}
+}
+
+// A server that refuses the request without the tool too refused something
+// else than tools, and the check says it could not ask.
+func TestARefusalOfMoreThanToolsIsNotReadAsRefusedTools(t *testing.T) {
+	s := sm.New(t, sm.Status(http.StatusBadRequest, "max_tokens is too large"), sm.Status(http.StatusBadRequest, "max_tokens is too large"))
+	if _, err := Check(context.Background(), Endpoint{BaseURL: s.URL() + "/v1", Model: "m"}); err == nil || !strings.Contains(err.Error(), "max_tokens is too large") {
+		t.Fatalf("a refusal of the limit: %v", err)
+	}
+}
+
+// What a server says reaches the terminal without control or format
+// characters, and an address's user information and query stay out of an
+// error.
+func TestAServersWordsReachTheTerminalPrintable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/props" {
+			_, _ = w.Write([]byte(`{"build_info":"b1\u001b]0;title\u0007 \u202ex\u009b2J"}`))
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"no\u001b[31m red\u202e\u0085"}}`))
+	}))
+	defer srv.Close()
+	clean := func(s string) bool {
+		return !strings.ContainsAny(s, "\x1b\x07\u202e\u009b\u0085")
+	}
+	if b := Build(context.Background(), srv.URL+"/v1", ""); !clean(b) || !strings.HasPrefix(b, "b1") {
+		t.Errorf("the build: %q", b)
+	}
+	_, err := Check(context.Background(), Endpoint{BaseURL: srv.URL + "/v1", Model: "m"})
+	if err == nil || !clean(err.Error()) || !strings.Contains(err.Error(), "red") {
+		t.Errorf("the error: %q", err)
+	}
+	gone := strings.Replace(srv.URL, "127.0.0.1", "user:pw@127.0.0.1", 1)
+	srv.Close()
+	_, err = Check(context.Background(), Endpoint{BaseURL: gone + "/v1?token=abc", Model: "m"})
+	if err == nil || strings.Contains(err.Error(), "pw") || strings.Contains(err.Error(), "abc") {
+		t.Errorf("an unreachable address: %v", err)
 	}
 }
 

@@ -57,6 +57,49 @@ func TestAServerWithNoBuildIsAskedAgainAfterAWeek(t *testing.T) {
 	}
 }
 
+func TestABuildNamedOnlyByAServerHeaderIsAskedAgainAfterAWeek(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	s := Store{Path: filepath.Join(t.TempDir(), StoreFile), Now: func() time.Time { return now }}
+	build := "uvicorn (Server header)"
+	if err := s.Keep("http://box:1234/v1", "m", Findings{Build: build, Checked: now.Add(-8 * 24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Lookup("http://box:1234/v1", "m", build); ok {
+		t.Error("a Server header's build eight days old is used again")
+	}
+}
+
+func TestACheckThatCouldNotAskIsNotMadeAgainForAWhile(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	s := Store{Path: filepath.Join(t.TempDir(), StoreFile), Now: func() time.Time { return now }}
+	if err := s.KeepFailure("http://box:1234/v1", "m", "b1", "the server answered 503"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Latest("http://box:1234/v1", "m"); ok {
+		t.Error("a failure alone reads as findings")
+	}
+	if f, ok := s.RecentFailure("http://box:1234/v1", "m", "b1"); !ok || f.Reason != "the server answered 503" {
+		t.Errorf("the failure: %+v %v", f, ok)
+	}
+	if _, ok := s.RecentFailure("http://box:1234/v1", "m", "b2"); ok {
+		t.Error("a failure holds for another build")
+	}
+	good := Findings{Build: "b1", Checked: now.Add(-time.Hour), ToolCalls: CallsParsed}
+	if err := s.Keep("http://box:1234/v1", "m", good); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepFailure("http://box:1234/v1", "m", "b1", "timed out"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.Latest("http://box:1234/v1", "m"); !ok || got != good {
+		t.Errorf("a failure lost the findings from before: %+v %v", got, ok)
+	}
+	now = now.Add(FailureAge + time.Second)
+	if _, ok := s.RecentFailure("http://box:1234/v1", "m", "b1"); ok {
+		t.Error("a failure holds past its time")
+	}
+}
+
 func TestKeepingReplacesAndBoundsTheFile(t *testing.T) {
 	start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	s := Store{Path: filepath.Join(t.TempDir(), StoreFile)}

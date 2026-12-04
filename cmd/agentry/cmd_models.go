@@ -55,7 +55,9 @@ func modelCheckers(cmd *cobra.Command, home string, pol *policy.Policy, policyPa
 		ListModels:         listModelsToCheck,
 		ProbeContextWindow: probeContextWindow,
 		Endpoint: func(ctx context.Context, m policy.Model, key string) (endpointcheck.Findings, error) {
-			return endpointFindings(ctx, narration(cmd), m, key)
+			// agentry models check asks the server again, as after a change
+			// to its settings; a save uses what is kept for it.
+			return endpointFindings(ctx, narration(cmd), m, key, cmd.Name() == "check")
 		},
 		ChatGPTModels: func(context.Context) ([]string, error) {
 			_, models, err := chatgptModels(cmd, home)

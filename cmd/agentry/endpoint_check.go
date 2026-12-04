@@ -21,20 +21,31 @@ var (
 
 // endpointFindings is what the server of the person's own does for m: the
 // findings kept in the runner home for its address, model and build, else a
-// check made now, said on w first, and kept.
-func endpointFindings(ctx context.Context, w io.Writer, m policy.Model, key string) (endpointcheck.Findings, error) {
+// check made now, said on w first, and kept. fresh asks the server again
+// whatever is kept. A check that could not ask is not made again within
+// endpointcheck.FailureAge unless fresh, so a busy server does not hold
+// every run up.
+func endpointFindings(ctx context.Context, w io.Writer, m policy.Model, key string, fresh bool) (endpointcheck.Findings, error) {
 	home, err := policy.Home()
 	if err != nil {
 		return endpointcheck.Findings{}, err
 	}
 	store := endpointcheck.StoreIn(home)
 	build := endpointBuild(ctx, m.BaseURL, key)
-	if f, ok := store.Lookup(m.BaseURL, m.Name, build); ok {
-		return f, nil
+	if !fresh {
+		if f, ok := store.Lookup(m.BaseURL, m.Name, build); ok {
+			return f, nil
+		}
+		if failed, ok := store.RecentFailure(m.BaseURL, m.Name, build); ok {
+			return endpointcheck.Findings{}, fmt.Errorf("%s (at %s; asked again after %s)", failed.Reason, failed.At.Local().Format("15:04"), failed.At.Add(endpointcheck.FailureAge).Local().Format("15:04"))
+		}
 	}
 	_, _ = fmt.Fprintf(w, "checking what %s does with %s's tool calls, reasoning and output limit (a few small requests, kept for this server build)…\n", endpointcheck.Where(m.BaseURL), m.Name)
 	f, err := checkEndpoint(ctx, endpointcheck.Endpoint{BaseURL: m.BaseURL, Model: m.Name, Key: key, ExtraBody: adapter.CheckExtraBody(m)})
 	if err != nil {
+		if kerr := store.KeepFailure(m.BaseURL, m.Name, build, err.Error()); kerr != nil {
+			_, _ = fmt.Fprintf(w, "warning: the endpoint check's failure is not kept: %v\n", kerr)
+		}
 		return endpointcheck.Findings{}, err
 	}
 	f.Build = build
@@ -55,7 +66,7 @@ func runEndpointCheck(ctx context.Context, w io.Writer, pol *policy.Policy, adap
 	if adapterName != adapter.AgentryHarnessAdapterName || !m.OwnEndpoint() || strings.TrimSpace(m.Name) == "" {
 		return nil
 	}
-	f, err := endpointFindings(ctx, w, m, runModelKey(m))
+	f, err := endpointFindings(ctx, w, m, runModelKey(m), false)
 	if err != nil {
 		_, _ = fmt.Fprintf(w, "endpoint check of %s: could not ask the server: %v; the run goes on as configured\n", m.Name, err)
 		return nil

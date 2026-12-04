@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 )
@@ -112,8 +113,9 @@ const (
 	LimitBound = 1024
 	// requestTimeout bounds each request.
 	requestTimeout = 90 * time.Second
-	// maxBody bounds a whole reply's body.
-	maxBody = 1 << 20
+	// maxBody bounds a whole reply's body, maxStream the streamed one.
+	maxBody   = 1 << 20
+	maxStream = 4 << 20
 	// messageMax bounds a server's error message as it is reported.
 	messageMax = 200
 )
@@ -128,6 +130,7 @@ const (
 	toolName = "note"
 	askCalls = `Call the note tool twice in this one reply: once with the word "red" and once with the word "blue". Make both calls now, and write nothing else.`
 	askLong  = "Write the whole numbers from 1 to 3000, one to a line, and nothing else."
+	askPlain = "Reply with the word ready."
 )
 
 var noteTool = json.RawMessage(`[{"type":"function","function":{"name":"note","description":"Notes one word.","parameters":{"type":"object","properties":{"word":{"type":"string"}},"required":["word"]}}}]`)
@@ -150,20 +153,42 @@ func Check(ctx context.Context, e Endpoint) (Findings, error) {
 	defer cancel()
 	f := Findings{Checked: time.Now().UTC(), Replay: ReplayNotAsked, ToolCalls: CallsNone}
 
-	msg, status, err := e.whole(ctx, base, map[string]any{
-		"messages":            []any{map[string]any{"role": "user", "content": askCalls}},
-		"tools":               noteTool,
-		"parallel_tool_calls": true,
-		"max_tokens":          AnswerTokens,
-	})
+	askTwo := func() (replyMessage, int, error) {
+		return e.whole(ctx, base, map[string]any{
+			"messages":            []any{map[string]any{"role": "user", "content": askCalls}},
+			"tools":               noteTool,
+			"parallel_tool_calls": true,
+			"max_tokens":          AnswerTokens,
+		})
+	}
+	msg, status, err := askTwo()
 	switch {
 	case err != nil && refusesTools(status):
+		// The same request without the tool tells a refusal of tools from
+		// one of the model, the limit or the request: only a server that
+		// answers it refused the tool.
+		if _, _, cerr := e.whole(ctx, base, map[string]any{
+			"messages":   []any{map[string]any{"role": "user", "content": askPlain}},
+			"max_tokens": AnswerTokens,
+		}); cerr != nil {
+			return Findings{}, err
+		}
 		f.ToolCalls = CallsRefused
 	case err != nil:
 		return Findings{}, err
 	default:
 		f.readCalls(msg)
 		f.ReasoningField = msg.reasoningField()
+		// A model may choose to make one call: it is asked once more before
+		// one call a reply is taken as the server's way.
+		if f.ToolCalls == CallsParsed && !f.CallsTogether {
+			if again, _, err := askTwo(); err == nil {
+				var g Findings
+				g.readCalls(again)
+				f.CallsTogether = g.CallsTogether
+				f.CallIDs = f.CallIDs && (g.ToolCalls != CallsParsed || g.CallIDs)
+			}
+		}
 	}
 
 	if f.ReasoningField != "" {
@@ -216,7 +241,8 @@ func chatBase(baseURL string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("endpoint check: %q is not an http or https address", Where(baseURL))
 	}
-	return base + "/chat/completions", nil
+	u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
+	return u.String(), nil
 }
 
 // Where is a base URL as it may be shown: no user information, query or
@@ -226,7 +252,7 @@ func Where(baseURL string) string {
 	if err != nil {
 		return ""
 	}
-	return strings.TrimRight((&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String(), "/")
+	return strings.TrimRight((&url.URL{Scheme: strings.ToLower(u.Scheme), Host: strings.ToLower(u.Host), Path: u.Path}).String(), "/")
 }
 
 // readCalls reads how a reply carried the two calls asked for.
@@ -259,7 +285,14 @@ func (f *Findings) askReplay(ctx context.Context, e Endpoint, base string) error
 			fields = append(fields, name)
 		}
 	}
-	f.Replay = ReplayDropped
+	answered := false
+	defer func() {
+		// Reasoning no member of which the server took is dropped; a server
+		// that refused every member was never asked.
+		if f.Replay == ReplayNotAsked && answered {
+			f.Replay = ReplayDropped
+		}
+	}()
 	for _, field := range fields {
 		word, err := codeWord()
 		if err != nil {
@@ -292,6 +325,7 @@ func (f *Findings) askReplay(ctx context.Context, e Endpoint, base string) error
 			// A member the server refuses is one it does not read back.
 			continue
 		}
+		answered = true
 		if strings.Contains(msg.text()+msg.reasoning(), word) {
 			f.Replay, f.ReplayField = ReplayTaken, field
 			return nil
@@ -331,7 +365,7 @@ func (e Endpoint) defaultLimit(ctx context.Context, base string) (int64, error) 
 	}
 	var pieces, counted int64
 	ended := false
-	sc := bufio.NewScanner(resp.Body)
+	sc := bufio.NewScanner(io.LimitReader(resp.Body, maxStream))
 	sc.Buffer(make([]byte, 64<<10), maxBody)
 	for sc.Scan() {
 		data, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "data:")
@@ -380,6 +414,8 @@ func (e Endpoint) defaultLimit(ctx context.Context, base string) (int64, error) 
 	if counted > 0 {
 		return counted, nil
 	}
+	// A piece may hold more than one token, so the pieces are the least the
+	// limit can be.
 	return pieces, nil
 }
 
@@ -493,6 +529,11 @@ func (e Endpoint) post(ctx context.Context, endpoint string, body map[string]any
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		// The address's user information and query stay out of the words.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = fmt.Errorf("%s %s: %w", ue.Op, Where(endpoint), ue.Err)
+		}
 		return nil, e.scrub(fmt.Errorf("endpoint check: %w", err))
 	}
 	return resp, nil
@@ -523,9 +564,18 @@ func message(b []byte) string {
 			}
 		}
 	}
-	text = strings.Join(strings.Fields(text), " ")
-	if r := []rune(text); len(r) > messageMax {
-		text = string(r[:messageMax]) + "…"
+	return Printable(text, messageMax)
+}
+
+// Printable is a server's words as a terminal may show them: control and
+// format characters (an escape sequence, a direction override) taken out,
+// on one line, and at most max runes.
+func Printable(s string, max int) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	}), " ")
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max]) + "…"
 	}
-	return text
+	return s
 }
