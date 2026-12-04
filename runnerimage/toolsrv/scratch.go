@@ -166,14 +166,14 @@ func (s *server) toolScratchRead(raw json.RawMessage) (string, bool) {
 		case head.binary && a.View == ViewText:
 			return fmt.Sprintf("scratch_read: %s is a binary file (%d bytes, detected as %s), which has no text view; read it with view %q", rel, fi.Size(), head.mime, ViewOriginal), true
 		case head.binary:
-			text, err := base64Page(f, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.spec.Limits.budget(), head.mime, fmt.Sprintf("pass scratch_read path %q, view %q, offset %%d", rel, ViewOriginal))
+			text, err := base64Page(f, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.budget(), head.mime, fmt.Sprintf("pass scratch_read path %q, view %q, offset %%d", rel, ViewOriginal))
 			if err != nil {
 				return "scratch_read: " + err.Error(), true
 			}
 			return text, false
 		}
 	}
-	return readText(fileTools{ToolScratchRead, ToolScratchList}, f, rel, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.spec.Limits.budget())
+	return readText(fileTools{ToolScratchRead, ToolScratchList}, f, rel, a.Offset, a.MaxBytes, s.spec.Limits.readCap(), s.budget())
 }
 
 // toolScratchSearch is search_inputs over the scratch folder: the same
@@ -235,7 +235,7 @@ func (s *server) toolScratchSearch(raw json.RawMessage) (string, bool) {
 	if m.total == 0 {
 		return fmt.Sprintf("no scratch text matches %q", strings.TrimSpace(a.Query)), false
 	}
-	return searchAnswer(m.hits, m.total, s.spec.Limits.budget()), false
+	return searchAnswer(m.hits, m.total, s.budget()), false
 }
 
 // readRootPrefix is readPrefix of a file beneath root.
@@ -284,7 +284,7 @@ func (s *server) toolScratchList(raw json.RawMessage) (string, bool) {
 		return "scratch_list: " + notThere(err, "the scratch folder", rel, beneathLook(root)).Error(), true
 	}
 	defer func() { _ = d.Close() }()
-	return listDir(ToolScratchList, d, a.Offset, s.spec.Limits.budget())
+	return listDir(ToolScratchList, d, a.Offset, s.budget())
 }
 
 func (s *server) toolScratchWrite(raw json.RawMessage) (string, bool) {

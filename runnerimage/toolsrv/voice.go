@@ -61,7 +61,7 @@ func (s *server) toolVoiceRead(raw json.RawMessage) (string, bool) {
 		return "voice_read: " + err.Error(), true
 	}
 	defer func() { _ = f.Close() }()
-	data, err := s.spec.Limits.budget().readPage(f, a.Offset, MaxVoiceBytes, fi.Size())
+	data, err := s.budget().readPage(f, a.Offset, MaxVoiceBytes, fi.Size())
 	if err != nil {
 		return "voice_read: " + err.Error(), true
 	}

@@ -718,7 +718,7 @@ func (s *server) pageAnswer(final, status, mt, text string) (string, error) {
 	}
 	full := len(text)
 	text, cut := cutText(text, room)
-	if b := s.spec.Limits.budget().less(head).room(); !b.fits(text) {
+	if b := s.budget().less(head).room(); !b.fits(text) {
 		text, cut = string(b.cut([]byte(text), false)), true
 	}
 	out := head + text

@@ -54,6 +54,15 @@ func (l Limits) budget() budget {
 	return b
 }
 
+// budget is what the call's answer must fit: its own share where it has
+// one, the run's otherwise.
+func (s *server) budget() budget {
+	if s.callState != nil && s.callRoom.bytes > 0 {
+		return s.callRoom
+	}
+	return s.spec.Limits.budget()
+}
+
 // room is the part of the budget a page's text may take, the notice's room
 // set aside.
 func (b budget) room() budget {
