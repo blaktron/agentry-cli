@@ -142,7 +142,9 @@ func (s *server) toolRunAny(raw json.RawMessage) (string, bool) {
 	if a.TimeoutSeconds > 0 && a.TimeoutSeconds < limitSec {
 		limitSec = a.TimeoutSeconds
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(limitSec)*time.Second)
+	// The call's context: a cancel notice for the call ends the program
+	// and its group as the time limit would.
+	ctx, cancel := context.WithTimeout(s.callContext(), time.Duration(limitSec)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, argv...)
 	s.holdAny(cmd, dir, a.Stdin)
@@ -155,6 +157,9 @@ func (s *server) toolRunAny(raw json.RawMessage) (string, bool) {
 		return "run_command: " + failed, true
 	}
 	text := s.scrubSecrets(out.text())
+	if why := s.stoppedReason(); err != nil && why != "" {
+		return stoppedCommand(a.Command, why, text), true
+	}
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return fmt.Sprintf("run_command: %q timed out after %ds\n%s", a.Command, limitSec, text), true
 	}

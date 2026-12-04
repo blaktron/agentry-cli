@@ -1145,7 +1145,9 @@ func (s *server) toolRunCommand(raw json.RawMessage) (string, bool) {
 	if a.TimeoutSeconds > 0 && a.TimeoutSeconds < limitSec {
 		limitSec = a.TimeoutSeconds
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(limitSec)*time.Second)
+	// The call's context: a cancel notice for the call ends the command
+	// and its group as the time limit would.
+	ctx, cancel := context.WithTimeout(s.callContext(), time.Duration(limitSec)*time.Second)
 	defer cancel()
 	// The command is held to the places it may write:
 	// through the confine trampoline, or as nobody (confinement.go).
@@ -1186,6 +1188,9 @@ func (s *server) toolRunCommand(raw json.RawMessage) (string, bool) {
 	// granted secret that reached it some other way must still not be
 	// echoed to the model verbatim.
 	text := s.scrubSecrets(out.text())
+	if why := s.stoppedReason(); err != nil && why != "" {
+		return stoppedCommand(a.Command, why, text), true
+	}
 	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return fmt.Sprintf("run_command: %q timed out after %ds\n%s", a.Command, limitSec, text), true
 	}

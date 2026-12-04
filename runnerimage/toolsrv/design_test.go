@@ -36,7 +36,7 @@ func callForItems(t *testing.T, s *server, name string, args map[string]any) ([]
 	var out bytes.Buffer
 	s.out = &out
 	params, _ := json.Marshal(map[string]any{"name": name, "arguments": args})
-	s.handleToolsCall(rpcRequest{JSONRPC: "2.0", ID: json.RawMessage(strconv.Itoa(1)), Method: "tools/call", Params: params})
+	s.handleToolsCall(queuedCall{req: rpcRequest{JSONRPC: "2.0", ID: json.RawMessage(strconv.Itoa(1)), Method: "tools/call", Params: params}})
 	var m map[string]any
 	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
 		t.Fatalf("response %q: %v", out.String(), err)
