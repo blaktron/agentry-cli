@@ -1111,6 +1111,40 @@ func TestASummaryCutAtTheOutputLimitIsNotKept(t *testing.T) {
 	})
 }
 
+func TestASummaryTheProviderEndedEarlyIsNotKept(t *testing.T) {
+	for name, early := range map[string]scriptedmodel.Step{
+		"the filter stopped it":              scriptedmodel.Filtered("SUMMARY of the first half and"),
+		"a reason the harness does not know": scriptedmodel.Text("SUMMARY of the first half and").EndedFor("a_reason_of_its_own"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				asks("c1", "fs_read", `{"path":"big.txt"}`).WithUsage(scriptedmodel.Usage{Input: 300, Output: 20}),
+				early,
+				scriptedmodel.Text("SUMMARY: whole."),
+				scriptedmodel.Text("Done."),
+			)
+			g := newGateway(t, "fs_read")
+			g.call = func(context.Context, string, json.RawMessage) (string, string) {
+				return textResult(strings.Repeat("line of the file\n", 300)), ""
+			}
+			code, events, stderr := run(t, model, g, runOpts{configEdit: compaction(1000)})
+			if code != harness.ExitAnswered {
+				t.Fatalf("exit %d, stderr: %s", code, stderr)
+			}
+			reqs := model.Requests()
+			if len(reqs) != 4 {
+				t.Fatalf("%d requests, want 4: a second summary request after the one ended early", len(reqs))
+			}
+			if sum := reqs[3].Messages[0].Text; !strings.Contains(sum, "SUMMARY: whole.") || strings.Contains(sum, "first half") {
+				t.Errorf("the summary kept: %s", sum)
+			}
+			if w := warnings(events, proto.WarnCompaction); len(w) != 1 || strings.Contains(w[0].Summary, "first half") {
+				t.Errorf("warnings: %+v", w)
+			}
+		})
+	}
+}
+
 func TestNoSummaryIsAskedForThatWouldGainNothing(t *testing.T) {
 	g := newGateway(t, "fs_read")
 	g.call = func(context.Context, string, json.RawMessage) (string, string) {

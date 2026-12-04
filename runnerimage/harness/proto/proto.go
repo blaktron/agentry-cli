@@ -375,6 +375,10 @@ const (
 	// WarnRetry: a model request failed and is sent again. Class is the
 	// failure's, Count the attempt.
 	WarnRetry = "retry"
+	// WarnStopReason: the model's server ended a reply for a reason the
+	// harness does not know. StopReason is the server's word for it. The
+	// turn ends there, with the same word.
+	WarnStopReason = "stop_reason"
 	// WarnCommandRefused: a command of the runner's could not be taken as
 	// things stood (a prompt while a turn is under way, an answer to nothing
 	// asked). Reason is the command's type. The session goes on.
@@ -470,6 +474,14 @@ const (
 	// EndInterrupted: the runner stopped the turn. Text is what the model
 	// had written of the reply it was stopped in.
 	EndInterrupted = "interrupted"
+	// EndRefused: the model declined to answer, or its server's content
+	// filter stopped the reply; an error event of the class refusal
+	// precedes it.
+	EndRefused = "refused"
+	// EndStopReason: the model's server ended the reply for a reason the
+	// harness does not know. StopReason is the server's word for it, and
+	// Text what the model had written.
+	EndStopReason = "stop_reason"
 )
 
 // Classes of error.
@@ -495,6 +507,10 @@ const (
 	// ClassLoop: the model kept repeating calls after it was told and
 	// after the conversation was summarised.
 	ClassLoop = "loop"
+	// ClassRefusal: the model declined to answer, or its server's content
+	// filter stopped the reply. Text holds the server's words where it
+	// gave any.
+	ClassRefusal = "refusal"
 	// ClassHarness: a fault of the harness's own.
 	ClassHarness = "harness"
 )
@@ -550,6 +566,10 @@ type Event struct {
 	// Reason says why a turn ended, one of the End constants, or what a
 	// warning's code says it is.
 	Reason string `json:"reason,omitempty"`
+	// StopReason is the model's server's own word for why a reply ended,
+	// where the harness does not know the word (a stop_reason warning,
+	// and the turn_end of a turn that ended for it).
+	StopReason string `json:"stopReason,omitempty"`
 	// Conversation is the id of the conversation (ready, turn_end).
 	Conversation string `json:"conversation,omitempty"`
 	// Continued says the conversation already held a message when it was

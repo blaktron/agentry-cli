@@ -355,19 +355,26 @@ func (s *harnessSession) Prompt(ctx context.Context, text string) (*Turn, error)
 		out.Usage = &TurnUsage{InputTokens: int(t.in), OutputTokens: int(t.out), TotalTokens: int(t.in + t.out)}
 	}
 	switch t.end.Reason {
-	case proto.EndError, proto.EndLoop:
+	case proto.EndError, proto.EndLoop, proto.EndRefused:
 		if t.failure == "" {
 			return nil, errors.New("the harness ended the turn on a failure it did not name")
 		}
 		return nil, errors.New(t.failure)
+	case proto.EndStopReason:
+		// The same words as the error event this turn's end was passed
+		// on as.
+		return nil, errors.New(agentryHarnessStopReasonText(t.end))
 	case proto.EndInterrupted:
 		out.StopReason = StopInterrupted
 	case proto.EndAnswerCut:
 		out.StopReason = stopMaxTokens
 	case proto.EndMaxSteps:
 		out.StopReason = stopMaxSteps
-	default:
+	case proto.EndAnswered:
 		out.StopReason = stopEndTurn
+	default:
+		// An ending this driver does not know is not taken for an answer.
+		return nil, fmt.Errorf("the harness ended the turn for a reason this runner does not know (%q)", t.end.Reason)
 	}
 	return out, nil
 }
@@ -510,11 +517,14 @@ func (s *harnessSession) readLoop() {
 			}
 			s.forward(line)
 		case proto.TypeTurnEnd:
-			if ev.Reason == proto.EndAnswered || ev.Reason == proto.EndInterrupted || ev.Reason == proto.EndError || ev.Reason == proto.EndLoop {
+			switch ev.Reason {
+			case proto.EndAnswered, proto.EndInterrupted, proto.EndError, proto.EndLoop, proto.EndRefused:
 				// The turn's own outcome says these; the event is kept
 				// for the record.
 				s.observe(ev.Type, line)
-			} else {
+			default:
+				// The rest are events of their own: a cut answer, and
+				// the endings that are the turn's failure.
 				s.forward(line)
 			}
 			if turn != nil {

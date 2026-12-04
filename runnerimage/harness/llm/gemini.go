@@ -279,6 +279,12 @@ type gChunk struct {
 		} `json:"content"`
 		FinishReason string `json:"finishReason"`
 	} `json:"candidates"`
+	// PromptFeedback is set when the server refused the request for what
+	// it holds, and then there is no candidate.
+	PromptFeedback *struct {
+		BlockReason        string `json:"blockReason"`
+		BlockReasonMessage string `json:"blockReasonMessage"`
+	} `json:"promptFeedback"`
 	UsageMetadata *struct {
 		Prompt     int64 `json:"promptTokenCount"`
 		Cached     int64 `json:"cachedContentTokenCount"`
@@ -289,11 +295,19 @@ type gChunk struct {
 	Error        json.RawMessage `json:"error"`
 }
 
+// geminiWithheld is the set of finish reasons with which the server
+// withholds a reply, or the rest of one, for what it holds.
+var geminiWithheld = map[string]bool{
+	"SAFETY": true, "RECITATION": true, "BLOCKLIST": true, "PROHIBITED_CONTENT": true, "SPII": true,
+	"IMAGE_SAFETY": true, "IMAGE_PROHIBITED_CONTENT": true, "IMAGE_RECITATION": true,
+}
+
 func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Response, error) {
 	var (
-		resp   = &Response{}
-		finish string
-		calls  int
+		resp    = &Response{}
+		finish  string
+		blocked string
+		calls   int
 	)
 	// Text and thoughts stream as many parts; each run of one kind becomes
 	// one part of the reply. A signed part is kept as it came.
@@ -331,6 +345,9 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 			// The API leaves a count of zero out, so a count with no
 			// cached member says nothing was read from the cache.
 			resp.Usage = Usage{Input: u.Prompt - u.Cached, CacheRead: u.Cached, Output: u.Candidates + u.Thoughts, CacheReported: true}
+		}
+		if f := ch.PromptFeedback; f != nil && f.BlockReason != "" {
+			blocked, resp.Refusal = f.BlockReason, strings.TrimSpace(f.BlockReasonMessage)
 		}
 		for _, cand := range ch.Candidates {
 			for _, raw := range cand.Content.Parts {
@@ -372,6 +389,9 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 		return nil, transportError(ctx, err)
 	}
 	switch {
+	case finish == "" && blocked != "":
+		// The server refused the request and wrote no reply.
+		resp.Finish, resp.Stop = FinishRefusal, blocked
 	case finish == "":
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -383,8 +403,10 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 		resp.Finish = FinishToolCalls
 	case finish == "STOP":
 		resp.Finish = FinishStop
+	case geminiWithheld[finish]:
+		resp.Finish, resp.Stop = FinishRefusal, finish
 	default:
-		resp.Finish = FinishOther
+		resp.Finish, resp.Stop = FinishOther, finish
 	}
 	return resp, nil
 }

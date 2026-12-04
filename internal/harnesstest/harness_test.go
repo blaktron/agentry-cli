@@ -1148,3 +1148,190 @@ func TestACallIDTheServerUsesAgainNamesANewCall(t *testing.T) {
 		})
 	}
 }
+
+// refusalWords is what a server says with a reply it refuses, on the APIs
+// that carry words with one.
+const refusalWords = "I can't help with that request."
+
+// saidBefore is the text of the one message a request carries as the
+// model's own, whatever role the API gives the model.
+func saidBefore(t *testing.T, r scriptedmodel.Request) string {
+	t.Helper()
+	var said []string
+	for _, m := range r.Messages {
+		if m.Role == "assistant" || m.Role == "model" {
+			said = append(said, m.Text)
+		}
+	}
+	if len(said) != 1 {
+		t.Fatalf("the request carries %d messages of the model's (%s), want 1", len(said), roles(r))
+	}
+	return said[0]
+}
+
+func TestARefusedReplyEndsTheTurnAsRefused(t *testing.T) {
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t, scriptedmodel.Refused(refusalWords), scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndRefused || end.Text != "" {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			// The runner is not asked whether a refused turn ends there.
+			if got, want := types(events), "ready usage error turn_end"; got != want {
+				t.Errorf("events: %s, want %s", got, want)
+			}
+			failure := last(t, events, proto.TypeError)
+			if failure.Class != proto.ClassRefusal || failure.Text == "" {
+				t.Errorf("the failure: %+v", failure)
+			}
+			// The Anthropic API ends a refused reply with no words.
+			if api.name != "anthropic" && !strings.Contains(failure.Text, refusalWords) {
+				t.Errorf("the failure leaves out the server's words: %q", failure.Text)
+			}
+
+			// The conversation goes on, and the refusal is not in it as
+			// something the model said.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			if said := saidBefore(t, model.Requests()[1]); said == "" || strings.Contains(said, refusalWords) {
+				t.Errorf("the refused reply went back to the model as %q", said)
+			}
+		})
+	}
+}
+
+func TestAnAnswerTheFilterEndedIsARefusal(t *testing.T) {
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				scriptedmodel.Filtered("The first step is to").WithUsage(scriptedmodel.Usage{Input: 40, Output: 6}),
+				scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndRefused {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if failure := last(t, events, proto.TypeError); failure.Class != proto.ClassRefusal || failure.Text == "" {
+				t.Errorf("the failure: %+v", failure)
+			}
+			// What arrived before the filter was shown as it came, and the
+			// request is counted.
+			if got := joined(events, proto.TypeText); got != "The first step is to" {
+				t.Errorf("the text that arrived: %q", got)
+			}
+			if u := last(t, events, proto.TypeUsage).Usage; u == nil || u.Output != 6 {
+				t.Errorf("the request's count: %+v", u)
+			}
+
+			// What the filter cut short does not go back to the model as
+			// its answer.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			if said := saidBefore(t, model.Requests()[1]); said == "" || strings.Contains(said, "The first step") {
+				t.Errorf("the filtered answer went back to the model as %q", said)
+			}
+		})
+	}
+}
+
+func TestARefusalsWordsArePassedOnInBoundedLength(t *testing.T) {
+	model := scriptedmodel.New(t, scriptedmodel.Refused(strings.Repeat("no ", 20000)))
+	g := newGateway(t, "fs_read")
+	_, events, _ := run(t, model, g, runOpts{configEdit: chat(model, nil)})
+	failure := last(t, events, proto.TypeError)
+	if n := len(failure.Text); failure.Class != proto.ClassRefusal || !strings.Contains(failure.Text, "no no no") || n > 5000 {
+		t.Errorf("a refusal of 60000 characters was passed on as %d, class %q", n, failure.Class)
+	}
+}
+
+func TestTheCallsOfARefusedReplyAreNotRun(t *testing.T) {
+	// The word with which each API's server withholds a reply that already
+	// holds a call. Chat Completions and the Responses API end such a
+	// reply for their filter.
+	withheld := map[string]string{"anthropic": "refusal", "chat completions": "content_filter", "responses": "content_filter", "gemini": "SAFETY"}
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				asks("c1", "fs_read", `{"path":"a.txt"}`).WithText("Reading the file").EndedFor(withheld[api.name]),
+				scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndRefused {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if got := g.called(); len(got) != 0 {
+				t.Errorf("a call of the refused reply reached the gateway: %v", got)
+			}
+			// Neither the reply's text nor its call goes back to the model.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			next := model.Requests()[1]
+			if said := saidBefore(t, next); said == "" || strings.Contains(said, "Reading the file") {
+				t.Errorf("the refused reply went back to the model as %q", said)
+			}
+			for _, m := range next.Messages {
+				if len(m.Calls) != 0 || len(m.Results) != 0 {
+					t.Errorf("the next request carries a call or a result of the refused reply: %s", m.Raw)
+				}
+			}
+		})
+	}
+}
+
+func TestAReplyEndedForAReasonTheHarnessDoesNotKnow(t *testing.T) {
+	const reason = "a_reason_of_its_own"
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t, scriptedmodel.Text("Half an answer").EndedFor(reason))
+			g := newGateway(t, "fs_read")
+
+			code, events, stderr := run(t, model, g, runOpts{configEdit: api.on(model)})
+			end := last(t, events, proto.TypeTurnEnd)
+			if code != harness.ExitIncomplete || end.Reason != proto.EndStopReason || end.StopReason != reason || end.Text != "Half an answer" {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			warned := warnings(events, proto.WarnStopReason)
+			if len(warned) != 1 || warned[0].StopReason != reason || !strings.Contains(warned[0].Text, reason) {
+				t.Errorf("the warning: %+v", warned)
+			}
+			if got, want := types(events), "ready text usage warning turn_end"; got != want {
+				t.Errorf("events: %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun(t *testing.T) {
+	const reason = "a_reason_of_its_own"
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t, asks("c1", "fs_read", `{"path":"a.txt"}`).EndedFor(reason), scriptedmodel.Text("Done."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			end := last(t, events, proto.TypeTurnEnd)
+			if code != harness.ExitIncomplete || end.Reason != proto.EndStopReason || end.StopReason != reason {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if got := g.called(); len(got) != 0 {
+				t.Errorf("a call of the reply reached the gateway: %v", got)
+			}
+			// The record is whole: the conversation goes on from it.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Go on.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+		})
+	}
+}

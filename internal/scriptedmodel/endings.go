@@ -23,6 +23,13 @@ func Refused(words string) Step { return Step{kind: kindRefusal, text: words} }
 // ending for a filter and a refusal, the stop reason refusal.
 func Filtered(text string) Step { return Step{kind: kindReply, text: text, filtered: true} }
 
+// EndedFor ends a reply for a reason of the server's own, which is sent as
+// the API's word for why a reply ended: the Anthropic stop reason, the
+// finish reason of Chat Completions and of the Gemini API, and the reason a
+// reply of the Responses API is incomplete. The reply's text and calls are
+// sent whole before it.
+func (s Step) EndedFor(reason string) Step { s.stop = reason; return s }
+
 // Overloaded starts a stream, sends text, and then reports in the stream
 // that the server is overloaded, as each API does once it has answered 200.
 // A request that asks for no stream has no reply to break off: it is

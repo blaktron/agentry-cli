@@ -2264,7 +2264,13 @@
             "TestOneRunOnGemini",
             "TestGeminiCutAnswersAndRefusals",
             "TestAConversationsCostIsARunningTotalFromItsRecord",
-            "TestACallIDTheServerUsesAgainNamesANewCall"
+            "TestACallIDTheServerUsesAgainNamesANewCall",
+            "TestARefusedReplyEndsTheTurnAsRefused",
+            "TestAnAnswerTheFilterEndedIsARefusal",
+            "TestARefusalsWordsArePassedOnInBoundedLength",
+            "TestTheCallsOfARefusedReplyAreNotRun",
+            "TestAReplyEndedForAReasonTheHarnessDoesNotKnow",
+            "TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2296,6 +2302,7 @@
             "TestAConversationAlreadyPastTheWindowIsSummarisedFromABoundedCopy",
             "TestACompactionKeepsTheCallsTheModelHasNotReadTheResultsOf",
             "TestASummaryCutAtTheOutputLimitIsNotKept",
+            "TestASummaryTheProviderEndedEarlyIsNotKept",
             "TestNoSummaryIsAskedForThatWouldGainNothing",
             "TestASummaryRequestAsksOnlyForTheRoomTheWindowLeaves",
             "TestASummaryIsAskedForWhileItStillFits",
@@ -2484,6 +2491,7 @@
           "tests": [
             "TestARefusalAsEachAPISendsIt",
             "TestAnAnswerTheContentFilterEnded",
+            "TestAReplyEndedForAReasonOfTheServersOwn",
             "TestAnOverloadReportedInsideAStream",
             "TestAnOverloadedServerRefusesARequestThatAsksForNoStream",
             "TestAStreamThatHoldsWhatNoAPISends",
@@ -4589,6 +4597,7 @@
             "TestAgentryHarnessSessionInterruptStopsThePromptInFlight",
             "TestAgentryHarnessSessionTurnUsageSumsItsRequests",
             "TestAgentryHarnessSessionAPromptErrorCarriesTheHarnessesWords",
+            "TestAgentryHarnessSessionATurnTheProviderEndedIsAnError",
             "TestAgentryHarnessSessionEventsAreCompleteBeforeThePromptReturns",
             "TestAgentryHarnessSessionContinuesAStoredConversation",
             "TestAgentryHarnessSessionSteersAndOutlivesAHarnessThatEnds",
@@ -7941,6 +7950,7 @@
             "TestAHarnessThatAsksIsToldToGoOnAfterAnEmptyAnswer",
             "TestAHarnessThatAsksIsLetEnd",
             "TestAHarnessThatExitsWithItsStdinUnreadEndsTheRun",
+            "TestATurnTheProviderEndedFailsTheRunAndSaysWhy",
             "TestALongRunsEventsAreCountedInTheReceipt"
           ],
           "fuzz": [],
@@ -12056,6 +12066,19 @@
           "dependencyHints": [
             "HTTP transport"
           ]
+        },
+        {
+          "path": "runnerimage/harness/llm/endings_test.go",
+          "tests": [
+            "TestARefusalIsReadOnEachAPI",
+            "TestAStopReasonNoClientKnowsKeepsItsWord",
+            "TestChatReadsAnOrdinaryEndingHoweverItsServerNamesIt",
+            "TestAnthropicReadsAReplyWithNoStopReasonAsAnAnswer"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/harness/llm/gemini_test.go",

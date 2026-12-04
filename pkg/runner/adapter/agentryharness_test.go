@@ -416,9 +416,20 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	if ev := one(`{"v":1,"seq":8,"type":"turn_end","reason":"max_steps"}`); ev.Kind != EventError {
 		t.Errorf("the step limit: %+v", ev)
 	}
+	// A reply the server ended for a reason the harness does not know is
+	// the run's failure, in the server's word.
+	if ev := one(`{"v":2,"seq":8,"type":"turn_end","reason":"stop_reason","stopReason":"pause_turn","text":"Half"}`); ev.Kind != EventError || !strings.Contains(ev.Text, `"pause_turn"`) {
+		t.Errorf("an ending the harness does not know: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":8,"type":"turn_end","reason":"stop_reason"}`); ev.Kind != EventError || !strings.Contains(ev.Text, "gave no reason") {
+		t.Errorf("an ending the server gave no reason for: %+v", ev)
+	}
 	for _, line := range []string{
 		`{"v":1,"seq":1,"type":"ready","tools":["fs_read"]}`,
 		`{"v":1,"seq":9,"type":"turn_end","reason":"answered","text":"Hello"}`,
+		// A refused turn's failure is its error event, said once.
+		`{"v":2,"seq":9,"type":"turn_end","reason":"refused"}`,
+		`{"v":2,"seq":9,"type":"warning","code":"stop_reason","stopReason":"pause_turn","text":"The model's server ended a reply"}`,
 		`{"v":1,"seq":9,"type":"warning","code":"something"}`,
 		`{"v":1,"seq":9,"type":"usage"}`,
 		`{"v":2,"seq":9,"type":"a type of a later version"}`,
@@ -470,6 +481,18 @@ func TestAgentryHarnessErrorsSayWhatTheEngineActsOn(t *testing.T) {
 		ev, s := text(line)
 		if _, ok := TransientModelFailure(s); ev.Kind != EventError || ok || AtCapacity(s) {
 			t.Errorf("%s\nis read as a failure to wait out: %q", line, s)
+		}
+	}
+	// A refusal ends the run whatever its words are: nothing in them is
+	// read as a failure to wait out.
+	for _, words := range []string{
+		"the model's provider refused the reply (\"refusal\")",
+		"the model's provider refused the reply: I can't help with a server that is overloaded or with HTTP 503 and rate limits.",
+	} {
+		line, _ := json.Marshal(proto.Event{V: 2, Seq: 1, Type: proto.TypeError, Class: proto.ClassRefusal, Text: words})
+		ev, s := text(string(line))
+		if _, ok := TransientModelFailure(s); ev.Kind != EventError || ok || AtCapacity(s) || !strings.Contains(s, "provider refused") {
+			t.Errorf("a refusal that said %q is read as %q", words, s)
 		}
 	}
 	ev, s = text(`{"v":1,"seq":1,"type":"error","class":"credits","status":400,"text":"Your credit balance is too low to access the Anthropic API."}`)

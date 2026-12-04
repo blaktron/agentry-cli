@@ -361,6 +361,11 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 			short = true
 			continue
 		}
+		// So does one the model's provider refused or ended early: what
+		// arrived of it is not a summary of the conversation.
+		if reply.Finish == llm.FinishRefusal || reply.Finish == llm.FinishOther {
+			continue
+		}
 		summary = strings.TrimSpace(text.String())
 	}
 	if summary == "" {

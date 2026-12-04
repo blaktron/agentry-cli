@@ -330,7 +330,9 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 	var (
 		blocks  []*block
 		byIndex = map[int]*block{}
-		resp    = &Response{Finish: FinishOther}
+		// A server that names no stop reason ended the reply as it ends
+		// an answer.
+		resp    = &Response{Finish: FinishStop}
 		stopped bool
 	)
 	sc := bufio.NewScanner(r)
@@ -390,9 +392,11 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 				resp.Finish = FinishToolCalls
 			case "max_tokens":
 				resp.Finish = FinishLength
+			case "refusal":
+				resp.Finish, resp.Stop = FinishRefusal, ev.Delta.StopReason
 			case "":
 			default:
-				resp.Finish = FinishOther
+				resp.Finish, resp.Stop = FinishOther, ev.Delta.StopReason
 			}
 		case "message_stop":
 			stopped = true

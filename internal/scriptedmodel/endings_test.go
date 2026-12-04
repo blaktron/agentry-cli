@@ -198,49 +198,71 @@ func TestARefusalAsEachAPISendsIt(t *testing.T) {
 	}
 }
 
+// stops plays one streamed and one whole reply of s to the API at index a
+// of apis. streamText is the text the stream held, inStream the word the
+// stream gave for why the reply ended, nil when it gave none, and inWhole
+// the word the whole reply gave.
+func stops(t *testing.T, a int, s *Server) (streamText string, inStream, inWhole any) {
+	t.Helper()
+	_, evs := stream(t, s, apis[a].path, apis[a].streamBody)
+	objs, _ := objects(evs)
+	for _, o := range objs {
+		for _, path := range [][]any{
+			{"delta", "stop_reason"}, {"choices", 0, "finish_reason"}, {"candidates", 0, "finishReason"},
+			{"response", "incomplete_details", "reason"},
+		} {
+			if v := at(o, path...); v != nil {
+				inStream = v
+			}
+		}
+		if apis[a].api == Responses && o["type"] == "response.completed" {
+			t.Error("a reply the server ended early was sent as completed")
+		}
+	}
+	m := whole(t, s, apis[a].wholePath, apis[a].wholeBody)
+	switch apis[a].api {
+	case Anthropic:
+		inWhole = m["stop_reason"]
+	case ChatCompletions:
+		inWhole = at(m, "choices", 0, "finish_reason")
+	case Responses:
+		inWhole = at(m, "incomplete_details", "reason")
+	case Gemini:
+		inWhole = at(m, "candidates", 0, "finishReason")
+	}
+	return streamed(objs), inStream, inWhole
+}
+
 func TestAnAnswerTheContentFilterEnded(t *testing.T) {
 	// What each API names the ending, in a stream and in a whole reply.
 	want := map[API]string{Anthropic: "refusal", ChatCompletions: "content_filter", Responses: "content_filter", Gemini: "SAFETY"}
-	for _, a := range apis {
+	for i, a := range apis {
 		t.Run(a.api.String(), func(t *testing.T) {
 			s := New(t, Filtered("The first step is"), Filtered("The first step is"))
-			_, evs := stream(t, s, a.path, a.streamBody)
-			objs, _ := objects(evs)
-			if got := streamed(objs); got != "The first step is" {
-				t.Errorf("the text before the stop: %q", got)
+			text, inStream, inWhole := stops(t, i, s)
+			if text != "The first step is" {
+				t.Errorf("the text before the stop: %q", text)
 			}
-			var stop any
-			for _, o := range objs {
-				for _, path := range [][]any{
-					{"delta", "stop_reason"}, {"choices", 0, "finish_reason"}, {"candidates", 0, "finishReason"},
-					{"response", "incomplete_details", "reason"},
-				} {
-					if v := at(o, path...); v != nil {
-						stop = v
-					}
-				}
-				if a.api == Responses && o["type"] == "response.completed" {
-					t.Error("a filtered reply was sent as completed")
-				}
+			if inStream != want[a.api] {
+				t.Errorf("the stream ended as %v, want %s", inStream, want[a.api])
 			}
-			if stop != want[a.api] {
-				t.Errorf("the stream ended as %v, want %s", stop, want[a.api])
+			if inWhole != want[a.api] {
+				t.Errorf("the whole reply ended as %v, want %s", inWhole, want[a.api])
 			}
+		})
+	}
+}
 
-			m := whole(t, s, a.wholePath, a.wholeBody)
-			var got any
-			switch a.api {
-			case Anthropic:
-				got = m["stop_reason"]
-			case ChatCompletions:
-				got = at(m, "choices", 0, "finish_reason")
-			case Responses:
-				got = at(m, "incomplete_details", "reason")
-			case Gemini:
-				got = at(m, "candidates", 0, "finishReason")
+func TestAReplyEndedForAReasonOfTheServersOwn(t *testing.T) {
+	for i, a := range apis {
+		t.Run(a.api.String(), func(t *testing.T) {
+			s := New(t, Text("Half an answer").EndedFor("a_reason_of_its_own"), Text("Half an answer").EndedFor("a_reason_of_its_own"))
+			text, inStream, inWhole := stops(t, i, s)
+			if text != "Half an answer" {
+				t.Errorf("the text before the stop: %q", text)
 			}
-			if got != want[a.api] {
-				t.Errorf("the whole reply ended as %v, want %s", got, want[a.api])
+			if inStream != "a_reason_of_its_own" || inWhole != "a_reason_of_its_own" {
+				t.Errorf("the reply ended as %v in a stream and %v whole, want the reason the script gave", inStream, inWhole)
 			}
 		})
 	}

@@ -390,6 +390,16 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			continue
 		}
 
+		// A reply the model declined to give, or its server's filter
+		// stopped, ends the turn as refused. The runner is not asked
+		// whether the turn ends there.
+		if reply.Finish == llm.FinishRefusal {
+			if err := h.refused(reply.Response); err != nil {
+				return h.endFailed(proto.ClassHarness, err)
+			}
+			return h.end(proto.EndRefused, ""), nil
+		}
+
 		// Calls are run only when the reply ended by asking for them. A
 		// reply that ended any other way is whole only up to its last
 		// finished part, so its calls are answered and never run.
@@ -405,6 +415,12 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			}
 			if reply.Finish == llm.FinishLength {
 				return h.end(proto.EndAnswerCut, answer.String()), nil
+			}
+			// A reply the server ended for a reason the harness does not
+			// know is not taken for an answer: the turn ends with the
+			// server's word for it.
+			if reply.Finish == llm.FinishOther {
+				return h.endUnknown(reply.Stop, answer.String()), nil
 			}
 			calls = nil
 		}
@@ -590,6 +606,61 @@ func (h *Harness) recoverCut(reply *llm.Response, n int) error {
 	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnLengthRecovery, Reason: kind, Count: n,
 		Text: fmt.Sprintf("A reply cut off at the output limit (%s) was taken out of the conversation and the model was told why (%d of %d).", kind, n, h.cfg.LengthRecoveries)})
 	return nil
+}
+
+// refusedStub is the assistant message kept in place of a reply the model
+// declined to give or its server's filter stopped.
+const refusedStub = "[This answer was withheld by the model's provider. Nothing of it was kept in the conversation.]"
+
+// refused takes a refused reply out of what the model is sent, so that
+// neither what arrived of it nor the server's words go back to the model as
+// its own answer, and reports the refusal as the turn's failure, with the
+// server's words where it gave any.
+func (h *Harness) refused(reply *llm.Response) error {
+	if err := h.log.Append(convo.Entry{Kind: convo.KindStub, Text: refusedStub, Reason: string(llm.FinishRefusal)}); err != nil {
+		return err
+	}
+	text := "the model's provider refused the reply"
+	if word := clip(reply.Stop, stopWordLimit); word != "" {
+		text += fmt.Sprintf(" (%q)", word)
+	}
+	if words := clip(reply.Refusal, refusalLimit); words != "" {
+		text += ": " + words
+	}
+	h.fail(proto.ClassRefusal, text)
+	return nil
+}
+
+// endUnknown ends a turn whose reply the model's server ended for a reason
+// the harness does not know. word is the server's word for it, and text
+// what the model had written.
+func (h *Harness) endUnknown(word, text string) string {
+	word = clip(word, stopWordLimit)
+	said := "a reason it did not name"
+	if word != "" {
+		said = fmt.Sprintf("a reason the harness does not know (%q)", word)
+	}
+	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: word,
+		Text: "The model's server ended a reply for " + said + ", so the reply was not taken for an answer and the turn ended there."})
+	return h.endWith(proto.Event{Reason: proto.EndStopReason, StopReason: word, Text: text})
+}
+
+// What is passed on of a server's word for why a reply ended, and of the
+// words it gave with a refusal, in characters at most. Both are the
+// server's, and neither is trusted to be short: each goes out in one event,
+// which its reader takes as one line.
+const (
+	stopWordLimit = 80
+	refusalLimit  = 4000
+)
+
+// clip is s without the space around it, cut to limit characters.
+func clip(s string, limit int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit])
+	}
+	return s
 }
 
 // nudge tells the model, after the results of a streak of repeated calls, to
@@ -856,11 +927,17 @@ func (h *Harness) resultEvent(c llm.Part, r llm.Part, unchanged bool, took time.
 }
 
 func (h *Harness) end(reason, text string) string {
+	return h.endWith(proto.Event{Reason: reason, Text: text})
+}
+
+// endWith closes the turn with ev as its turn_end, and returns ev's reason.
+func (h *Harness) endWith(ev proto.Event) string {
 	if h.OnTurnEnd != nil {
 		h.OnTurnEnd()
 	}
-	h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: reason, Text: text, Conversation: h.conv})
-	return reason
+	ev.Type, ev.Conversation = proto.TypeTurnEnd, h.conv
+	h.emit(ev)
+	return ev.Reason
 }
 
 func (h *Harness) fail(class, text string) {
