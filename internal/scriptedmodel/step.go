@@ -156,7 +156,8 @@ func Raw(code int, contentType, body string) Step {
 // client goes away.
 func Stall(text string) Step { return Step{kind: kindStall, text: text} }
 
-// Drop starts a stream, sends text, and then closes the connection.
+// Drop starts a stream, sends the first half of text, and then closes the
+// connection. With reasoning, that is sent whole before the text.
 func Drop(text string) Step { return Step{kind: kindDrop, text: text} }
 
 // Repeat is step n times.

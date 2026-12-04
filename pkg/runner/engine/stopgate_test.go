@@ -449,9 +449,26 @@ func TestALongRunsEventsAreCountedInTheReceipt(t *testing.T) {
 	}}
 	p, f := gatedFixture(t, g)
 	p.Stderr = io.Discard
+	var mu sync.Mutex
+	var said []string
+	p.OnEvent = func(ev adapter.Event) {
+		if ev.Kind == adapter.EventAssistantText {
+			mu.Lock()
+			said = append(said, ev.Text)
+			mu.Unlock()
+		}
+	}
 	env, err := Run(context.Background(), f, p)
 	if err != nil {
 		t.Fatalf("run failed: %v", err)
+	}
+	// Whoever follows the run as it happens is handed the answer once,
+	// with nothing of the attempt that failed.
+	mu.Lock()
+	live := strings.Join(said, "|")
+	mu.Unlock()
+	if live != "The whole answer." {
+		t.Errorf("the messages a follower of the run was handed: %q", live)
 	}
 	u := env.Usage
 	if u.LoopNudges != 1 || u.LengthRecoveries != (receipt.LengthRecoveries{ToolCall: 1}) || u.ResultClears != 1 || u.Compactions != (receipt.Compactions{Threshold: 1, Overflow: 2}) {

@@ -1977,6 +1977,10 @@ func (c *eventCollector) notifyEvent(ev adapter.Event) {
 			return
 		}
 		c.liveText.Reset()
+	case adapter.EventModelRetry:
+		// The chunks held are those of a request that failed and is sent
+		// again: they are part of no message.
+		c.liveText.Reset()
 	case adapter.EventToolCall, adapter.EventToolResult, adapter.EventUsage, adapter.EventError,
 		adapter.EventPlanLimit, adapter.EventOutOfCredits, adapter.EventOrgPolicy:
 		c.flushLiveText()

@@ -266,6 +266,25 @@ func joined(events []proto.Event, typ string) string {
 	return b.String()
 }
 
+// read is the text of the events of typ as a reader of the stream holds it:
+// what a request streamed before it failed and was sent again is dropped,
+// as the retry's warning says.
+func read(events []proto.Event, typ string) string {
+	var whole, reply strings.Builder
+	for _, ev := range events {
+		switch {
+		case ev.Type == typ:
+			reply.WriteString(ev.Text)
+		case ev.Type == proto.TypeUsage, ev.Type == proto.TypeTurnEnd:
+			whole.WriteString(reply.String())
+			reply.Reset()
+		case ev.Type == proto.TypeWarning && ev.Code == proto.WarnRetry:
+			reply.Reset()
+		}
+	}
+	return whole.String() + reply.String()
+}
+
 func TestOneRunEndToEnd(t *testing.T) {
 	model := scriptedmodel.New(t,
 		scriptedmodel.ToolCalls(scriptedmodel.Call{ID: "toolu_1", Name: "fs_read", Arguments: `{"path":"a.txt"}`}).

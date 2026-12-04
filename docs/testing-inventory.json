@@ -2366,7 +2366,9 @@
             "TestACompactionTheRunnerAsksFor",
             "TestAnInterruptGivesUpACompactionTheRunnerAskedFor",
             "TestAConversationCarriedOnUnderAnotherFrameLeavesItsOldReasoningBehind",
-            "TestATurnStoppedBeforeAnyWordIsNotAskedForAgain"
+            "TestATurnStoppedBeforeAnyWordIsNotAskedForAgain",
+            "TestWhatABrokenReplyStreamedIsTakenBackInASession",
+            "TestARetryTakesBackNothingOfTheTurnBefore"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7463,7 +7465,8 @@
             "TestAnInterruptStopsATurnOnTheRunnersOwnHarness",
             "TestASessionOnTheRunnersOwnHarnessEndsOutOfCredits",
             "TestTheSessionProtocolDrivesTheRunnersOwnHarness",
-            "TestTheSessionProtocolSteersATurnOnTheRunnersOwnHarness"
+            "TestTheSessionProtocolSteersATurnOnTheRunnersOwnHarness",
+            "TestASessionTakesBackWhatABrokenReplyStreamed"
           ],
           "fuzz": [],
           "benchmarks": [],

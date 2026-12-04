@@ -46,8 +46,7 @@ var replays = []replay{
 	{name: "a refusal", play: refusals},
 	{name: "an answer the content filter ended", play: filteredAnswers},
 	{name: "an empty reply", play: emptyReplies},
-	{name: "a stream that breaks in the middle of a reply", play: brokenStreams,
-		defect: "the text and reasoning of a reply that broke off stay in the events, before those of the reply that replaced it"},
+	{name: "a stream that breaks in the middle of a reply", play: brokenStreams},
 	{name: "an overload reported in the middle of a reply", play: overloadedStreams},
 	{name: "a reply cut at its output limit", play: cutReplies},
 	{name: "a stream that holds what no API sends", play: garbledStreams},
@@ -374,25 +373,28 @@ func emptyReplies(t *testing.T) []string {
 	})
 }
 
-// brokenStreams is a connection that drops part way through a reply, and
-// the whole reply when the request is sent again. A reader of the events
-// puts the reply together once.
+// brokenStreams is a connection that closes half way through a reply's
+// text. The request is sent again, and the warning that says so takes back
+// what the broken reply streamed: a reader of the events holds the text and
+// the reasoning of the reply that replaced it, once.
 func brokenStreams(t *testing.T) []string {
 	const reasoning, answer = "Weighing what the file holds.", "The whole answer."
 	steps := func() []scriptedmodel.Step {
 		return []scriptedmodel.Step{
-			scriptedmodel.Drop("Half of an ans").WithReasoning(reasoning),
+			scriptedmodel.Drop("Half of an answer").WithReasoning(reasoning),
 			scriptedmodel.Text(answer).WithReasoning(reasoning),
 		}
 	}
 	return onEachAPI(t, retry(1, 0, 5, 0), steps, func(o outcome, wrong func(string, ...any)) {
 		o.played(o.code == harness.ExitAnswered && o.end().Text == answer && len(o.model.Requests()) == 2 && len(warnings(o.events, proto.WarnRetry)) == 1,
 			"the request was to be sent again once and answered")
-		if got := joined(o.events, proto.TypeText); got != answer {
-			wrong("the events' text reads %q, the reply %q", got, answer)
+		o.played(joined(o.events, proto.TypeText) == "Half of "+answer && joined(o.events, proto.TypeReasoning) == reasoning+reasoning,
+			"the broken reply was to stream its reasoning and half its text before the connection closed")
+		if got := read(o.events, proto.TypeText); got != answer {
+			wrong("a reader of the events holds the text %q, the reply %q", got, answer)
 		}
-		if got := joined(o.events, proto.TypeReasoning); got != reasoning {
-			wrong("the events' reasoning reads %q, the reply's %q", got, reasoning)
+		if got := read(o.events, proto.TypeReasoning); got != reasoning {
+			wrong("a reader of the events holds the reasoning %q, the reply's %q", got, reasoning)
 		}
 	})
 }
