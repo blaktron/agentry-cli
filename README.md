@@ -43,11 +43,51 @@ MCP server registers a client with the vendor or asks for your own, and
 `scripts/acceptance/`. The first two need no Docker; the third needs a Docker
 daemon and `ANTHROPIC_API_KEY`, and skips itself without them.
 
+### The scripted model
+
+`cmd/scripted-model` serves the Anthropic Messages API, Chat Completions, the
+OpenAI Responses API and the Gemini API for a check of a run's plumbing. A
+request whose system text or first user message carries
+`scripted-model:<name>` is answered from `<name>.yaml` in its scripts
+directory, one step for each model turn; the turn is counted from the
+request, so concurrent conversations never share a position. Every other
+request is passed through to the model server named by `-upstream` (Chat
+Completions, the Responses API and Anthropic Messages only), or refused without
+one. `-upstream` needs `-key-env`, so the endpoint never spends the upstream's
+key for a client that does not hold its own.
+
+```yaml
+# scripts/triage.yaml
+steps:
+  - tool_calls:
+      - name: write_report          # matched against the end of the offered tool names
+        arguments: {path: report.md, content: "fixed"}
+  - text: "Done."
+    hold: 90s                       # held, with a keep-alive delta every 20 s when streamed
+    usage: {input: 100, output: 10}
+then: "Finish now."                 # every turn past the last step
+```
+
+```bash
+go build -o bin/scripted-model ./cmd/scripted-model
+SCRIPTED_MODEL_KEY=… UPSTREAM_KEY=… bin/scripted-model -scripts ./scripts \
+  -key-env SCRIPTED_MODEL_KEY -upstream http://model-server:8000/v1 \
+  -upstream-model my-model -upstream-key-env UPSTREAM_KEY
+go test ./internal/scriptedservice/ ./cmd/scripted-model/
+```
+
+Keys are read from the environment variables the flags name. A passed-through
+request carries the upstream's key and only the headers that describe it, never
+the client's key, its query string or a redirect to another address. `-record-listen` (default `127.0.0.1:8081`)
+serves `GET /requests`, the recent requests with the script, turn, offered
+tool names and status of each, and no header or conversation text.
+
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `cmd/agentry` | The `agentry` command and its subcommands. |
+| `cmd/scripted-model` | A model endpoint for live checks that must not depend on a real model (below). It is not part of a release. |
 | `pkg/runner` | The runner: it compiles a run plan from a release's declared capabilities, drives the Docker engine, hosts the harness adapters and the MCP gateway, decodes input files, applies the operator policy and writes the receipt. |
 | `runnerimage` | The runner image: the in-container tools server, the socket filter, the network proxy, the decoders, the host link, the app link and the desktop link. |
 | `pkg/drafter`, `pkg/examiner`, `pkg/knowledge/creator`, `pkg/voice/writer`, `pkg/reportdesigner` | The built-in QuickAgents the binary embeds. |

@@ -287,14 +287,14 @@ func dropCacheControl(v any) any {
 // Message here so that a test reads them in the order sent.
 func parseResponsesRequest(req Request, body []byte) Request {
 	var wire struct {
-		Model           string            `json:"model"`
-		Stream          bool              `json:"stream"`
-		MaxOutputTokens int               `json:"max_output_tokens"`
-		Instructions    json.RawMessage   `json:"instructions"`
-		Input           []json.RawMessage `json:"input"`
-		Tools           json.RawMessage   `json:"tools"`
-		Store           *bool             `json:"store"`
-		Include         []string          `json:"include"`
+		Model           string          `json:"model"`
+		Stream          bool            `json:"stream"`
+		MaxOutputTokens int             `json:"max_output_tokens"`
+		Instructions    json.RawMessage `json:"instructions"`
+		Input           json.RawMessage `json:"input"`
+		Tools           json.RawMessage `json:"tools"`
+		Store           *bool           `json:"store"`
+		Include         []string        `json:"include"`
 	}
 	if json.Unmarshal(body, &wire) != nil {
 		return req
@@ -304,7 +304,19 @@ func parseResponsesRequest(req Request, body []byte) Request {
 	req.system, req.tools = wire.Instructions, wire.Tools
 	req.Tools = toolNames(wire.Tools)
 	_ = json.Unmarshal(wire.Instructions, &req.System)
-	for _, raw := range wire.Input {
+	// input is either one user message as a string or a list of items.
+	var text string
+	if json.Unmarshal(wire.Input, &text) == nil {
+		req.Messages = []Message{{Role: "user", Text: text, Raw: wire.Input}}
+		return req
+	}
+	var input []json.RawMessage
+	_ = json.Unmarshal(wire.Input, &input)
+	system := []string{}
+	if req.System != "" {
+		system = append(system, req.System)
+	}
+	for _, raw := range input {
 		var item struct {
 			Type      string          `json:"type"`
 			Role      string          `json:"role"`
@@ -336,9 +348,13 @@ func parseResponsesRequest(req Request, body []byte) Request {
 			}
 		default:
 			m.Role, m.Text = item.Role, blocksText(item.Content)
+			if m.Role == "system" || m.Role == "developer" {
+				system = append(system, m.Text)
+			}
 		}
 		req.Messages = append(req.Messages, m)
 	}
+	req.System = strings.Join(system, "\n")
 	return req
 }
 
