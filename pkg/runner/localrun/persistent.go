@@ -1212,6 +1212,7 @@ func (s Segment) Plan(ctx context.Context, logw io.Writer) (*SegmentPlan, error)
 		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
 		Web: s.Grants.Web != nil, Review: s.Grants.Review != nil,
 		WebUnreviewed: s.Grants.Web != nil && s.Grants.Web.Scan == toolsrv.WebScanUnreviewed,
+		Endpoint:      KeptEndpoint(s.Home, s.Policy, adapterName),
 	}
 	plan, planDir, err := EnsurePlan(in)
 	if err != nil {

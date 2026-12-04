@@ -1,9 +1,11 @@
 package adapter
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
+	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 )
 
 // ProfilesCheckedOn is the date the values in profileTable were read from
@@ -205,6 +207,25 @@ func (p *profile) answerLimit(window int64) int64 {
 		limit = min(limit, window/4)
 	}
 	return max(limit, 0)
+}
+
+// CheckExtraBody is the extra body the endpoint check sends a model of the
+// person's own: its chat template's switches, as a run on the Agentry
+// harness sends them, so the server is asked as a run asks it.
+func CheckExtraBody(m policy.Model) json.RawMessage {
+	if !m.OwnEndpoint() {
+		return nil
+	}
+	var out proto.Model
+	agentryHarnessModelSettings(&out, m, nil)
+	return out.ExtraBody
+}
+
+// ReplaysReasoning reports whether a run sends m's earlier reasoning back,
+// as its family needs.
+func ReplaysReasoning(m policy.Model) bool {
+	_, opts := modelSettings(m)
+	return opts.ReplayReasoning != nil && *opts.ReplayReasoning
 }
 
 // modelSettings is the model's sampling, answer cap and reasoning settings:

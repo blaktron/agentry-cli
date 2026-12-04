@@ -154,12 +154,39 @@ func TestChatBuildsTheRequest(t *testing.T) {
 	}
 }
 
+func TestChatSendsReasoningBackInTheMemberTheServerReads(t *testing.T) {
+	cases := map[string]string{
+		"":                  `"reasoning_content":"think"`,
+		"reasoning_content": `"reasoning_content":"think"`,
+		"reasoning":         `"reasoning":"think"`,
+		"thinking":          `"thinking":"think"`,
+		"reasoning_details": `"reasoning_details":[{"type":"reasoning.text","text":"think"}]`,
+	}
+	for field, want := range cases {
+		t.Run(field, func(t *testing.T) {
+			c, _, got := chatServer(t, 200, "text/event-stream", chunks(`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}`, `[DONE]`))
+			c.ReplayReasoning, c.ReasoningField = true, field
+			if _, err := c.Stream(context.Background(), Request{Messages: []Message{
+				{Role: User, Parts: []Part{{Kind: Text, Text: "task"}}},
+				{Role: Assistant, Parts: []Part{{Kind: Reasoning, Text: "think"}, {Kind: Text, Text: "x"}}},
+			}}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(*got), want) || strings.Count(string(*got), `"think"`) != 1 {
+				t.Errorf("want %s alone in: %s", want, *got)
+			}
+		})
+	}
+}
+
 func TestChatReadsAReply(t *testing.T) {
 	c, _, _ := chatServer(t, 200, "text/event-stream", chunks(
 		`{"model":"local-x-q8","choices":[{"delta":{"role":"assistant","content":""}}]}`,
 		`{"choices":[{"delta":{"reasoning_content":"a"}}]}`,
 		`{"choices":[{"delta":{"reasoning":"b"}}]}`,
 		`{"choices":[{"delta":{"reasoning_text":"c"}}]}`,
+		`{"choices":[{"delta":{"thinking":"d"}}]}`,
+		`{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"e"}]}}]}`,
 		`{"choices":[{"delta":{"content":"Rea"}}]}`,
 		`{"choices":[{"delta":{"content":"ding."}}]}`,
 		`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"fs_read","arguments":""}}]}}]}`,
@@ -175,7 +202,7 @@ func TestChatReadsAReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(deltas, " "); got != "reasoning:a reasoning:b reasoning:c text:Rea text:ding." {
+	if got := strings.Join(deltas, " "); got != "reasoning:a reasoning:b reasoning:c reasoning:d reasoning:e text:Rea text:ding." {
 		t.Errorf("deltas: %s", got)
 	}
 	if resp.Finish != FinishToolCalls || resp.Usage != (Usage{Input: 100, CacheRead: 900, Output: 44, CacheReported: true}) {
@@ -184,7 +211,7 @@ func TestChatReadsAReply(t *testing.T) {
 	if resp.Model != "local-x-q8" {
 		t.Errorf("the model that answered: %q", resp.Model)
 	}
-	if len(resp.Parts) != 4 || resp.Parts[0].Text != "abc" || resp.Parts[1].Text != "Reading." {
+	if len(resp.Parts) != 4 || resp.Parts[0].Text != "abcde" || resp.Parts[1].Text != "Reading." {
 		t.Fatalf("parts: %+v", resp.Parts)
 	}
 	if p := resp.Parts[2]; p.CallID != "call_a" || p.Name != "fs_read" || p.Arguments != `{"path":"a"}` {

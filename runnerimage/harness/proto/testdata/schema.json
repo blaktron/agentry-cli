@@ -62,6 +62,7 @@
         "input": "float64",
         "output": "float64"
       },
+      "reasoningField": "string, optional",
       "replayReasoning": "bool, optional",
       "sampling": {
         "minP": "float64, optional",

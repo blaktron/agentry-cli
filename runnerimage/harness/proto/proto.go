@@ -235,10 +235,18 @@ type Model struct {
 	// assistant message, for a model whose template expects it. Chat
 	// Completions only; the Anthropic API always takes its own back.
 	ReplayReasoning bool `json:"replayReasoning,omitempty"`
+	// ReasoningField is the member reasoning is sent back in, for a
+	// server that reads it from another than reasoning_content: one of
+	// ReasoningFields. Empty is reasoning_content. Chat Completions only.
+	ReasoningField string `json:"reasoningField,omitempty"`
 	// Prices is what the model's provider charges, when the runner knows.
 	// With it the harness reports what the conversation has cost.
 	Prices *Prices `json:"prices,omitempty"`
 }
+
+// ReasoningFields are the members a Chat Completions server may read earlier
+// reasoning from.
+var ReasoningFields = []string{"reasoning_content", "reasoning", "thinking", "reasoning_details"}
 
 // Prices is a model's prices in US dollars a million tokens.
 type Prices struct {
@@ -288,12 +296,15 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		switch {
 		case c.Model.KeyEnv == "":
 			return Config{}, fmt.Errorf("harness configuration: model.keyEnv is empty")
-		case c.Model.Sampling != nil || len(c.Model.ExtraBody) > 0 || c.Model.ReplayReasoning:
-			return Config{}, fmt.Errorf("harness configuration: model.sampling, model.extraBody and model.replayReasoning are for model.api %q", APIChat)
+		case c.Model.Sampling != nil || len(c.Model.ExtraBody) > 0 || c.Model.ReplayReasoning || c.Model.ReasoningField != "":
+			return Config{}, fmt.Errorf("harness configuration: model.sampling, model.extraBody, model.replayReasoning and model.reasoningField are for model.api %q", APIChat)
 		}
 	case APIChat:
 		if c.Model.BaseURL == "" {
 			return Config{}, fmt.Errorf("harness configuration: model.baseUrl is empty, and model.api %q has no address of its own", APIChat)
+		}
+		if f := c.Model.ReasoningField; f != "" && !slices.Contains(ReasoningFields, f) {
+			return Config{}, fmt.Errorf("harness configuration: model.reasoningField %q is not one of %s", f, strings.Join(ReasoningFields, ", "))
 		}
 		if len(c.Model.ExtraBody) > 0 {
 			var obj map[string]json.RawMessage

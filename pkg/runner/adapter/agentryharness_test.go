@@ -694,11 +694,18 @@ func TestAgentryHarnessProviderGoldens(t *testing.T) {
 		"poe":         {Provider: policy.ProviderPoe, Name: "fixture-model", APIKeyEnv: "POE_API_KEY"},
 		"vultr":       {Provider: policy.ProviderVultr, Name: "fixture-model", APIKeyEnv: "VULTR_INFERENCE_API_KEY"},
 		"agentry":     {Provider: policy.ProviderAgentry, Name: "fixture-model", BaseURL: "https://registry.example/api/v1/x/inference/v1"},
+		// A server of the person's own that the endpoint check found
+		// reads reasoning back from another member, sends one call a
+		// reply, and cuts an answer with no limit short.
+		"custom-checked": {Provider: "custom", Name: "Kimi-K2.6", BaseURL: "http://agentry-host.internal:1234/v1", APIKeyEnv: "FIXTURE_API_KEY", ContextWindow: 65536},
+	}
+	found := map[string]*spec.EndpointSpec{
+		"custom-checked": {ReplayField: "reasoning", OneCallAReply: true, DefaultOutputLimit: 512},
 	}
 	for name, m := range cases {
 		t.Run(name, func(t *testing.T) {
 			in := agentryHarnessInput()
-			in.Model = m
+			in.Model, in.Endpoint = m, found[name]
 			r, err := (&agentryHarnessAdapter{}).Compile(in)
 			if err != nil {
 				t.Fatal(err)
@@ -726,6 +733,64 @@ func TestAgentryHarnessProviderGoldens(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAServersFindingsChangeOnlyWhatTheyName holds each finding of the
+// endpoint check to the one setting it moves, and to none on a hosted model.
+func TestAServersFindingsChangeOnlyWhatTheyName(t *testing.T) {
+	own := policy.Model{Provider: "custom", Name: "Kimi-K2.6", BaseURL: "http://agentry-host.internal:1234/v1", APIKeyEnv: "FIXTURE_API_KEY", ContextWindow: 65536}
+	compile := func(m policy.Model, found *spec.EndpointSpec) proto.Model {
+		t.Helper()
+		in := agentryHarnessInput()
+		in.Model, in.Endpoint = m, found
+		r, err := (&agentryHarnessAdapter{}).Compile(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := proto.DecodeConfig(bytes.NewReader(r.Files["harness.json"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Model
+	}
+	bare := compile(own, nil)
+	if bare.ReasoningField != "" || bare.MaxOutputTokens != 0 || len(bare.ExtraBody) != 0 || !bare.ReplayReasoning {
+		t.Fatalf("with nothing found: %+v", bare)
+	}
+	if got := compile(own, &spec.EndpointSpec{ReplayField: "thinking"}); got.ReasoningField != "thinking" || got.MaxOutputTokens != 0 || len(got.ExtraBody) != 0 {
+		t.Errorf("a member read back: %+v", got)
+	}
+	if got := compile(own, &spec.EndpointSpec{ReplayField: "reasoning_content"}); got.ReasoningField != "" {
+		t.Errorf("the usual member is named: %+v", got)
+	}
+	noReplay := own
+	noReplay.Name = "gpt-oss-120b"
+	if got := compile(noReplay, &spec.EndpointSpec{ReplayField: "thinking"}); got.ReasoningField != "" {
+		t.Errorf("a member named for a model whose reasoning is not sent back: %+v", got)
+	}
+	if got := compile(own, &spec.EndpointSpec{OneCallAReply: true}); !jsonEqual(got.ExtraBody, `{"parallel_tool_calls":false}`) {
+		t.Errorf("one call a reply: %s", got.ExtraBody)
+	}
+	if got := compile(own, &spec.EndpointSpec{DefaultOutputLimit: 512}); got.MaxOutputTokens != 16384 {
+		t.Errorf("a short default limit: %d", got.MaxOutputTokens)
+	}
+	if got := compile(own, &spec.EndpointSpec{DefaultOutputLimit: 20000}); got.MaxOutputTokens != 0 {
+		t.Errorf("a default limit past the usual cap: %d", got.MaxOutputTokens)
+	}
+	set := own
+	set.MaxOutputTokens = 2000
+	if got := compile(set, &spec.EndpointSpec{DefaultOutputLimit: 512}); got.MaxOutputTokens != 2000 {
+		t.Errorf("the person's own limit: %d", got.MaxOutputTokens)
+	}
+	hosted := policy.Model{Provider: policy.ProviderOpenRouter, Name: "fixture/model", APIKeyEnv: "OPENROUTER_API_KEY"}
+	if got, want := compile(hosted, &spec.EndpointSpec{ReplayField: "thinking", OneCallAReply: true, DefaultOutputLimit: 512}), compile(hosted, nil); !reflect.DeepEqual(got, want) {
+		t.Errorf("a hosted model follows findings: %+v", got)
+	}
+}
+
+func jsonEqual(got json.RawMessage, want string) bool {
+	var a, b any
+	return json.Unmarshal(got, &a) == nil && json.Unmarshal([]byte(want), &b) == nil && reflect.DeepEqual(a, b)
 }
 
 // The harness's limit for one tool call is past the longest limit a tool of

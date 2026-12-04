@@ -77,6 +77,9 @@ type Inputs struct {
 	// it is not the policy file's: the endpoint URL a run asked, for a model
 	// whose policy records no window. Empty for the policy's own (or none).
 	ContextWindowSource string
+	// Endpoint is what the endpoint check found the model's server does,
+	// for a harness that follows it; nil for none.
+	Endpoint *spec.EndpointSpec
 	// AdapterName selects the harness adapter ("" = default).
 	AdapterName string
 	// RunnerImage is the local runner image tag.
@@ -603,6 +606,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		UnchangedTools: unchangedTools(caps),
 		BrowserTools:   browserTools(caps),
 		Persistent:     mode == manifest.ModePersistent,
+		Endpoint:       in.Endpoint,
 	}
 	res, err := ad.Compile(harnessIn)
 	// A harness in a container is given a model endpoint on this computer's
@@ -688,6 +692,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 			ImagePin:      imagePin(adapterName, res.Agent.Image, harnessImage),
 			ModelSignIn:   res.ModelSignIn,
 			ContextWindow: spec.ContextWindowOf(in.Policy.Model.ContextWindow, in.ContextWindowSource),
+			Endpoint:      in.Endpoint,
 		},
 		Proxy: spec.ProxySpec{
 			Image:     in.RunnerImage,

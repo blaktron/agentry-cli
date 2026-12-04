@@ -58,6 +58,12 @@ type Step struct {
 	stop      string // the reason the server gives for ending the answer, when it is one of its own
 	garbled   bool   // the stream also holds what no API sends
 	noCallIDs bool   // the calls carry no id
+	// reasoningField is the Chat Completions member the reasoning is
+	// sent in, reasoning_content when it is empty.
+	reasoningField string
+	// callsAsText writes Chat Completions calls into the reply's text, as
+	// a server does whose tool-call parsing is off.
+	callsAsText bool
 
 	// An HTTP answer.
 	status      int

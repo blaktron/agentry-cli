@@ -66,6 +66,9 @@ type Input struct {
 	// the conversation on the session store, where the agent's next
 	// segment continues it. Mode is then interactive.
 	Persistent bool
+	// Endpoint is what the endpoint check found the model's server does,
+	// for the adapters that follow it; nil for none.
+	Endpoint *spec.EndpointSpec
 }
 
 // Result is what an adapter compiles.

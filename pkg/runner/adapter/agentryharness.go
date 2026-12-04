@@ -237,7 +237,7 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 			model.MaxOutputTokens = agentryHarnessMaxOutput
 		}
 	} else {
-		agentryHarnessModelSettings(&model, in.Model)
+		agentryHarnessModelSettings(&model, in.Model, in.Endpoint)
 	}
 	cfg := proto.Config{
 		Version:    proto.Version,
@@ -355,9 +355,16 @@ func AgentryHarnessReaches(m policy.Model) error {
 
 // agentryHarnessModelSettings fills a Chat Completions model's sampling,
 // answer limit and reasoning settings from the model family's profile and
-// the policy's own keys, the same ones every container harness is given.
-func agentryHarnessModelSettings(out *proto.Model, m policy.Model) {
+// the policy's own keys, the same ones every container harness is given,
+// and then from what the endpoint check found a server of the person's own
+// does: reasoning sent back in the member it reads, calls asked for one at
+// a time where it sends one a reply, and an explicit answer limit where its
+// own would cut an answer short.
+func agentryHarnessModelSettings(out *proto.Model, m policy.Model, found *spec.EndpointSpec) {
 	sampling, opts := modelSettings(m)
+	if !m.OwnEndpoint() {
+		found = nil
+	}
 	if sampling.MaxTokens > 0 {
 		out.MaxOutputTokens = int(sampling.MaxTokens)
 	}
@@ -371,6 +378,7 @@ func agentryHarnessModelSettings(out *proto.Model, m policy.Model) {
 	if opts.ReplayReasoning != nil {
 		out.ReplayReasoning = *opts.ReplayReasoning
 	}
+	extra := map[string]any{}
 	if opts.ExtraBody != nil && opts.ExtraBody.ChatTemplateKwargs != nil {
 		k := opts.ExtraBody.ChatTemplateKwargs
 		kwargs := map[string]bool{}
@@ -381,10 +389,26 @@ func agentryHarnessModelSettings(out *proto.Model, m policy.Model) {
 			kwargs["preserve_thinking"] = *k.PreserveThinking
 		}
 		if len(kwargs) > 0 {
-			// Map keys are written in order, so the bytes are the same
-			// for the same settings.
-			out.ExtraBody, _ = json.Marshal(map[string]any{"chat_template_kwargs": kwargs})
+			extra["chat_template_kwargs"] = kwargs
 		}
+	}
+	if found != nil {
+		if out.ReplayReasoning && found.ReplayField != "" && found.ReplayField != "reasoning_content" {
+			out.ReasoningField = found.ReplayField
+		}
+		if found.OneCallAReply {
+			extra["parallel_tool_calls"] = false
+		}
+		// The answer limit a run would have without the server's own: the
+		// usual cap, held to a quarter of the window.
+		if limit := (&profile{answerCap: defaultAnswerCap}).answerLimit(m.ContextWindow); out.MaxOutputTokens == 0 && found.DefaultOutputLimit > 0 && limit > found.DefaultOutputLimit {
+			out.MaxOutputTokens = int(limit)
+		}
+	}
+	if len(extra) > 0 {
+		// Map keys are written in order, so the bytes are the same for the
+		// same settings.
+		out.ExtraBody, _ = json.Marshal(extra)
 	}
 }
 

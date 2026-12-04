@@ -52,6 +52,7 @@ func TestAChatCompletionsConfiguration(t *testing.T) {
 		Sampling:        &Sampling{Temperature: &temp, TopK: &topK},
 		ExtraBody:       json.RawMessage(`{"chat_template_kwargs":{"enable_thinking":true}}`),
 		ReplayReasoning: true,
+		ReasoningField:  "reasoning",
 	}
 	raw, err := want.Encode()
 	if err != nil {
@@ -61,7 +62,7 @@ func TestAChatCompletionsConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a keyless Chat Completions model was refused: %v", err)
 	}
-	if got.Model.KeyEnv != "" || *got.Model.Sampling.Temperature != 0.6 || *got.Model.Sampling.TopK != 20 || !got.Model.ReplayReasoning {
+	if got.Model.KeyEnv != "" || *got.Model.Sampling.Temperature != 0.6 || *got.Model.Sampling.TopK != 20 || !got.Model.ReplayReasoning || got.Model.ReasoningField != "reasoning" {
 		t.Errorf("model: %+v", got.Model)
 	}
 	var extra map[string]any
@@ -126,6 +127,13 @@ func TestDecodeConfigRefuses(t *testing.T) {
 		"an extra body that is not an object": edit(func(m map[string]any) {
 			mm := m["model"].(map[string]any)
 			mm["api"], mm["baseUrl"], mm["extraBody"] = APIChat, "http://host/v1", []int{1}
+		}),
+		"a reasoning member for the Anthropic API": edit(func(m map[string]any) {
+			m["model"].(map[string]any)["reasoningField"] = "reasoning"
+		}),
+		"a reasoning member no server reads": edit(func(m map[string]any) {
+			mm := m["model"].(map[string]any)
+			mm["api"], mm["baseUrl"], mm["reasoningField"] = APIChat, "http://host/v1", "thoughts"
 		}),
 		"no output limit":           edit(func(m map[string]any) { m["model"].(map[string]any)["maxOutputTokens"] = 0 }),
 		"no gateway address":        edit(func(m map[string]any) { m["gateway"].(map[string]any)["url"] = "" }),

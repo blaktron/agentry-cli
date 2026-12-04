@@ -60,6 +60,39 @@ func (s Step) Garbled() Step { s.garbled = true; return s }
 // 500 and fails the test.
 func (s Step) WithoutCallIDs() Step { s.noCallIDs = true; return s }
 
+// ReasoningIn sends a Chat Completions reply's reasoning in the member
+// field, as servers name it differently: reasoning_content, reasoning,
+// thinking, or reasoning_details (a list of reasoning.text items). The other
+// APIs have one place for reasoning and ignore it.
+func (s Step) ReasoningIn(field string) Step { s.reasoningField = field; return s }
+
+// CallsAsText writes a Chat Completions reply's calls into its text, each as
+// <tool_call>{"name":…,"arguments":…}</tool_call>, and sends no
+// tool_calls, as a server does whose tool-call parsing is off. The reply
+// ends as text does.
+func (s Step) CallsAsText() Step { s.callsAsText = true; return s }
+
+// Recall is a Chat Completions server whose chat template reads an earlier
+// reply's reasoning from the member field alone: the reply is the text of
+// the reasoning the conversation's last assistant message carried there.
+// Reasoning sent in any other member is dropped, as a template drops what it
+// does not read, and the reply then says it does not know.
+func Recall(field string) Step {
+	return Chosen(func(r Request) Step {
+		for i := len(r.Messages) - 1; i >= 0; i-- {
+			m := r.Messages[i]
+			if m.Role != "assistant" {
+				continue
+			}
+			if m.ReasoningField == field && m.Reasoning != "" {
+				return Text(m.Reasoning)
+			}
+			break
+		}
+		return Text("I do not know.")
+	})
+}
+
 // broken says the script breaks the reply's stream off part way.
 func (s Step) broken() bool {
 	return s.kind == kindStall || s.kind == kindDrop || s.kind == kindOverload

@@ -1091,6 +1091,23 @@ type HarnessSpec struct {
 	// ContextWindow is the model's context window the plan was compiled for,
 	// and where it came from; nil when the plan was compiled without one.
 	ContextWindow *ContextWindowSpec `json:"contextWindow,omitempty"`
+	// Endpoint is what the endpoint check found the model's server does,
+	// where the harness's configuration follows it; nil when nothing was
+	// found that changes it.
+	Endpoint *EndpointSpec `json:"endpoint,omitempty"`
+}
+
+// EndpointSpec is what the endpoint check found a model server of the
+// person's own does, as far as a harness's configuration follows it.
+type EndpointSpec struct {
+	// ReplayField is the member the server reads earlier reasoning back
+	// from, when it is not reasoning_content.
+	ReplayField string `json:"replayField,omitempty"`
+	// OneCallAReply: asked for two calls in one reply, the server sent one.
+	OneCallAReply bool `json:"oneCallAReply,omitempty"`
+	// DefaultOutputLimit is where the server ended an answer sent with no
+	// limit, in tokens, when it ended one soon enough to cut a run's.
+	DefaultOutputLimit int64 `json:"defaultOutputLimit,omitempty"`
 }
 
 // SavedModelRef names a saved model: its id, which never changes, and the

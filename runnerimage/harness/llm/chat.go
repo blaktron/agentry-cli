@@ -35,8 +35,12 @@ type Chat struct {
 	// and a null one leaves it out, for a server that refuses it.
 	ExtraBody json.RawMessage
 	// ReplayReasoning sends earlier reasoning back with each assistant
-	// message, as reasoning_content.
+	// message, in ReasoningField.
 	ReplayReasoning bool
+	// ReasoningField is the member reasoning is sent back in: reasoning,
+	// thinking, reasoning_details (a list of reasoning.text items), or
+	// reasoning_content when it is empty.
+	ReasoningField string
 }
 
 type (
@@ -62,8 +66,16 @@ type (
 		// Content is a string, a list of parts, or null.
 		Content          any         `json:"content"`
 		ReasoningContent string      `json:"reasoning_content,omitempty"`
+		Reasoning        string      `json:"reasoning,omitempty"`
+		Thinking         string      `json:"thinking,omitempty"`
+		ReasoningDetails []cDetail   `json:"reasoning_details,omitempty"`
 		ToolCalls        []cToolCall `json:"tool_calls,omitempty"`
 		ToolCallID       string      `json:"tool_call_id,omitempty"`
+	}
+	// cDetail is one item of a reasoning_details list.
+	cDetail struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
 	}
 	cToolDef struct {
 		Type     string `json:"type"`
@@ -178,8 +190,17 @@ func (c *Chat) messages(m Message) []cMessage {
 		if text.Len() > 0 || len(out.ToolCalls) == 0 {
 			out.Content = text.String()
 		}
-		if c.ReplayReasoning {
-			out.ReasoningContent = reasoning.String()
+		if r := reasoning.String(); c.ReplayReasoning && r != "" {
+			switch c.ReasoningField {
+			case "reasoning":
+				out.Reasoning = r
+			case "thinking":
+				out.Thinking = r
+			case "reasoning_details":
+				out.ReasoningDetails = []cDetail{{Type: "reasoning.text", Text: r}}
+			default:
+				out.ReasoningContent = r
+			}
 		}
 		return []cMessage{out}
 	}
@@ -324,7 +345,7 @@ func chatClass(status int, code, message string) Class {
 }
 
 // A chunk of the reply, as far as the client reads it. Reasoning arrives
-// under one of three names, depending on the server.
+// under one of several names, depending on the server.
 type cChunk struct {
 	Model   string `json:"model"`
 	Choices []struct {
@@ -336,7 +357,11 @@ type cChunk struct {
 			ReasoningContent string `json:"reasoning_content"`
 			Reasoning        string `json:"reasoning"`
 			ReasoningText    string `json:"reasoning_text"`
-			ToolCalls        []struct {
+			Thinking         string `json:"thinking"`
+			ReasoningDetails []struct {
+				Text string `json:"text"`
+			} `json:"reasoning_details"`
+			ToolCalls []struct {
 				Index    *int   `json:"index"`
 				ID       string `json:"id"`
 				Function struct {
@@ -434,7 +459,10 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 		}
 		for _, choice := range ch.Choices {
 			d := choice.Delta
-			emit(Reasoning, d.ReasoningContent+d.Reasoning+d.ReasoningText)
+			emit(Reasoning, d.ReasoningContent+d.Reasoning+d.ReasoningText+d.Thinking)
+			for _, rd := range d.ReasoningDetails {
+				emit(Reasoning, rd.Text)
+			}
 			split.write(d.Content)
 			refusal.WriteString(d.Refusal)
 			for _, tc := range d.ToolCalls {
