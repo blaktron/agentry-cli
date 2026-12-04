@@ -4,6 +4,8 @@ package llm
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -174,4 +176,13 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("model request failed (%s, HTTP %d): %s", e.Class, e.Status, e.Message)
 	}
 	return fmt.Sprintf("model request failed (%s): %s", e.Class, e.Message)
+}
+
+// newCallID is an id for a call the server gave none. It goes back to the
+// server with every later request of the conversation, where it has to name
+// this call and no other, so it must not repeat.
+func newCallID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "call_" + hex.EncodeToString(b[:])
 }

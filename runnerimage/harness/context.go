@@ -577,14 +577,8 @@ func (h *Harness) coldClear() error {
 	for _, t := range cfg.BrowserTools {
 		browser[t] = true
 	}
-	gone := map[string]bool{}
-	for _, e := range entries {
-		if e.Kind == convo.KindClear {
-			for _, c := range e.Cleared {
-				gone[c.CallID] = true
-			}
-		}
-	}
+	// gone holds the result entries a clear has replaced already.
+	gone := convo.Placeholders(entries)
 	// Newest first, counting the prompts passed on the way back: a result
 	// with one prompt after it belongs to the turn before the current one,
 	// which that prompt opened.
@@ -595,7 +589,8 @@ func (h *Harness) coldClear() error {
 		if e.Kind == convo.KindUser && e.Note == "" {
 			prompts++
 		}
-		if e.Kind != convo.KindResult || e.Result == nil || gone[e.CallID] {
+		_, done := gone[i]
+		if e.Kind != convo.KindResult || e.Result == nil || done {
 			continue
 		}
 		r := e.Result
@@ -612,7 +607,7 @@ func (h *Harness) coldClear() error {
 		if !old || ((small || len(r.Text) <= len(text)) && len(r.Images) == 0) {
 			continue
 		}
-		cleared = append(cleared, convo.Cleared{CallID: e.CallID, Text: text})
+		cleared = append(cleared, convo.Cleared{CallID: e.CallID, Text: text, Entry: i})
 	}
 	if len(cleared) == 0 {
 		return nil

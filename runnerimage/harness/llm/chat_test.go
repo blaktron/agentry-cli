@@ -212,6 +212,19 @@ func TestChatReadsWhatServersDoDifferently(t *testing.T) {
 	if resp.Usage != (Usage{Input: 7, Output: 3}) {
 		t.Errorf("usage in the last choice's chunk: %+v", resp.Usage)
 	}
+	// The ids the client makes up go back with every later request, so
+	// those of a second reply are none of the first's.
+	again, err := c.Stream(context.Background(), Request{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := map[string]bool{}
+	for _, p := range append(resp.Parts, again.Parts...) {
+		made[p.CallID] = true
+	}
+	if len(again.Parts) != 2 || len(made) != 4 {
+		t.Errorf("ids made up for two replies of two calls: %v", made)
+	}
 
 	// Reasoning left in the answer between think tags, cut across chunks.
 	c, _, _ = chatServer(t, 200, "text/event-stream", chunks(

@@ -469,12 +469,14 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 	if text.Len() > 0 {
 		resp.Parts = append(resp.Parts, Part{Kind: Text, Text: text.String()})
 	}
-	for i, cl := range calls {
+	for _, cl := range calls {
 		id := cl.id
 		if id == "" {
 			// A server that gives a call no id still needs its result
-			// matched to it.
-			id = fmt.Sprintf("call_%d", i+1)
+			// matched to it, and the id is sent back with every later
+			// request: one made from the call's place in its reply would
+			// name a call of every reply.
+			id = newCallID()
 		}
 		args := cl.args.String()
 		if strings.TrimSpace(args) == "" {
