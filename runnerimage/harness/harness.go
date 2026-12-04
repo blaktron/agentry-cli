@@ -916,7 +916,8 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 	}
 	sent := h.Now()
 	res, err := h.src.CallTool(waited, c.Name, args)
-	timedOut := waited.Err() != nil
+	// An answer the gateway gave as the limit passed is its answer still.
+	timedOut := errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(waited), errCallTimeout)
 	release()
 	took := max(h.Now().Sub(sent), 0)
 	if err != nil {

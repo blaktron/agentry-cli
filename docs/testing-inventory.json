@@ -12179,6 +12179,17 @@
       "disposition": "retain",
       "files": [
         {
+          "path": "runnerimage/harness/calllimit_test.go",
+          "tests": [
+            "TestACallPastItsLimitIsAnsweredAsTimedOut",
+            "TestAnErrorGivenAsTheLimitPassesIsStillTheGatewaysError"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/harness/longrun_test.go",
           "tests": [
             "TestScrubTextReplacesEachSecretShapeAndNothingElse",
@@ -12243,7 +12254,8 @@
             "TestASharedFolderLinkIsNotFollowedOut",
             "TestTwoHostsAreNamedByTheirQuestions",
             "TestAskpassPrintsOnlyAHostsPasswordOrPassphrase",
-            "TestTheScrubMasksEverySpelling"
+            "TestTheScrubMasksEverySpelling",
+            "TestATransferIsGivenNoLongerThanTheLongestCommand"
           ],
           "fuzz": [],
           "benchmarks": [],

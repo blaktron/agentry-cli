@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -160,11 +161,16 @@ func (c *Client) CallTool(ctx context.Context, name string, arguments json.RawMe
 	if len(bytes.TrimSpace(arguments)) == 0 {
 		arguments = json.RawMessage(`{}`)
 	}
+	// A call whose wait is over before it is sent is not sent.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	params := map[string]any{"name": name, "arguments": arguments}
 	var res Result
 	id, err := c.call(ctx, "tools/call", params, &res)
 	if err != nil {
-		if ctx.Err() != nil {
+		// An answer that says the call failed needs no cancel.
+		if ended := ctx.Err(); ended != nil && errors.Is(err, ended) {
 			c.cancel(ctx, id)
 		}
 		return nil, err

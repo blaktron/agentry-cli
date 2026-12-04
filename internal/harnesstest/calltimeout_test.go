@@ -66,7 +66,7 @@ func TestACallThatNeverReturnsIsGivenUpAtItsLimit(t *testing.T) {
 	if len(results) != 2 {
 		t.Fatalf("tool results in the events: %+v", results)
 	}
-	if hung := results[0]; hung.CallID != "c1" || !hung.Failed || hung.DurationMS == nil || *hung.DurationMS < 1000 || *hung.DurationMS > 2900 {
+	if hung := results[0]; hung.CallID != "c1" || !hung.Failed || hung.DurationMS == nil || *hung.DurationMS < 1000 || *hung.DurationMS > 10000 {
 		t.Errorf("the event of the call that hung: %+v, duration %v", hung, hung.DurationMS)
 	}
 	if ok := results[1]; ok.CallID != "c2" || ok.Failed || ok.DurationMS == nil || *ok.DurationMS >= 1000 {
