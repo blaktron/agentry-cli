@@ -424,12 +424,21 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	if ev := one(`{"v":2,"seq":8,"type":"turn_end","reason":"stop_reason"}`); ev.Kind != EventError || !strings.Contains(ev.Text, "gave no reason") {
 		t.Errorf("an ending the server gave no reason for: %+v", ev)
 	}
+	// So is a turn in which the model's reply held nothing twice in a row.
+	// It ends the run: nothing in its words is a failure to wait out.
+	ev = one(`{"v":2,"seq":8,"type":"turn_end","reason":"empty"}`)
+	if _, passing := TransientModelFailure(ev.Text); ev.Kind != EventError || !strings.Contains(ev.Text, "the model returned nothing") || passing || AtCapacity(ev.Text) {
+		t.Errorf("a turn of empty replies: %+v", ev)
+	}
 	for _, line := range []string{
 		`{"v":1,"seq":1,"type":"ready","tools":["fs_read"]}`,
 		`{"v":1,"seq":9,"type":"turn_end","reason":"answered","text":"Hello"}`,
 		// A refused turn's failure is its error event, said once.
 		`{"v":2,"seq":9,"type":"turn_end","reason":"refused"}`,
 		`{"v":2,"seq":9,"type":"warning","code":"stop_reason","stopReason":"pause_turn","text":"The model's server ended a reply"}`,
+		// An empty reply the model was asked again after is no empty
+		// answer of the run's.
+		`{"v":2,"seq":9,"type":"warning","code":"empty_reply","count":1,"text":"A reply of the model held no text and no tool call"}`,
 		`{"v":1,"seq":9,"type":"warning","code":"something"}`,
 		`{"v":1,"seq":9,"type":"usage"}`,
 		`{"v":2,"seq":9,"type":"a type of a later version"}`,

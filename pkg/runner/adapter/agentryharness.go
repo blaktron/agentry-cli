@@ -448,6 +448,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventError, Text: "the harness reached its limit of model requests for one turn", Raw: raw}}
 		case proto.EndStopReason:
 			return []Event{{Kind: EventError, Text: agentryHarnessStopReasonText(ev), Raw: raw}}
+		case proto.EndEmpty:
+			return []Event{{Kind: EventError, Text: agentryHarnessEmptyText, Raw: raw}}
 		}
 	}
 	return []Event{{Kind: EventOther, Raw: raw}}
@@ -500,6 +502,10 @@ func agentryHarnessErrorText(ev proto.Event) string {
 	}
 	return text
 }
+
+// agentryHarnessEmptyText is the failure of a turn in which the model's
+// reply held nothing, and held nothing again when the model was asked again.
+const agentryHarnessEmptyText = "the model returned nothing: its reply held no text and no tool call, and neither did its reply when it was asked again"
 
 // agentryHarnessStopReasonText is the failure of a turn that ended because
 // the model's server ended a reply for a reason the harness does not know.

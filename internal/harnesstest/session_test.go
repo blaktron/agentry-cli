@@ -833,3 +833,35 @@ func TestAConversationCarriedOnUnderAnotherFrameLeavesItsOldReasoningBehind(t *t
 		})
 	}
 }
+
+func TestATurnStoppedBeforeAnyWordIsNotAskedForAgain(t *testing.T) {
+	model := scriptedmodel.New(t,
+		scriptedmodel.Stall(""),
+		scriptedmodel.Text("Carrying on."),
+	)
+	g := newGateway(t, "fs_read")
+	s := serve(t, model, g, t.TempDir(), nil)
+	s.open("chat-1")
+	s.send(proto.Command{Type: proto.CmdPrompt, Text: "Write the report."})
+	for deadline := time.Now().Add(10 * time.Second); len(model.Requests()) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the turn's request was not sent")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.send(proto.Command{Type: proto.CmdInterrupt})
+	end, passed := s.until(proto.TypeTurnEnd)
+	if end.Reason != proto.EndInterrupted || end.Text != "" {
+		t.Fatalf("the turn's end: %+v", end)
+	}
+	if w := warnings(passed, proto.WarnEmptyReply); len(w) != 0 || len(model.Requests()) != 1 {
+		t.Errorf("a stopped turn was asked for again: %d request(s), warnings %+v", len(model.Requests()), w)
+	}
+	// The next turn is the person's, with no note of an empty reply.
+	s.turn("Go on.")
+	for _, m := range model.Requests()[1].Messages {
+		if strings.Contains(m.Text, "no text and no tool call") {
+			t.Errorf("the next turn's request holds the note for an empty reply: %q", m.Text)
+		}
+	}
+}

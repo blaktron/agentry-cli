@@ -83,6 +83,9 @@ const (
 	NoteSteer = "steer"
 	// NoteStopped is the runtime's message after a turn the runner stopped.
 	NoteStopped = "stopped"
+	// NoteEmpty is the runtime's message after a reply that held no text
+	// and no call.
+	NoteEmpty = "empty"
 )
 
 // Entry is one line of the file. Kind says which fields are set.

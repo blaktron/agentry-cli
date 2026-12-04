@@ -377,10 +377,11 @@ func TestAHarnessThatExitsWithItsStdinUnreadEndsTheRun(t *testing.T) {
 	}
 }
 
-// A turn the model's provider refused, or ended for a reason the harness
-// does not know, fails the run, and says which. The harness is not started
-// again for it, whatever the provider's words were.
-func TestATurnTheProviderEndedFailsTheRunAndSaysWhy(t *testing.T) {
+// A turn the model's provider refused or ended for a reason the harness
+// does not know, and one in which the model's replies held nothing, fails
+// the run and says which. The harness is not started again for it, whatever
+// the provider's words were.
+func TestATurnThatEndedWithNoAnswerFailsTheRunAndSaysWhy(t *testing.T) {
 	for name, tc := range map[string]struct {
 		script func(h *gatedIO)
 		want   string
@@ -395,6 +396,13 @@ func TestATurnTheProviderEndedFailsTheRunAndSaysWhy(t *testing.T) {
 			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: "pause_turn", Text: "The model's server ended a reply"})
 			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: "pause_turn", Text: "Half an answer"})
 		}, `the model's server ended its reply for a reason the harness does not know ("pause_turn")`},
+		"replies that held nothing": {func(h *gatedIO) {
+			h.answer("")
+			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 1})
+			h.answer("")
+			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 2})
+			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndEmpty})
+		}, "the model returned nothing"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := &gatedHarness{script: func(h *gatedIO) int {

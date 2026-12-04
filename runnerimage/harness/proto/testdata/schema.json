@@ -153,6 +153,7 @@
       "compaction",
       "compaction_failed",
       "retry",
+      "empty_reply",
       "stop_reason",
       "command_refused"
     ],
@@ -164,6 +165,7 @@
       "loop",
       "interrupted",
       "refused",
+      "empty",
       "stop_reason"
     ],
     "event.type": [
