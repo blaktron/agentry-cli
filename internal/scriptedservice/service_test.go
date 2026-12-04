@@ -3,7 +3,9 @@ package scriptedservice
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -101,7 +103,7 @@ type completion struct {
 
 func decode(t *testing.T, resp *http.Response) completion {
 	t.Helper()
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status %d: %s", resp.StatusCode, b)
@@ -142,14 +144,14 @@ func TestAMarkedConversationIsAnsweredTurnByTurnWhateverElseIsInFlight(t *testin
 	}
 }
 
-func TestTheMarkerInTheSystemTextSelectsAScriptOnEveryAPI(t *testing.T) {
+func TestAnAnthropicRequestMarkedInItsSystemTextIsScripted(t *testing.T) {
 	srv, _ := newService(t, Config{})
 	body := `{"model":"m","max_tokens":100,"system":"You are a test. scripted-model:triage","messages":[{"role":"user","content":"go"}],"tools":[{"name":"write_report","input_schema":{"type":"object"}}]}`
 	resp, err := http.Post(srv.URL+"/v1/messages", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 || !strings.Contains(string(b), `"type":"tool_use"`) || !strings.Contains(string(b), `"name":"write_report"`) {
 		t.Fatalf("an Anthropic request marked in its system text was not scripted: %d %s", resp.StatusCode, b)
@@ -179,7 +181,7 @@ func TestARequestWithoutAMarkerIsPassedThroughEvenWhenItLooksLikeABuiltIn(t *tes
 
 	resp := post(t, srv.URL, "client-key", chat("# The Drafter\nYou draft QuickAgents.", "a description with no marker", 0, false))
 	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("X-Upstream") != "yes" || string(b) != `{"error":{"message":"busy"}}` {
 		t.Fatalf("the upstream's answer did not come back as it was: %d %v %s", resp.StatusCode, resp.Header, b)
 	}
@@ -207,7 +209,7 @@ func TestAPassedThroughStreamArrivesChunkByChunk(t *testing.T) {
 	srv, _ := newService(t, Config{Upstream: &Upstream{BaseURL: up.URL + "/v1", APIs: []scriptedmodel.API{scriptedmodel.ChatCompletions}}})
 
 	resp := post(t, srv.URL, "", chat("", "no marker", 0, true))
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	line := make(chan string, 1)
 	go func() {
 		l, _ := bufio.NewReader(resp.Body).ReadString('\n')
@@ -228,7 +230,7 @@ func TestAHeldStreamSendsKeepAlivesBeforeItsReply(t *testing.T) {
 	start := time.Now()
 	resp := post(t, srv.URL, "", chat("", "scripted-model:held", 0, true))
 	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if time.Since(start) < 120*time.Millisecond {
 		t.Fatalf("the reply was not held: %s", time.Since(start))
 	}
@@ -244,9 +246,9 @@ func TestAHeldStreamSendsKeepAlivesBeforeItsReply(t *testing.T) {
 func TestTheRecordHoldsNoHeaderAndNoConversation(t *testing.T) {
 	srv, svc := newService(t, Config{})
 	resp := post(t, srv.URL, "a-secret-key", chat("system words", "private words scripted-model:triage", 0, false))
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	resp = post(t, srv.URL, "a-secret-key", chat("", "private words, no marker", 0, false))
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	rec := httptest.NewServer(svc.RecordHandler())
 	defer rec.Close()
@@ -255,7 +257,7 @@ func TestTheRecordHoldsNoHeaderAndNoConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := io.ReadAll(r.Body)
-	r.Body.Close()
+	_ = r.Body.Close()
 	for _, leak := range []string{"a-secret-key", "private words", "system words", "fixed"} {
 		if strings.Contains(string(b), leak) {
 			t.Fatalf("the record holds %q: %s", leak, b)
@@ -282,6 +284,10 @@ func TestRefusals(t *testing.T) {
 		{"no script of that name", "/v1/chat/completions", "k", chat("", "scripted-model:nosuch", 0, false), http.StatusBadRequest},
 		{"an API the upstream does not serve", "/v1/messages", "k", `{"model":"m","messages":[{"role":"user","content":"hi"}]}`, http.StatusNotImplemented},
 		{"no model API at the path", "/v1/embeddings", "k", `{}`, http.StatusNotFound},
+		{"a path that climbs out of the base", "/v1/../../admin/chat/completions", "k", chat("", "no marker", 0, false), http.StatusNotFound},
+		{"a path outside the passed APIs", "/v1/admin/chat/completions", "k", chat("", "no marker", 0, false), http.StatusNotFound},
+		{"Gemini, which is never passed through", "/v1beta/models/m:generateContent", "k", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, http.StatusNotImplemented},
+		{"an encoded path", "/v1/%2e%2e/chat/completions", "k", chat("", "no marker", 0, false), http.StatusNotFound},
 	}
 	for _, c := range cases {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+c.path, strings.NewReader(c.body))
@@ -290,7 +296,7 @@ func TestRefusals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != c.want {
 			t.Errorf("%s: status %d, want %d", c.name, resp.StatusCode, c.want)
 		}
@@ -355,5 +361,107 @@ func TestATurnIsARunOfAssistantItems(t *testing.T) {
 	}
 	if name, ok := Marker(req); !ok || name != "triage" {
 		t.Fatalf("Marker = %q, %v", name, ok)
+	}
+}
+
+func TestAResponsesRequestIsScriptedByAMarkerInItsStringInputOrASystemItem(t *testing.T) {
+	srv, _ := newService(t, Config{})
+	for _, body := range []string{
+		`{"model":"m","input":"go. scripted-model:triage","tools":[{"type":"function","name":"write_report"}]}`,
+		`{"model":"m","input":[{"role":"developer","content":"scripted-model:triage"},{"role":"user","content":"go"}],"tools":[{"type":"function","name":"write_report"}]}`,
+	} {
+		resp, err := http.Post(srv.URL+"/v1/responses", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != 200 || !strings.Contains(string(b), `"type":"function_call"`) || !strings.Contains(string(b), `"name":"write_report"`) {
+			t.Fatalf("a marked Responses request was not scripted: %d %s", resp.StatusCode, b)
+		}
+	}
+}
+
+func TestThePassThroughSendsOnlyTheUpstreamsKeyAndNoQuery(t *testing.T) {
+	type seen struct {
+		header http.Header
+		query  string
+		model  string
+	}
+	got := make(chan seen, 1)
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		got <- seen{r.Header.Clone(), r.URL.RawQuery, body.Model}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"type":"message"}`)
+	}))
+	defer up.Close()
+	srv, _ := newService(t, Config{Key: "client-key", Upstream: &Upstream{BaseURL: up.URL + "/v1", Model: "real-model", Key: "upstream-key", APIs: []scriptedmodel.API{scriptedmodel.Anthropic}}})
+
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/messages?key=client-key&x=1", strings.NewReader(`{"model":"asked","max_tokens":10,"messages":[{"role":"user","content":"no marker"}]}`))
+	req.Header.Set("X-Api-Key", "client-key")
+	req.Header.Set("Api-Key", "client-key")
+	req.Header.Set("X-Auth-Token", "client-key")
+	req.Header.Set("Cookie", "session=client-key")
+	req.Header.Set("Anthropic-Version", "2023-06-01")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	s := <-got
+	if s.header.Get("X-Api-Key") != "upstream-key" || s.header.Get("Authorization") != "" {
+		t.Fatalf("the upstream was sent x-api-key %q and authorization %q", s.header.Get("X-Api-Key"), s.header.Get("Authorization"))
+	}
+	for k, vs := range s.header {
+		for _, v := range vs {
+			if strings.Contains(v, "client-key") {
+				t.Fatalf("the client's key reached the upstream in %s", k)
+			}
+		}
+	}
+	if s.header.Get("Anthropic-Version") != "2023-06-01" || s.query != "" || s.model != "real-model" {
+		t.Fatalf("the upstream saw version %q, query %q, model %q", s.header.Get("Anthropic-Version"), s.query, s.model)
+	}
+}
+
+func TestTheUpstreamsRedirectIsNotFollowed(t *testing.T) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a redirect was followed, with x-api-key %q", r.Header.Get("X-Api-Key"))
+	}))
+	defer elsewhere.Close()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+"/v1/messages", http.StatusTemporaryRedirect)
+	}))
+	defer up.Close()
+	srv, _ := newService(t, Config{Upstream: &Upstream{BaseURL: up.URL + "/v1", Key: "upstream-key", APIs: []scriptedmodel.API{scriptedmodel.Anthropic}}})
+	// The test's own client must not follow the redirect either, or it
+	// would be the one reaching the other address.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Post(srv.URL+"/v1/messages", "application/json", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("status %d, want the upstream's redirect passed back", resp.StatusCode)
+	}
+}
+
+func TestAPathThatClimbsIsRefusedAsSentOnTheWire(t *testing.T) {
+	srv, _ := newService(t, Config{Upstream: &Upstream{BaseURL: "http://127.0.0.1:1/v1", APIs: []scriptedmodel.API{scriptedmodel.ChatCompletions}}})
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	body := chat("", "no marker", 0, false)
+	_, _ = fmt.Fprintf(conn, "POST /v1/../admin/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(body), body)
+	status, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || !strings.Contains(status, " 404 ") {
+		t.Fatalf("status line %q, %v; want 404", status, err)
 	}
 }

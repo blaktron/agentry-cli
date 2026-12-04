@@ -2625,7 +2625,7 @@
           "path": "internal/scriptedservice/service_test.go",
           "tests": [
             "TestAMarkedConversationIsAnsweredTurnByTurnWhateverElseIsInFlight",
-            "TestTheMarkerInTheSystemTextSelectsAScriptOnEveryAPI",
+            "TestAnAnthropicRequestMarkedInItsSystemTextIsScripted",
             "TestARequestWithoutAMarkerIsPassedThroughEvenWhenItLooksLikeABuiltIn",
             "TestAPassedThroughStreamArrivesChunkByChunk",
             "TestAHeldStreamSendsKeepAlivesBeforeItsReply",
@@ -2633,7 +2633,11 @@
             "TestRefusals",
             "TestScriptsLoadFromADirectoryAndBadOnesFailTheLoad",
             "TestAHeldReplyThatIsNotStreamedHoldsItsFirstByte",
-            "TestATurnIsARunOfAssistantItems"
+            "TestATurnIsARunOfAssistantItems",
+            "TestAResponsesRequestIsScriptedByAMarkerInItsStringInputOrASystemItem",
+            "TestThePassThroughSendsOnlyTheUpstreamsKeyAndNoQuery",
+            "TestTheUpstreamsRedirectIsNotFollowed",
+            "TestAPathThatClimbsIsRefusedAsSentOnTheWire"
           ],
           "fuzz": [],
           "benchmarks": [],

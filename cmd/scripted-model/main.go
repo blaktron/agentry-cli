@@ -7,7 +7,8 @@
 // It serves the Anthropic Messages API, Chat Completions, the OpenAI
 // Responses API and the Gemini API on -listen, and its record of recent
 // requests (GET /requests, GET /healthz) on -record-listen, which should be
-// reachable from the host only. It records no header, key or conversation.
+// reachable from the host only. The record holds no header, key or
+// conversation text.
 //
 // Keys are read from environment variables named by flags, never from the
 // command line:
@@ -50,8 +51,8 @@ func run(args []string) error {
 	upstream := fs.String("upstream", "", "base URL of the model server unmarked requests pass through to, such as http://host:8000/v1; empty refuses them")
 	upstreamModel := fs.String("upstream-model", "", "model id put in place of the one a passed-through request names")
 	upstreamKeyEnv := fs.String("upstream-key-env", "", "environment variable holding the upstream model server's key")
-	upstreamAPIs := fs.String("upstream-apis", "chat-completions,responses", "wire APIs the upstream serves, of anthropic, chat-completions, responses, gemini")
-	recordSize := fs.Int("record-size", 500, "number of requests the record keeps")
+	upstreamAPIs := fs.String("upstream-apis", "chat-completions,responses", "wire APIs the upstream serves, of anthropic, chat-completions, responses")
+	recordSize := fs.Int("record-size", scriptedservice.DefaultRecordSize, "number of requests the record keeps")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -67,6 +68,9 @@ func run(args []string) error {
 		}
 	}
 	if *upstream != "" {
+		if cfg.Key == "" {
+			return fmt.Errorf("-upstream needs -key-env: without a key of its own the endpoint spends the upstream's for anyone who reaches it")
+		}
 		up := &scriptedservice.Upstream{BaseURL: *upstream, Model: *upstreamModel}
 		if *upstreamKeyEnv != "" {
 			if up.Key = os.Getenv(*upstreamKeyEnv); up.Key == "" {
@@ -84,7 +88,7 @@ func run(args []string) error {
 	}
 
 	svc := scriptedservice.New(cfg)
-	servers := []*http.Server{{Addr: *listen, Handler: svc, ReadHeaderTimeout: 30 * time.Second}}
+	servers := []*http.Server{{Addr: *listen, Handler: svc, ReadHeaderTimeout: 30 * time.Second, ReadTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}}
 	if *recordListen != "" {
 		servers = append(servers, &http.Server{Addr: *recordListen, Handler: svc.RecordHandler(), ReadHeaderTimeout: 10 * time.Second})
 	}
@@ -121,7 +125,7 @@ func passing(up *scriptedservice.Upstream) string {
 }
 
 func apiNamed(name string) (scriptedmodel.API, bool) {
-	for _, a := range []scriptedmodel.API{scriptedmodel.Anthropic, scriptedmodel.ChatCompletions, scriptedmodel.Responses, scriptedmodel.Gemini} {
+	for _, a := range []scriptedmodel.API{scriptedmodel.Anthropic, scriptedmodel.ChatCompletions, scriptedmodel.Responses} {
 		if a.String() == name {
 			return a, true
 		}

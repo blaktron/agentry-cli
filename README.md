@@ -51,8 +51,10 @@ request whose system text or first user message carries
 `scripted-model:<name>` is answered from `<name>.yaml` in its scripts
 directory, one step for each model turn; the turn is counted from the
 request, so concurrent conversations never share a position. Every other
-request is passed through to the model server named by `-upstream`, or refused
-without one.
+request is passed through to the model server named by `-upstream` (Chat
+Completions, the Responses API and Anthropic Messages only), or refused without
+one. `-upstream` needs `-key-env`, so the endpoint never spends the upstream's
+key for a client that does not hold its own.
 
 ```yaml
 # scripts/triage.yaml
@@ -74,8 +76,9 @@ SCRIPTED_MODEL_KEY=… UPSTREAM_KEY=… bin/scripted-model -scripts ./scripts \
 go test ./internal/scriptedservice/ ./cmd/scripted-model/
 ```
 
-Keys are read from the environment variables the flags name. A client's own
-key is never passed upstream. `-record-listen` (default `127.0.0.1:8081`)
+Keys are read from the environment variables the flags name. A passed-through
+request carries the upstream's key and only the headers that describe it, never
+the client's key, its query string or a redirect to another address. `-record-listen` (default `127.0.0.1:8081`)
 serves `GET /requests`, the recent requests with the script, turn, offered
 tool names and status of each, and no header or conversation text.
 

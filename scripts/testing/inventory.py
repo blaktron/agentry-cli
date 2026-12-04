@@ -15,15 +15,15 @@ OUTPUT = ROOT / "docs/testing-inventory.json"
 # outcomes: whether two tests are equivalent is decided by reading their
 # assertions, never inferred from this catalogue.
 PURPOSES = {
-    "cmd/scripted-model": "The scripted model endpoint's command: its flags, the keys it reads from the environment, and the settings it refuses before it listens",
     "cmd/agentry": "The agentry command surface: commands, flags, JSON output, exit codes and their wiring to the runner and the registry",
+    "cmd/scripted-model": "The scripted model endpoint's command: its flags, the keys it reads from the environment, and the settings it refuses before it listens",
     "internal/harnesstest": "Runs the runner's own harness end to end against a scripted model and a scripted tool gateway: what the model is sent, what the gateway is sent, the events and the record",
     "internal/highlights": "What each release of the agentry CLI brings, in a few plain lines for the person using it",
     "internal/origin": "Compares URLs by origin: scheme, host and port",
     "internal/pastruns": "Reads the runs a person has made from their output folders: every folder directly under an output",
     "internal/runreport": "Reads what a finished run did from its output folder: the model requests, the tools, the repeats, the conversation's size, the summaries and the notices, as text, as JSON and as a transcript",
-    "internal/scriptedservice": "A model endpoint for live checks: a request that names a script by a marker is answered from it turn by turn, any other is passed through to a real model server, and a record of requests that holds no header or conversation",
     "internal/scriptedmodel": "A model server for tests: it plays a script of replies and failures as the Anthropic Messages API and as OpenAI-style Chat Completions, and records every request it receives",
+    "internal/scriptedservice": "A model endpoint for live checks: a request that names a script by a marker is answered from it turn by turn, any other is passed through to a real model server, and a record of requests that holds no header or conversation",
     "internal/storefile": "The file primitives the stores under the runner home share (the credential stores of pkg/runner/connection",
     "internal/version": "Carries the CLI's build-stamped version",
     "pkg/authflow": "The client half of browser sign-in: a one-shot loopback listener that receives a single-use CODE from the",

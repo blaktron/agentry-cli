@@ -8,13 +8,27 @@ import (
 	"time"
 )
 
+// Outcome is what became of a request.
+type Outcome string
+
+const (
+	// outcomeScripted is a request answered from a script.
+	outcomeScripted Outcome = "scripted"
+	// outcomeForwarded is a request passed through to the upstream.
+	outcomeForwarded Outcome = "forwarded"
+	// outcomeModels is a model listing.
+	outcomeModels Outcome = "models"
+	// outcomeRefused is a request refused before it was answered.
+	outcomeRefused Outcome = "refused"
+)
+
 // Entry is what the service keeps of one request. It never holds a header,
 // a key or any of the conversation: only enough to show which script
-// answered which turn.
+// answered which turn, with the model and tool names the request gave,
+// clipped.
 type Entry struct {
-	Time time.Time `json:"time"`
-	// Outcome is scripted, forwarded, models or refused.
-	Outcome string `json:"outcome"`
+	Time    time.Time `json:"time"`
+	Outcome Outcome   `json:"outcome"`
 	// Script is the script the request named, when it named one.
 	Script string `json:"script,omitempty"`
 	// Turn is the turn the script answered, from 0.
@@ -27,6 +41,31 @@ type Entry struct {
 	Tools      []string `json:"tools,omitempty"`
 	Status     int      `json:"status"`
 	DurationMs int64    `json:"durationMs"`
+}
+
+const (
+	// maxNameLen is the longest model or tool name an entry keeps.
+	maxNameLen = 128
+	// maxTools is the most tool names an entry keeps.
+	maxTools = 64
+)
+
+func clip(s string) string {
+	if r := []rune(s); len(r) > maxNameLen {
+		return string(r[:maxNameLen])
+	}
+	return s
+}
+
+func clipAll(names []string) []string {
+	if len(names) > maxTools {
+		names = names[:maxTools]
+	}
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = clip(n)
+	}
+	return out
 }
 
 // record is a ring of the most recent entries.
