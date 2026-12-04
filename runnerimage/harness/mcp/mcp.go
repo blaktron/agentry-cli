@@ -17,6 +17,10 @@ import (
 	"time"
 )
 
+// maxAnswer is the largest answer the client reads: a whole JSON body, or
+// one event of a stream.
+var maxAnswer = 64 << 20
+
 // protocolVersion is the MCP revision the client asks for. The server may
 // answer with another it speaks, which the client then uses.
 const protocolVersion = "2025-06-18"
@@ -36,6 +40,9 @@ type Client struct {
 	nextID   int64
 	session  string
 	protocol string
+	// reopen is held while a session the server forgot is opened again,
+	// so that calls which meet it together open one.
+	reopen sync.Mutex
 }
 
 // Tool is a tool the server offers.
@@ -47,25 +54,37 @@ type Tool struct {
 
 // Content is one item of a tool's result.
 type Content struct {
-	// Type is text, image, resource, or a type the client passes over.
+	// Type is text, image, audio, resource_link, resource, or a type of a
+	// later revision.
 	Type string `json:"type"`
 	Text string `json:"text"`
-	// Data and MimeType hold an image, base64-encoded.
+	// Data and MimeType hold an image or audio, base64-encoded. MimeType
+	// is also a linked resource's.
 	Data     string `json:"data"`
 	MimeType string `json:"mimeType"`
-	// Resource is an embedded resource. Its text is content the server
-	// marked as its own to pass on whole.
+	// URI, Name and Description describe a linked resource: one the
+	// server names and does not send.
+	URI         string `json:"uri"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Resource is an embedded resource: its text, or its bytes
+	// base64-encoded in Blob. Its text is content the server marked as its
+	// own to pass on whole.
 	Resource *struct {
 		URI      string `json:"uri"`
 		MimeType string `json:"mimeType"`
 		Text     string `json:"text"`
+		Blob     string `json:"blob"`
 	} `json:"resource"`
 }
 
 // Result is a tool call's result.
 type Result struct {
 	Content []Content `json:"content"`
-	IsError bool      `json:"isError"`
+	// StructuredContent is the result as a JSON object, for a tool that
+	// declares the shape of its output. Empty when the tool gave none.
+	StructuredContent json.RawMessage `json:"structuredContent"`
+	IsError           bool            `json:"isError"`
 }
 
 // Error is a failure to reach the server, or the server's refusal.
@@ -196,13 +215,29 @@ func (c *Client) cancel(ended context.Context, id int64) {
 
 // call sends one request and reads its answer into out. It returns the
 // request's id with any error.
+//
+// A server that no longer knows the session answers 404, which says the
+// request was not taken: the client opens a new session, as the protocol
+// asks, and sends the request again in it, once.
 func (c *Client) call(ctx context.Context, method string, params, out any) (int64, error) {
 	c.mu.Lock()
 	c.nextID++
 	id := c.nextID
+	session := c.session
 	c.mu.Unlock()
 
 	res, err := c.post(ctx, rpcRequest{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
+	var e *Error
+	if err != nil && errors.As(err, &e) && e.Status == http.StatusNotFound && session != "" && method != "initialize" {
+		if rerr := c.reopenSession(ctx, session); rerr != nil {
+			return id, rerr
+		}
+		c.mu.Lock()
+		c.nextID++
+		id = c.nextID
+		c.mu.Unlock()
+		res, err = c.post(ctx, rpcRequest{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
+	}
 	if err != nil {
 		return id, err
 	}
@@ -225,6 +260,21 @@ func (c *Client) call(ctx context.Context, method string, params, out any) (int6
 		return id, &Error{Message: "the answer to " + method + " is not what the protocol describes: " + err.Error()}
 	}
 	return id, nil
+}
+
+// reopenSession opens a new session in place of forgotten, unless another
+// call already has. The forgotten one stays the client's until the new one
+// is open, so a call made meanwhile meets the same 404 and waits for it.
+func (c *Client) reopenSession(ctx context.Context, forgotten string) error {
+	c.reopen.Lock()
+	defer c.reopen.Unlock()
+	c.mu.Lock()
+	current := c.session
+	c.mu.Unlock()
+	if current != forgotten {
+		return nil
+	}
+	return c.Initialize(ctx)
 }
 
 func (c *Client) notify(ctx context.Context, method string, params any) error {
@@ -255,11 +305,15 @@ func (c *Client) post(ctx context.Context, msg rpcRequest) (*http.Response, erro
 	c.mu.Lock()
 	session, protocol := c.session, c.protocol
 	c.mu.Unlock()
-	if session != "" {
-		req.Header.Set("Mcp-Session-Id", session)
-	}
-	if protocol != "" {
-		req.Header.Set("MCP-Protocol-Version", protocol)
+	// A new session is asked for with none named, and in no revision: the
+	// answer agrees one, which may not be the forgotten session's.
+	if msg.Method != "initialize" {
+		if session != "" {
+			req.Header.Set("Mcp-Session-Id", session)
+		}
+		if protocol != "" {
+			req.Header.Set("MCP-Protocol-Version", protocol)
+		}
 	}
 
 	res, err := c.HTTP.Do(req)
@@ -289,16 +343,33 @@ func (c *Client) post(ctx context.Context, msg rpcRequest) (*http.Response, erro
 // readAnswer reads the response to request id from a JSON body, or from an
 // event stream in which it is one of the messages.
 func readAnswer(res *http.Response, id int64) (*rpcResponse, error) {
+	tooLarge := &Error{Message: fmt.Sprintf("the answer is larger than %s, the most the harness reads", size(maxAnswer))}
 	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		raw, err := io.ReadAll(io.LimitReader(res.Body, int64(maxAnswer)+1))
+		if err != nil {
+			return nil, &Error{Message: err.Error()}
+		}
+		if len(raw) > maxAnswer {
+			return nil, tooLarge
+		}
 		var answer rpcResponse
-		if err := json.NewDecoder(io.LimitReader(res.Body, 64<<20)).Decode(&answer); err != nil {
+		if err := json.Unmarshal(raw, &answer); err != nil {
 			return nil, &Error{Message: "the answer is not JSON: " + err.Error()}
 		}
 		return &answer, nil
 	}
 	sc := bufio.NewScanner(res.Body)
-	sc.Buffer(make([]byte, 0, 64<<10), 64<<20)
+	sc.Buffer(make([]byte, 0, min(64<<10, maxAnswer)), maxAnswer)
 	var data bytes.Buffer
+	// ours says whether the event read so far is the answer.
+	ours := func() *rpcResponse {
+		defer data.Reset()
+		var answer rpcResponse
+		if json.Unmarshal(data.Bytes(), &answer) == nil && answer.ID != nil && *answer.ID == id {
+			return &answer
+		}
+		return nil
+	}
 	for sc.Scan() {
 		line := sc.Bytes()
 		switch {
@@ -308,16 +379,34 @@ func readAnswer(res *http.Response, id int64) (*rpcResponse, error) {
 				data.WriteByte('\n')
 			}
 			data.Write(bytes.TrimPrefix(bytes.TrimPrefix(line, []byte("data:")), []byte(" ")))
-		case len(line) == 0 && data.Len() > 0:
-			var answer rpcResponse
-			if json.Unmarshal(data.Bytes(), &answer) == nil && answer.ID != nil && *answer.ID == id {
-				return &answer, nil
+			if data.Len() > maxAnswer {
+				return nil, tooLarge
 			}
-			data.Reset()
+		case len(line) == 0 && data.Len() > 0:
+			if answer := ours(); answer != nil {
+				return answer, nil
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return nil, tooLarge
+		}
 		return nil, &Error{Message: err.Error()}
 	}
+	// A stream may end with its last event and no blank line after it.
+	if data.Len() > 0 {
+		if answer := ours(); answer != nil {
+			return answer, nil
+		}
+	}
 	return nil, &Error{Message: "the stream ended with no answer"}
+}
+
+// size writes a count of bytes in whole KiB or MiB.
+func size(n int) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return fmt.Sprintf("%d KiB", n>>10)
 }
