@@ -122,6 +122,7 @@ PURPOSES = {
     "runnerimage/docpages": "The runner image's `pages` role: a document the Report Designer is given, a PDF's first pages rendered by poppler or a Word document's theme, running text and pictures, and the facts the host and the tools server agree on",
     "runnerimage/harness": "The harness's own parts of a long run: the secret scrub, the result limit, the repeated-call watch, what a compaction keeps and what a summary request carries",
     "runnerimage/harness/convo": "A conversation's append-only record and the messages a model request is built from: a call with no recorded result is answered as failed and never run again",
+    "runnerimage/harness/mcp": "The harness's client of its tool gateway: the session and its reopening, the protocol revision, the tool list's pages, a streamed answer among other messages, every form of a result, the size an answer may have, and the cancel notice",
     "runnerimage/harness/llm": "The harness's model clients: what a request carries on the wire, what a reply's stream adds up to, and how a failure is classed",
     "runnerimage/harness/proto": "The contract between the runner and its own harness: the configuration, read strictly, and the events",
     "runnerimage/hostlink": "The runner's host link: the MCP server through which an agent works a target host, a machine the person",

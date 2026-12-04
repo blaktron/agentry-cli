@@ -2403,6 +2403,16 @@
           "dependencyHints": [
             "real-time wait"
           ]
+        },
+        {
+          "path": "internal/harnesstest/toolcontent_test.go",
+          "tests": [
+            "TestAToolsImageReachesTheModelOnEachAPI"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -12168,6 +12178,41 @@
       ]
     },
     {
+      "owner": "runnerimage/harness/mcp",
+      "behavior": "The harness's client of its tool gateway: the session and its reopening, the protocol revision, the tool list's pages, a streamed answer among other messages, every form of a result, the size an answer may have, and the cancel notice",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "runnerimage/harness/mcp/mcp_test.go",
+          "tests": [
+            "TestASessionIsOpenedAndNamedOnEveryRequest",
+            "TestASessionTheServerForgotIsOpenedAgain",
+            "TestCallsThatMeetAForgottenSessionTogetherOpenOne",
+            "TestAServerOnAnOlderRevisionIsSpokenToInIt",
+            "TestAServerThatNamesNoRevisionIsSpokenToInTheClients",
+            "TestTheToolListIsReadPageByPage",
+            "TestAToolListThatNeverEndsIsRefused",
+            "TestAChangedToolListIsReadAsItIsNow",
+            "TestAStreamedAnswerIsFoundAmongOtherMessages",
+            "TestAStreamThatEndsWithNoAnswerIsAnError",
+            "TestAResultIsReadInEachOfItsForms",
+            "TestAToolsErrorIsAResultAndTheServersRefusalIsAnError",
+            "TestACallWithNoArgumentsSendsAnEmptyObject",
+            "TestAnAnswerPastTheSizeCapIsRefused",
+            "TestAnAnswerThatIsNotJSONIsAnError",
+            "TestAnHTTPFailureCarriesTheStatusAndTheServersWords",
+            "TestACallGivenUpIsCancelledAtTheServer"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        }
+      ]
+    },
+    {
       "owner": "runnerimage/harness/proto",
       "behavior": "The contract between the runner and its own harness: the configuration, read strictly, and the events",
       "disposition": "retain",
@@ -12220,6 +12265,16 @@
             "TestACompactionKeepsWhatTheModelHasNotAnswered",
             "TestASummaryRequestIsMadeSmallerLevelByLevel",
             "TestWhatStandsForACutOffReplyNeverRepeatsIt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/resultpart_test.go",
+          "tests": [
+            "TestEachFormOfAResultReachesTheModelOrIsSaid"
           ],
           "fuzz": [],
           "benchmarks": [],

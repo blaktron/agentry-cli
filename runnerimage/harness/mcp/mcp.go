@@ -263,15 +263,13 @@ func (c *Client) call(ctx context.Context, method string, params, out any) (int6
 }
 
 // reopenSession opens a new session in place of forgotten, unless another
-// call already has.
+// call already has. The forgotten one stays the client's until the new one
+// is open, so a call made meanwhile meets the same 404 and waits for it.
 func (c *Client) reopenSession(ctx context.Context, forgotten string) error {
 	c.reopen.Lock()
 	defer c.reopen.Unlock()
 	c.mu.Lock()
 	current := c.session
-	if current == forgotten {
-		c.session = ""
-	}
 	c.mu.Unlock()
 	if current != forgotten {
 		return nil
@@ -307,7 +305,8 @@ func (c *Client) post(ctx context.Context, msg rpcRequest) (*http.Response, erro
 	c.mu.Lock()
 	session, protocol := c.session, c.protocol
 	c.mu.Unlock()
-	if session != "" {
+	// A new session is asked for with none named.
+	if session != "" && msg.Method != "initialize" {
 		req.Header.Set("Mcp-Session-Id", session)
 	}
 	if protocol != "" {
