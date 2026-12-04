@@ -375,8 +375,8 @@ const (
 	// WarnRetry: a model request failed and is sent again. Class is the
 	// failure's, Count the attempt. What the failed request streamed is
 	// part of no reply: the text and reasoning events written since the
-	// last usage event, or since the first event when there is none, are
-	// taken back, and the reply's own follow.
+	// last usage or turn_end event, or since the first event when there
+	// is neither, are taken back. The request sent again writes its own.
 	WarnRetry = "retry"
 	// WarnEmptyReply: a reply of the model held no text and no call. Count
 	// is how many such replies have now followed one another. After the

@@ -920,3 +920,30 @@ func TestWhatABrokenReplyStreamedIsTakenBackInASession(t *testing.T) {
 		}
 	}
 }
+
+// What a stopped turn had written is kept as the model's message, so a
+// request sent again in the next turn takes back nothing of it.
+func TestARetryTakesBackNothingOfTheTurnBefore(t *testing.T) {
+	model := scriptedmodel.New(t,
+		scriptedmodel.Stall("The report so far: "),
+		scriptedmodel.Drop("Half of an answer"),
+		scriptedmodel.Text("Carrying on."),
+	)
+	g := newGateway(t, "fs_read")
+	s := serve(t, model, g, t.TempDir(), retry(1, 0, 5, 0))
+	s.open("chat-1")
+	s.send(proto.Command{Type: proto.CmdPrompt, Text: "Write the report."})
+	s.until(proto.TypeText)
+	s.send(proto.Command{Type: proto.CmdInterrupt})
+	end, _ := s.until(proto.TypeTurnEnd)
+	if end.Reason != proto.EndInterrupted || end.Text == "" {
+		t.Fatalf("the first turn's end: %+v", end)
+	}
+	second := s.turn("Go on.")
+	if w := warnings(second, proto.WarnRetry); len(w) != 1 {
+		t.Fatalf("retry warnings of the second turn: %+v", w)
+	}
+	if got := read(s.all, proto.TypeText); got != end.Text+"Carrying on." {
+		t.Errorf("a reader of every event holds the text %q, want %q", got, end.Text+"Carrying on.")
+	}
+}

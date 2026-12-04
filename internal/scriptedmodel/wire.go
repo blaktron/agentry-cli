@@ -409,11 +409,8 @@ func (s Step) playGemini(x *exchange) {
 		// A reply with text breaks off half way through it, after its
 		// reasoning. One with none breaks off after its first part.
 		arrive := min(1, len(parts))
-		if s.text != "" {
-			arrive = 1
-			if s.reasoning != "" {
-				arrive = 3
-			}
+		if s.text != "" && s.reasoning != "" {
+			arrive = 3
 		}
 		for _, p := range parts[:arrive] {
 			x.event("", chunk(p, ""))

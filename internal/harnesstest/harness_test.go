@@ -275,7 +275,7 @@ func read(events []proto.Event, typ string) string {
 		switch {
 		case ev.Type == typ:
 			reply.WriteString(ev.Text)
-		case ev.Type == proto.TypeUsage:
+		case ev.Type == proto.TypeUsage, ev.Type == proto.TypeTurnEnd:
 			whole.WriteString(reply.String())
 			reply.Reset()
 		case ev.Type == proto.TypeWarning && ev.Code == proto.WarnRetry:
