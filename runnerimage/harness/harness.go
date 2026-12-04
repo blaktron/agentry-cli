@@ -10,6 +10,7 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -964,20 +965,55 @@ func spell(d time.Duration) string {
 // images stay images. unchanged reports that a resource was passed on.
 func resultPart(res *mcp.Result) (part llm.Part, unchanged bool) {
 	var text []string
+	said := false
 	for _, c := range res.Content {
 		switch {
 		case c.Type == "text":
 			text = append(text, c.Text)
+			said = said || strings.TrimSpace(c.Text) != ""
 		case c.Type == "image" && c.Data != "":
 			part.Images = append(part.Images, llm.Image{MediaType: c.MimeType, Data: c.Data})
+		case c.Type == "image" || c.Type == "audio":
+			text = append(text, fmt.Sprintf("The tool returned %s%s, which is not passed on.", kindOf(c.Type), typed(c.MimeType)))
+		case c.Type == "resource_link":
+			link := "A linked resource: " + strings.TrimSpace(c.Name+" <"+c.URI+">") + typed(c.MimeType)
+			if d := strings.TrimSpace(c.Description); d != "" {
+				link += ": " + d
+			}
+			text = append(text, link)
 		case c.Type == "resource" && c.Resource != nil && c.Resource.Text != "":
 			text = append(text, c.Resource.Text)
 			unchanged = true
+		case c.Type == "resource" && c.Resource != nil && c.Resource.Blob != "":
+			text = append(text, fmt.Sprintf("The tool returned the bytes of %s%s, which are not passed on.", c.Resource.URI, typed(c.Resource.MimeType)))
+		case c.Type != "resource":
+			text = append(text, fmt.Sprintf("The tool returned content of a kind the harness does not read (%q).", c.Type))
 		}
+	}
+	// A tool that declares its output's shape may answer with that alone;
+	// with no text beside it, the structured result is the text.
+	if !said && len(bytes.TrimSpace(res.StructuredContent)) > 0 && string(bytes.TrimSpace(res.StructuredContent)) != "null" {
+		text = append([]string{string(bytes.TrimSpace(res.StructuredContent))}, text...)
 	}
 	part.Text = strings.Join(text, "\n")
 	part.Failed = res.IsError
 	return part, unchanged
+}
+
+// kindOf names a kind of content as the model is told of it.
+func kindOf(typ string) string {
+	if typ == "audio" {
+		return "audio"
+	}
+	return "an image"
+}
+
+// typed is a media type in brackets after what it types, or nothing.
+func typed(mimeType string) string {
+	if mimeType = strings.TrimSpace(mimeType); mimeType == "" {
+		return ""
+	}
+	return " (" + mimeType + ")"
 }
 
 // shape is a result as the model is sent it: scrubbed, but for a tool whose
