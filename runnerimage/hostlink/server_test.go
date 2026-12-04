@@ -522,3 +522,11 @@ func TestTheScrubMasksEverySpelling(t *testing.T) {
 		t.Error("the base64 of the password with its line end is not a spelling")
 	}
 }
+
+// Whoever waits for a call to a target host sizes its wait by the longest
+// command, so a transfer is given no longer than one.
+func TestATransferIsGivenNoLongerThanTheLongestCommand(t *testing.T) {
+	if transferTimeout > MaxRunTimeout*time.Second {
+		t.Errorf("a transfer may take %s, the longest command %s", transferTimeout, MaxRunTimeout*time.Second)
+	}
+}

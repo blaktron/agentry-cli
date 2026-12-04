@@ -6,6 +6,7 @@
     "type": "string"
   },
   "config": {
+    "callTimeoutSeconds": "int, optional",
     "coldClear": {
       "afterSeconds": "int",
       "browserTools": [

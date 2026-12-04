@@ -50,8 +50,7 @@ var replays = []replay{
 	{name: "an overload reported in the middle of a reply", play: overloadedStreams},
 	{name: "a reply cut at its output limit", play: cutReplies},
 	{name: "a stream that holds what no API sends", play: garbledStreams},
-	{name: "a tool call that never returns", play: hungCall,
-		defect: "a call that never returns holds the turn until the run is stopped from outside"},
+	{name: "a tool call that never returns", play: hungCall},
 	{name: "a wait the server asks for as a date", play: retryAfterADate,
 		defect: "Retry-After given as a date is not read, and the request is sent again at once"},
 }
@@ -466,10 +465,9 @@ func garbledStreams(t *testing.T) []string {
 	})
 }
 
-// hungCall is a tool that never answers one call. The configuration has no
-// time limit for a call to set, so the run is given three seconds from
-// outside, and the harness has until then to give the call up and ask the
-// model what next.
+// hungCall is a tool that never answers one call. A call is given one
+// second and the run three from outside: the harness has until then to give
+// the call up and ask the model what next.
 func hungCall(t *testing.T) []string {
 	model := scriptedmodel.New(t, asks("c1", "fs_read", `{"path":"a.txt"}`), scriptedmodel.Text("The file could not be read."))
 	g := newGateway(t, "fs_read")
@@ -480,7 +478,7 @@ func hungCall(t *testing.T) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	o := outcome{t: t, api: "anthropic", model: model, gateway: g}
-	o.code, o.events, o.stderr = run(t, model, g, runOpts{ctx: ctx})
+	o.code, o.events, o.stderr = run(t, model, g, runOpts{ctx: ctx, configEdit: set("callTimeoutSeconds", 1)})
 	o.played(len(g.called()) == 1, "the call was to reach the tool once")
 
 	var wrong faults

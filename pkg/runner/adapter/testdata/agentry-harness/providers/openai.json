@@ -11,6 +11,7 @@
     "tokenEnv": "MCP_GATEWAY_TOKEN"
   },
   "sessionDir": "/session",
+  "callTimeoutSeconds": 2100,
   "results": {
     "maxBytes": 49152
   },
