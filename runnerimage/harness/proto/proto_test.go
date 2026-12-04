@@ -148,6 +148,9 @@ func TestDecodeConfigRefuses(t *testing.T) {
 		"a streak of one call":        edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 1} }),
 		"sequences with no length":    edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 5, "cycleRepeats": 3} }),
 		"negative recoveries":         edit(func(m map[string]any) { m["lengthRecoveries"] = -1 }),
+		"a negative run of replies without reasoning": edit(func(m map[string]any) {
+			m["loop"] = map[string]any{"repeats": 3, "unreasoned": -1}
+		}),
 		"a negative limit for a call": edit(func(m map[string]any) { m["callTimeoutSeconds"] = -1 }),
 		"a clear with no lifetime": edit(func(m map[string]any) {
 			m["coldClear"] = map[string]any{"afterSeconds": 0, "keepTurns": 2, "keepBrowser": 2}

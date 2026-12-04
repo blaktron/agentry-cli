@@ -516,3 +516,39 @@ func TestAReplyThatWasAskedForAgainIsCountedOnce(t *testing.T) {
 		}
 	}
 }
+
+// A summary the loop ladder made says which streak set it off, and a reply
+// slow to begin, though the server had read the conversation's beginning,
+// is shown with its wait and the usual one.
+func TestALoopSummarysStreakAndASlowFirstByteAreShown(t *testing.T) {
+	dir := runFolder(t, "agentry-harness")
+	edit(t, dir, eventsFile, func(s string) string {
+		s = strings.Replace(s, `"code":"compaction","reason":"threshold"`, `"code":"compaction","reason":"loop","streak":"unreasoned"`, 1)
+		lines := strings.SplitAfter(s, "\n")
+		slow := `{"v":2,"seq":12,"type":"warning","text":"The reply's first byte came after 41.2s, against about 1.3s for the requests before it.","code":"first_byte_slow","count":1300,"waitMs":41200}` + "\n"
+		return strings.Join(lines[:12], "") + slow + strings.Join(lines[12:], "")
+	})
+	text, doc, _ := shown(t, dir)
+	var r Report
+	if err := json.Unmarshal([]byte(doc), &r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Summaries) != 1 || r.Summaries[0].Reason != "loop" || r.Summaries[0].Streak != "unreasoned" {
+		t.Errorf("summaries: %+v", r.Summaries)
+	}
+	if !strings.Contains(text, "set off by: the model's replies stopped carrying reasoning (loop: unreasoned)") {
+		t.Errorf("the summary's cause is not shown:\n%s", text)
+	}
+	var slow *Notice
+	for i, n := range r.Notices {
+		if n.Code == "first_byte_slow" {
+			slow = &r.Notices[i]
+		}
+	}
+	if slow == nil || slow.WaitMS != 41200 || slow.Count != 1300 || slow.AfterRequest != 3 {
+		t.Fatalf("the slow first byte: %+v in %+v", slow, r.Notices)
+	}
+	if !strings.Contains(text, "first_byte_slow") || !strings.Contains(text, "first byte came after 41.2s") {
+		t.Errorf("the slow first byte is not shown:\n%s", text)
+	}
+}

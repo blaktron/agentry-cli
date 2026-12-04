@@ -146,6 +146,12 @@ const (
 	summaryWhySize = "because it is close to the most the model can read at once"
 	summaryWhyLoop = "because you have kept repeating calls that return nothing new, and a fresh start from a summary is the way out. " +
 		"Say in the summary which calls you were repeating and what they showed, so they are not made again"
+	// summaryWhyQuiet and summaryWhyUnreasoned are why for a streak of
+	// calls made without a word, and of calls made without reasoning.
+	summaryWhyQuiet = "because you have made call after call without a word about what they showed, and a fresh start from a summary is the way out. " +
+		"Say in the summary what the calls showed and what is still open, so whoever carries on knows where things stand"
+	summaryWhyUnreasoned = "because your recent replies made calls without reasoning about them, and a fresh start from a summary is the way out. " +
+		"Say in the summary what you have established, what is still open and which calls you made, so they are not made again"
 	// summaryLength says how long the summary may be; its argument is a
 	// number of words.
 	summaryLength = " Make it as short as it can be while it holds all of that, at most about %d words."
@@ -157,7 +163,11 @@ const (
 	summaryOpen = summaryHead + "to stay inside what the model can read at once.\n\n"
 	// summaryOpenLoop stands before one made for repeated calls.
 	summaryOpenLoop = summaryHead + "to make a fresh start after calls were repeated to no effect.\n\n"
-	summaryClose    = "\n\nCarry on with the task from where the summary says you are."
+	// summaryOpenQuiet and summaryOpenUnreasoned stand before one made for
+	// calls made without a word, and for calls made without reasoning.
+	summaryOpenQuiet      = summaryHead + "to make a fresh start after calls made without a word about what they showed.\n\n"
+	summaryOpenUnreasoned = summaryHead + "to make a fresh start after calls made without reasoning about them.\n\n"
+	summaryClose          = "\n\nCarry on with the task from where the summary says you are."
 	// omitted opens a summary request that leaves out the oldest part of
 	// the conversation.
 	omitted = "[The earlier part of the conversation is left out of this request.]"
@@ -279,7 +289,11 @@ func (h *Harness) warnCompaction(code, reason, text, summary string) {
 	if reason == reasonRequest && h.OnTurnEnd != nil {
 		h.OnTurnEnd()
 	}
-	h.emit(proto.Event{Type: proto.TypeWarning, Code: code, Reason: reason, Text: text, Summary: summary})
+	ev := proto.Event{Type: proto.TypeWarning, Code: code, Reason: reason, Text: text, Summary: summary}
+	if reason == reasonLoop {
+		ev.Streak = h.loopStreak
+	}
+	h.emit(ev)
 }
 
 // compact replaces the conversation with a summary of it. The summary is
@@ -317,7 +331,10 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 	for level := first; level <= summaryLevels && summary == ""; level++ {
 		why := summaryWhySize
 		if reason == reasonLoop {
-			why = summaryWhyLoop
+			why = map[string]string{proto.NudgeQuiet: summaryWhyQuiet, proto.NudgeUnreasoned: summaryWhyUnreasoned}[h.loopStreak]
+			if why == "" {
+				why = summaryWhyLoop
+			}
 		}
 		ask := fmt.Sprintf(summaryAsk, why) + fmt.Sprintf(summaryLength, summaryWords(h.summaryBudget()))
 		if c := h.cfg.Compaction; c != nil && c.Checkpoint != "" {
@@ -375,7 +392,11 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 
 	stored := summaryOpen + summary
 	if reason == reasonLoop {
-		stored = summaryOpenLoop + summary
+		open := map[string]string{proto.NudgeQuiet: summaryOpenQuiet, proto.NudgeUnreasoned: summaryOpenUnreasoned}[h.loopStreak]
+		if open == "" {
+			open = summaryOpenLoop
+		}
+		stored = open + summary
 	}
 	if c := h.cfg.Compaction; c != nil && c.Notes != "" {
 		stored += "\n\nYour notes are in " + c.Notes + ": read that file before anything else, then go on from where it says you are, and keep it up to date."

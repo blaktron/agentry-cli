@@ -334,7 +334,7 @@ func (r *Report) summaries(p *printer) {
 		}
 		p.f("  %d. after request %d, %s", i+1, s.AfterRequest, what)
 		if s.Reason != "" {
-			p.f("; set off by: %s", safe(reason(s.Reason)))
+			p.f("; set off by: %s", safe(reason(s.Reason, s.Streak)))
 		}
 		p.f("\n")
 		if len(s.Requests) > 0 {
@@ -353,8 +353,9 @@ func (r *Report) summaries(p *printer) {
 	}
 }
 
-// reason words what set a summary off, where the harness's word is known.
-func reason(code string) string {
+// reason words what set a summary off, where the harness's word is known,
+// with the kind of streak a loop summary answered.
+func reason(code, streak string) string {
 	switch code {
 	case proto.CompactionThreshold:
 		return "the conversation neared the model's window (threshold)"
@@ -363,6 +364,12 @@ func reason(code string) string {
 	case proto.CompactionRequest:
 		return "the runner asked for it (request)"
 	case proto.CompactionLoop:
+		switch streak {
+		case proto.NudgeQuiet:
+			return "the model kept calling without a word about what the calls showed (loop: quiet)"
+		case proto.NudgeUnreasoned:
+			return "the model's replies stopped carrying reasoning (loop: unreasoned)"
+		}
 		return "the model kept repeating calls (loop)"
 	}
 	return code

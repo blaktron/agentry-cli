@@ -44,6 +44,7 @@
     "window": 20,
     "stale": 12,
     "quiet": 60,
+    "unreasoned": 8,
     "escalateAfter": 2,
     "summaries": 1
   },
