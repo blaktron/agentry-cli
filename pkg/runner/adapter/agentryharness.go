@@ -445,6 +445,20 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventCompaction, Text: ev.Reason, Raw: raw}}
 		case proto.WarnRetry:
 			return []Event{{Kind: EventModelRetry, Text: ev.Text, Raw: raw}}
+		case proto.WarnCompactionFailed:
+			// Why a summary was wanted, as for one made; the harness's
+			// words when it gave no reason.
+			text := ev.Reason
+			if text == "" {
+				text = ev.Text
+			}
+			return []Event{{Kind: EventCompactionFailed, Text: text, Raw: raw}}
+		case proto.WarnCommandRefused:
+			return []Event{{Kind: EventCommandRefused, Text: ev.Text, Raw: raw}}
+		case proto.WarnEmptyReply:
+			return []Event{{Kind: EventEmptyReply, Text: ev.Text, Raw: raw}}
+		case proto.WarnStopReason:
+			return []Event{{Kind: EventStopReason, Text: ev.Text, Raw: raw}}
 		}
 	case proto.TypeSteered:
 		return []Event{{Kind: EventSteered, Raw: raw}}

@@ -151,9 +151,11 @@ const (
 	// never a success. Text is the provider's words.
 	EventOutOfCredits EventKind = "out_of_credits"
 	// EventReasoning marks a chunk of the model's reasoning stream. It
-	// carries no text: reasoning is never the result. The engine notes only
-	// that the model's last output was reasoning, to name why a
-	// schema-checked run has no answer.
+	// carries no text: reasoning is never the result. What the model
+	// reasoned is in the event's raw line, which the run's event receipt
+	// keeps masked like every other line. The engine notes only that the
+	// model's last output was reasoning, to name why a schema-checked run
+	// has no answer.
 	EventReasoning EventKind = "reasoning"
 	// EventLoopNudge says the harness saw the model make the same tool call
 	// with the same arguments several times in a row and told it to reach
@@ -184,6 +186,24 @@ const (
 	// "request" when the runner asked for it. The engine counts these in
 	// the receipt's usage, by reason.
 	EventCompaction EventKind = "compaction"
+	// EventCompactionFailed says the harness could not replace the
+	// conversation with a summary and left it as it was. Text is why a
+	// summary was wanted, one of the reasons EventCompaction gives.
+	EventCompactionFailed EventKind = "compaction_failed"
+	// EventCommandRefused says the harness did not take a command the
+	// runner wrote to it, as things stood (a prompt during a turn, an
+	// answer to nothing asked). Its session goes on. Text is the harness's
+	// words.
+	EventCommandRefused EventKind = "command_refused"
+	// EventEmptyReply says a reply of the model held no text and no call,
+	// and the harness asks the model again. It is not EventEmptyAnswer:
+	// the turn goes on, and the engine has nothing to answer. Text is the
+	// harness's words.
+	EventEmptyReply EventKind = "empty_reply"
+	// EventStopReason says the model's server ended a reply for a reason
+	// the harness does not know. The turn's end that follows carries the
+	// failure. Text is the harness's words, with the server's own.
+	EventStopReason EventKind = "stop_reason"
 	// EventSteered says the harness put the messages it was handed during
 	// a turn into the conversation, at this point of the turn.
 	EventSteered EventKind = "steered"

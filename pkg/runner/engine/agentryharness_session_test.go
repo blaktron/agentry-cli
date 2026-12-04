@@ -782,3 +782,33 @@ func TestASessionTakesBackWhatABrokenReplyStreamed(t *testing.T) {
 		t.Errorf("the transcript:\n%s", transcript)
 	}
 }
+
+// What the harness says it did, and has no count in the envelope for, is an
+// event of the session's with its words, as its other warnings are: here a
+// reply with nothing in it that the model was asked again after.
+func TestASessionSaysWhatItsHarnessDidInItsOwnWords(t *testing.T) {
+	model := scriptedmodel.New(t, scriptedmodel.Text(""), scriptedmodel.Text("The note says hello."))
+	g := newScriptedGateway(t, "fs_read")
+	s, _, _ := startAgentryHarnessSession(t, model, g, "fs_read")
+	get, done := collect(s)
+	ctx := context.Background()
+	if err := s.Send(ctx, "what does the note say?"); err != nil {
+		t.Fatalf("the turn: %v", err)
+	}
+	if _, err := s.End(ctx, true); err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	<-done
+	var said []string
+	for _, ev := range get() {
+		if ev.Kind == session.KindOther && strings.Contains(ev.Text, "held no text and no tool call") {
+			said = append(said, ev.Text)
+		}
+		if ev.Kind == session.KindError {
+			t.Errorf("an empty reply the model was asked again after is no error: %s", ev.Text)
+		}
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "asked again") {
+		t.Errorf("the session said of the empty reply: %q", said)
+	}
+}

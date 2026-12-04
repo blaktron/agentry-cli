@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -370,8 +374,11 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	if ev := one(`{"v":1,"seq":2,"type":"text","text":"Hel"}`); ev.Kind != EventAssistantText || ev.Text != "Hel" || !ev.Delta {
 		t.Errorf("text: %+v", ev)
 	}
-	if ev := one(`{"v":1,"seq":3,"type":"reasoning","text":"private"}`); ev.Kind != EventReasoning || ev.Text != "" {
-		t.Errorf("reasoning carries no text into the run's events: %+v", ev)
+	// Reasoning is never the result, so the event carries none of it. What
+	// the model reasoned stays in the raw line, which the run's event
+	// receipt keeps masked, as the default harness's adapter does too.
+	if ev := one(`{"v":1,"seq":3,"type":"reasoning","text":"private"}`); ev.Kind != EventReasoning || ev.Text != "" || !strings.Contains(string(ev.Raw), `"text":"private"`) {
+		t.Errorf("reasoning: %+v", ev)
 	}
 	if ev := one(`{"v":1,"seq":4,"type":"tool_call","callId":"c1","tool":"fs_read","arguments":{"path":"a"}}`); ev.Kind != EventToolCall || ev.Tool != "fs_read" || ev.Text != "fs_read" || ev.CallID != "c1" {
 		t.Errorf("tool call: %+v", ev)
@@ -440,10 +447,7 @@ func TestAgentryHarnessEvents(t *testing.T) {
 		`{"v":1,"seq":9,"type":"turn_end","reason":"answered","text":"Hello"}`,
 		// A refused turn's failure is its error event, said once.
 		`{"v":2,"seq":9,"type":"turn_end","reason":"refused"}`,
-		`{"v":2,"seq":9,"type":"warning","code":"stop_reason","stopReason":"pause_turn","text":"The model's server ended a reply"}`,
-		// An empty reply the model was asked again after is no empty
-		// answer of the run's.
-		`{"v":2,"seq":9,"type":"warning","code":"empty_reply","count":1,"text":"A reply of the model held no text and no tool call"}`,
+		// A warning of a later version, which this adapter has no name for.
 		`{"v":1,"seq":9,"type":"warning","code":"something"}`,
 		`{"v":1,"seq":9,"type":"usage"}`,
 		`{"v":2,"seq":9,"type":"a type of a later version"}`,
@@ -452,6 +456,18 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	} {
 		if ev := one(line); ev.Kind != EventOther {
 			t.Errorf("%s: %+v, want other", line, ev)
+		}
+	}
+	// The warning that comes before a turn the server ended, and an empty
+	// reply the model was asked again after, are said and fail nothing:
+	// the turn's end carries the failure, and an empty reply is no empty
+	// answer of the run's.
+	for _, line := range []string{
+		`{"v":2,"seq":9,"type":"warning","code":"stop_reason","stopReason":"pause_turn","text":"The model's server ended a reply"}`,
+		`{"v":2,"seq":9,"type":"warning","code":"empty_reply","count":1,"text":"A reply of the model held no text and no tool call"}`,
+	} {
+		if ev := one(line); ev.Kind == EventError || ev.Kind == EventEmptyAnswer || ev.Kind == EventOther || ev.Text == "" {
+			t.Errorf("%s: %+v", line, ev)
 		}
 	}
 	if evs := a.Events([]byte("  \n")); len(evs) != 0 {
@@ -547,9 +563,25 @@ func TestAgentryHarnessLongRunEvents(t *testing.T) {
 	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"retry","class":"capacity","status":529,"count":1,"text":"The model request failed…"}`); ev.Kind != EventModelRetry {
 		t.Errorf("a retry: %+v", ev)
 	}
-	// A summary that could not be made changed nothing the engine counts.
-	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"compaction_failed","reason":"threshold","text":"…"}`); ev.Kind != EventOther {
-		t.Errorf("a failed compaction: %+v", ev)
+	// A summary that could not be made is said with why one was wanted.
+	for _, reason := range []string{"threshold", "overflow", "request", "loop"} {
+		if ev := one(`{"v":2,"seq":5,"type":"warning","code":"compaction_failed","reason":"` + reason + `","text":"The conversation could not be summarised, so it was left as it was."}`); ev.Kind != EventCompactionFailed || ev.Text != reason {
+			t.Errorf("a failed compaction for %s: %+v", reason, ev)
+		}
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"compaction_failed","text":"The conversation could not be summarised."}`); ev.Kind != EventCompactionFailed || ev.Text != "The conversation could not be summarised." {
+		t.Errorf("a failed compaction with no reason: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"command_refused","reason":"prompt","text":"The command \"prompt\" was not taken: a turn is under way."}`); ev.Kind != EventCommandRefused || ev.Text != `The command "prompt" was not taken: a turn is under way.` {
+		t.Errorf("a refused command: %+v", ev)
+	}
+	// A reply with nothing in it is asked for again: no empty answer, which
+	// would tell the engine the run's answer was empty.
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"empty_reply","count":1,"text":"The model's reply held no text and no call, so it was asked again."}`); ev.Kind != EventEmptyReply || !strings.Contains(ev.Text, "asked again") {
+		t.Errorf("an empty reply: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"stop_reason","stopReason":"pause_turn","text":"The model's server ended a reply for \"pause_turn\", so the reply was not taken for an answer and the turn ended there."}`); ev.Kind != EventStopReason || !strings.Contains(ev.Text, `"pause_turn"`) {
+		t.Errorf("a reply ended for a reason the harness does not know: %+v", ev)
 	}
 	// The conversation's size after a summary, with no request's tokens.
 	ev := one(`{"v":2,"seq":6,"type":"usage","usage":{"input":0,"cacheRead":0,"cacheWrite":0,"output":0,"contextTokens":812,"contextLimit":32768,"compacted":true,"costUsd":0.04}}`)
@@ -704,5 +736,53 @@ func TestTheHarnesssCallLimitIsPastEveryToolsOwn(t *testing.T) {
 		if limit < own+time.Minute {
 			t.Errorf("%s may take %s, and the harness waits %s for a call", name, own, limit)
 		}
+	}
+}
+
+// Every warning the harness's protocol names reaches the engine as an event
+// of its own kind, with words: a code added to the protocol and not to the
+// adapter fails here, instead of passing unread as an event of no kind.
+func TestEveryWarningOfTheHarnessIsAnEventOfItsOwn(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "..", "runnerimage", "harness", "proto", "proto.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := map[string]string{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "Warn") || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Errorf("proto.%s is not a string written out, so this test cannot read it", name.Name)
+					continue
+				}
+				codes[name.Name], _ = strconv.Unquote(lit.Value)
+			}
+		}
+	}
+	if len(codes) < 9 {
+		t.Fatalf("the protocol's warning codes were not found: %v", codes)
+	}
+	a := &agentryHarnessAdapter{}
+	kinds := map[EventKind]string{}
+	for name, code := range codes {
+		line, _ := json.Marshal(proto.Event{V: proto.Version, Seq: 1, Type: proto.TypeWarning, Code: code, Reason: "threshold", Text: "What the harness says of it."})
+		evs := a.Events(line)
+		if len(evs) != 1 || evs[0].Kind == EventOther || evs[0].Text == "" {
+			t.Errorf("proto.%s (%q) reaches the engine as %+v", name, code, evs)
+			continue
+		}
+		if other, seen := kinds[evs[0].Kind]; seen {
+			t.Errorf("proto.%s and proto.%s are both %s", name, other, evs[0].Kind)
+		}
+		kinds[evs[0].Kind] = name
 	}
 }

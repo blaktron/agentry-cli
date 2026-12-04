@@ -307,3 +307,56 @@ func TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun(t *testin
 		t.Errorf("the report lost the masked summary:\n%s", text.String())
 	}
 }
+
+// The model's reasoning is kept in the run's event receipt, masked like any
+// other line, and is never the run's answer or part of its report's text.
+func TestReasoningIsKeptMaskedInTheReceiptAndIsNeverTheAnswer(t *testing.T) {
+	const held = "sekret-value-5678"
+	ad, err := adapter.Get(adapter.AgentryHarnessAdapterName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events bytes.Buffer
+	c := &eventCollector{adapter: ad, events: &events, redact: newRedactor("", map[string]string{"KEY": held}, nil)}
+	c.consume(strings.NewReader(strings.Join([]string{
+		`{"v":2,"seq":1,"type":"reasoning","text":"The tool printed the key ` + held + `, so I will not repeat it."}`,
+		`{"v":2,"seq":2,"type":"text","text":"Done."}`,
+		`{"v":2,"seq":3,"type":"usage","usage":{"input":90,"output":30,"contextTokens":120,"contextLimit":1000}}`,
+		`{"v":2,"seq":4,"type":"turn_end","reason":"answered","text":"Done."}`,
+	}, "\n") + "\n"))
+	got := events.String()
+	if strings.Contains(got, held) || !strings.Contains(got, `"text":"The tool printed the key [redacted], so I will not repeat it."`) {
+		t.Fatalf("the event receipt: %s", got)
+	}
+	if c.lastText != "Done." {
+		t.Errorf("the answer is %q", c.lastText)
+	}
+
+	dir := t.TempDir()
+	env := receipt.Envelope{
+		Agentry: receipt.EnvelopeVersion, Status: "ok", RunID: "run-1", Ref: "example/agent@1.0.0", OutDir: dir,
+		Harness: receipt.Harness{Adapter: adapter.AgentryHarnessAdapterName},
+	}
+	if err := env.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "receipts"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "receipts", "events.ndjson"), events.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report, err := runreport.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text bytes.Buffer
+	if err := report.Text(&text); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]string{"the report": text.String(), "the transcript": report.Transcript()} {
+		if strings.Contains(s, "will not repeat it") || strings.Contains(s, held) {
+			t.Errorf("%s holds the model's reasoning: %s", name, s)
+		}
+	}
+}
