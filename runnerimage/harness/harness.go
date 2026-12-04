@@ -239,9 +239,28 @@ func (h *Harness) connect(ctx context.Context) error {
 		}
 	}
 	h.overlap = map[string]bool{}
-	if h.cfg.Calls != nil {
-		for _, t := range h.cfg.Calls.Overlap {
+	if c := h.cfg.Calls; c != nil {
+		for _, t := range c.Overlap {
 			h.overlap[t] = true
+		}
+		// A tool the configuration does not class may overlap when the
+		// gateway's list marks it read-only. The mark is the server's
+		// word, which may be wrong; a wrong one can only race that
+		// server's own calls, which the model put in one reply.
+		if c.Hinted {
+			alone := map[string]bool{}
+			for _, t := range c.Alone {
+				alone[t] = true
+			}
+			// A name listed twice is the first listing's, as the tools the
+			// model is offered are.
+			seen := map[string]bool{}
+			for _, t := range listed {
+				if !seen[t.Name] && !alone[t.Name] && t.ReadOnly() {
+					h.overlap[t.Name] = true
+				}
+				seen[t.Name] = true
+			}
 		}
 	}
 	return nil

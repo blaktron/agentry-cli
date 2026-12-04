@@ -69,3 +69,15 @@ func Overlapping() []string {
 	sort.Strings(names)
 	return names
 }
+
+// Alone returns, in name order, the tools of the server whose calls run
+// alone: a harness that reads the gateway's hints keeps them alone whatever
+// they are marked.
+func Alone() []string {
+	names := make([]string, 0, len(alone))
+	for name := range alone {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}

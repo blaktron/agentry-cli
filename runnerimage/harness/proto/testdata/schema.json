@@ -8,6 +8,10 @@
   "config": {
     "callTimeoutSeconds": "int, optional",
     "calls": {
+      "alone": [
+        "string"
+      ],
+      "hinted": "bool, optional",
       "maxInFlight": "int",
       "overlap": [
         "string"

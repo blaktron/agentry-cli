@@ -50,7 +50,19 @@ type Tool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+	// Annotations are what the server says of the tool's behaviour. They
+	// are hints, which a server may get wrong.
+	Annotations *ToolAnnotations `json:"annotations,omitempty"`
 }
+
+// ToolAnnotations are the hints a tool's listing may carry.
+type ToolAnnotations struct {
+	// ReadOnlyHint says the tool changes nothing.
+	ReadOnlyHint bool `json:"readOnlyHint"`
+}
+
+// ReadOnly says the tool's listing marks it as changing nothing.
+func (t Tool) ReadOnly() bool { return t.Annotations != nil && t.Annotations.ReadOnlyHint }
 
 // Content is one item of a tool's result.
 type Content struct {

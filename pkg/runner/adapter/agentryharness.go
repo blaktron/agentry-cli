@@ -7,10 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/browser"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
+	"github.com/blaktron/agentry-cli/runnerimage/hostlink"
 	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 	"github.com/blaktron/agentry/pkg/manifest"
 )
@@ -156,10 +158,13 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 	}
 	cfg.Compaction = &proto.Compaction{Threshold: threshold, MaxTokens: compactAt, Checkpoint: checkpoint, Notes: notes}
 	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle}
-	// The calls of a reply that only read are sent together. Which tools
-	// those are is the tools server's to say, beside their definitions; a
-	// tool of any other server runs alone.
-	cfg.Calls = &proto.Calls{MaxInFlight: agentryHarnessInFlight, Overlap: toolsrv.Overlapping()}
+	// The calls of a reply that only read are sent together. Which of the
+	// tools server's tools those are is its own to say, beside their
+	// definitions. Every other tool of the runner's own servers runs alone:
+	// the tools server's others, the browser's (one page) and the host
+	// link's (one shell). A tool of a declared server may overlap when the
+	// gateway lists it as read-only, and runs alone when it is not marked.
+	cfg.Calls = &proto.Calls{MaxInFlight: agentryHarnessInFlight, Overlap: toolsrv.Overlapping(), Alone: runnersAlone(), Hinted: true}
 }
 
 func init() { Register(&agentryHarnessAdapter{}) }
@@ -569,4 +574,14 @@ func (a *agentryHarnessAdapter) EndingAnswer(message string) []byte {
 func agentryHarnessCommand(c proto.Command) []byte {
 	line, _ := json.Marshal(c) // a struct of strings always encodes
 	return append(line, '\n')
+}
+
+// runnersAlone is every tool of the runner's own servers whose calls run
+// alone, in name order: the tools server's that change something or hold
+// one thing at a time, the browser server's (they share one page) and the
+// host link's (they share one shell). Their marks are not read.
+func runnersAlone() []string {
+	names := slices.Concat(toolsrv.Alone(), browser.Tools(false), hostlink.Tools)
+	slices.Sort(names)
+	return slices.Compact(names)
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/browser"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
@@ -63,7 +65,7 @@ func TestAgentryHarnessCompilesAConfigurationItsHarnessReads(t *testing.T) {
 		Compaction:         &proto.Compaction{Threshold: 0.8, Checkpoint: checkpointText, Notes: spec.ChecklistForHarness},
 		Retry:              &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300},
 		// The tools server's reads are sent together, eight at most.
-		Calls: &proto.Calls{MaxInFlight: 8, Overlap: toolsrv.Overlapping()},
+		Calls: &proto.Calls{MaxInFlight: 8, Overlap: toolsrv.Overlapping(), Alone: runnersAlone(), Hinted: true},
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("configuration %+v\nwant          %+v", cfg, want)
@@ -787,5 +789,37 @@ func TestEveryWarningOfTheHarnessIsAnEventOfItsOwn(t *testing.T) {
 			t.Errorf("proto.%s and proto.%s are both %s", name, other, evs[0].Kind)
 		}
 		kinds[evs[0].Kind] = name
+	}
+}
+
+// The runner's own tools that run alone stay alone whatever the gateway's
+// list marks them: every tools server tool not classed to overlap, and
+// every tool of the browser and of the host link. A declared server's
+// marked tools may overlap.
+func TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked(t *testing.T) {
+	r, err := (&agentryHarnessAdapter{}).Compile(agentryHarnessInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := proto.DecodeConfig(bytes.NewReader(r.Files["harness.json"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Calls == nil || !cfg.Calls.Hinted {
+		t.Fatalf("the calls block does not read the gateway's marks: %+v", cfg.Calls)
+	}
+	alone := map[string]bool{}
+	for _, name := range cfg.Calls.Alone {
+		alone[name] = true
+	}
+	for _, name := range slices.Concat(toolsrv.Alone(), browser.Tools(false), hostlink.Tools) {
+		if !alone[name] {
+			t.Errorf("%s is not kept alone", name)
+		}
+	}
+	for _, name := range cfg.Calls.Overlap {
+		if alone[name] {
+			t.Errorf("%s is both overlapping and alone", name)
+		}
 	}
 }

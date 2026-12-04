@@ -2296,6 +2296,19 @@
           ]
         },
         {
+          "path": "internal/harnesstest/hinted_test.go",
+          "tests": [
+            "TestAToolMarkedReadOnlyOverlapsAndOthersRunAlone",
+            "TestWithoutHintedAMarkedToolRunsAlone"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
           "path": "internal/harnesstest/longrun_test.go",
           "tests": [
             "TestALongResultKeepsItsStartAndSaysHowToReadTheRest",
@@ -4702,7 +4715,8 @@
             "TestAgentryHarnessLongRunSettings",
             "TestAgentryHarnessProviderGoldens",
             "TestTheHarnesssCallLimitIsPastEveryToolsOwn",
-            "TestEveryWarningOfTheHarnessIsAnEventOfItsOwn"
+            "TestEveryWarningOfTheHarnessIsAnEventOfItsOwn",
+            "TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked"
           ],
           "fuzz": [],
           "benchmarks": [],
