@@ -1100,3 +1100,51 @@ func TestAConversationsCostIsARunningTotalFromItsRecord(t *testing.T) {
 		t.Errorf("with no prices: %v", got)
 	}
 }
+
+// A server may use a call id of its own again in a later reply. Each call
+// is still answered with its own result, and the server is sent back the
+// ids it gave, as it gave them.
+func TestACallIDTheServerUsesAgainNamesANewCall(t *testing.T) {
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				asks("c1", "fs_read", `{"path":"one.txt"}`),
+				asks("c1", "fs_read", `{"path":"two.txt"}`),
+				asks("c1", "fs_read", `{"path":"three.txt"}`),
+				scriptedmodel.Text("Three files read."),
+				asks("c1", "fs_read", `{"path":"four.txt"}`),
+				scriptedmodel.Text("Four files read."),
+			)
+			g := newGateway(t, "fs_read")
+			g.call = contentsOfPath
+			dir := t.TempDir()
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("exit %d, stderr: %s", code, stderr)
+			}
+			// A new process carries the conversation on from its record.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "And four.txt.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			reqs := model.Requests()
+			if len(reqs) != 6 || len(g.called()) != 4 {
+				t.Fatalf("%d requests and %d calls, want 6 and 4", len(reqs), len(g.called()))
+			}
+			for i, r := range reqs {
+				calls := min(i, 3)
+				if i == 5 {
+					calls = 4
+				}
+				for _, w := range ownResults(r, calls, false) {
+					t.Errorf("request %d: %s", i+1, w)
+				}
+				for _, m := range r.Messages {
+					for _, c := range m.Calls {
+						if c.ID != "c1" {
+							t.Errorf("request %d: the call for %s went back as %q, the server named it c1", i+1, c.Arguments, c.ID)
+						}
+					}
+				}
+			}
+		})
+	}
+}

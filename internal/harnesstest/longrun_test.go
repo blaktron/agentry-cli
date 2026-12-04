@@ -804,6 +804,62 @@ func TestOldResultsAreClearedOnlyOnceTheCacheIsCold(t *testing.T) {
 	}
 }
 
+// A clear replaces the results it was made for and no other, where every
+// call of the conversation has the same id: each cleared result's note
+// gives its own size, the newer results stay, and a later clear can still
+// reach them.
+func TestAClearReachesOnlyItsOwnResultsWhereCallIDsRepeat(t *testing.T) {
+	cold := set("coldClear", map[string]any{"afterSeconds": 300, "keepTurns": 2, "keepBrowser": 1, "minBytes": 512})
+	body := func(turn int) string {
+		return fmt.Sprintf("turn %d: ", turn) + strings.Repeat("abcdefghij", 60+turn)
+	}
+	placeholder := func(turn int) string {
+		return fmt.Sprintf("[Note from the agent runtime: fs_read returned %d bytes here. You read them in full at the time, "+
+			"and your later replies were written with them. They were then set aside to save space. "+
+			"Call the tool again if you need the text.]", len(body(turn)))
+	}
+	dir := t.TempDir()
+	g := newGateway(t, "fs_read")
+	turn := 0
+	g.call = func(context.Context, string, json.RawMessage) (string, string) {
+		return textResult(body(turn)), ""
+	}
+	// takes runs one turn of one call and returns the results its first
+	// request carried, oldest first.
+	takes := func() []string {
+		t.Helper()
+		turn++
+		model := scriptedmodel.New(t, asks("c1", "fs_read", `{"path":"a.txt"}`), scriptedmodel.Text(fmt.Sprintf("Turn %d is done.", turn)))
+		if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: fmt.Sprintf("Do turn %d.", turn), configEdit: cold}); code != harness.ExitAnswered {
+			t.Fatalf("turn %d: exit %d, stderr: %s", turn, code, stderr)
+		}
+		var sent []string
+		for _, m := range model.Requests()[0].Messages {
+			for _, r := range m.Results {
+				sent = append(sent, r.Text)
+			}
+		}
+		return sent
+	}
+	same := func(what string, got, want []string) {
+		t.Helper()
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s, the results sent were\n%s\nwant\n%s", what, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	for range 4 {
+		takes()
+	}
+	// The conversation rests: the fifth turn clears the first two turns'
+	// results and keeps those of the two turns before it.
+	age(t, dir, "run-1", time.Hour)
+	same("after the first rest", takes(), []string{placeholder(1), placeholder(2), body(3), body(4)})
+	// It rests again: the sixth turn clears the third turn's result, which
+	// has the id of two results cleared before.
+	age(t, dir, "run-1", time.Hour)
+	same("after the second rest", takes(), []string{placeholder(1), placeholder(2), placeholder(3), body(4), body(5)})
+}
+
 // compaction is a configuration edit: a window of window tokens and a
 // summary at half of it.
 func compaction(window int) func(map[string]any) {

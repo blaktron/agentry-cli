@@ -900,16 +900,23 @@ func (h *Harness) endStopped() string {
 		}
 	}
 	if last >= 0 {
-		answered := map[string]bool{}
+		// answered counts the results recorded for each call id: a reply
+		// may use an id for more than one call.
+		answered := map[string]int{}
 		for _, e := range entries[last+1:] {
 			if e.Kind == convo.KindResult {
-				answered[e.CallID] = true
+				answered[e.CallID]++
 			}
 		}
 		for _, p := range entries[last].Parts {
-			if p.Kind == llm.Call && !answered[p.CallID] {
-				_ = h.result(p, llm.Part{Failed: true, Text: notRunStopped})
+			if p.Kind != llm.Call {
+				continue
 			}
+			if answered[p.CallID] > 0 {
+				answered[p.CallID]--
+				continue
+			}
+			_ = h.result(p, llm.Part{Failed: true, Text: notRunStopped})
 		}
 	}
 	_ = h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteStopped, Text: stoppedNote})

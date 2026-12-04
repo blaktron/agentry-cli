@@ -303,6 +303,47 @@ func TestADeniedCallIsItsResultAndTheTurnGoesOn(t *testing.T) {
 	}
 }
 
+// A reply may use one id for all its calls. A turn stopped in the middle of
+// them still leaves each call a result of its own in the record.
+func TestAnInterruptSettlesEveryCallOfAReplyThatRepeatsAnID(t *testing.T) {
+	model := scriptedmodel.New(t, scriptedmodel.ToolCalls(
+		scriptedmodel.Call{ID: "c1", Name: "fs_read", Arguments: `{"path":"a.txt"}`},
+		scriptedmodel.Call{ID: "c1", Name: "run_command", Arguments: `{"command":"make deploy"}`},
+		scriptedmodel.Call{ID: "c1", Name: "fs_read", Arguments: `{"path":"b.txt"}`},
+	))
+	g := newGateway(t, "fs_read", "run_command")
+	started := make(chan struct{})
+	g.call = func(ctx context.Context, name string, _ json.RawMessage) (string, string) {
+		if name == "run_command" {
+			close(started)
+			<-ctx.Done()
+		}
+		return textResult("ok"), ""
+	}
+	dir := t.TempDir()
+	s := serve(t, model, g, dir, nil)
+	s.open("chat-1")
+	s.send(proto.Command{Type: proto.CmdPrompt, Text: "Read a.txt, deploy, read b.txt."})
+	for range 2 {
+		ask, _ := s.until(proto.TypePermission)
+		s.send(proto.Command{Type: proto.CmdPermit, CallID: ask.CallID})
+	}
+	<-started
+	s.send(proto.Command{Type: proto.CmdInterrupt})
+	if end, _ := s.until(proto.TypeTurnEnd); end.Reason != proto.EndInterrupted {
+		t.Fatalf("the turn's end: %+v", end)
+	}
+	var results []string
+	for _, e := range entries(t, dir, "chat-1") {
+		if e.Kind == convo.KindResult {
+			results = append(results, e.Result.Name+": "+e.Result.Text)
+		}
+	}
+	if len(results) != 3 || results[0] != "fs_read: ok" || !strings.HasPrefix(results[1], "run_command: The turn was stopped before this call returned") || !strings.HasPrefix(results[2], "fs_read: Not run") {
+		t.Errorf("the record's results: %q", results)
+	}
+}
+
 func TestAnInterruptEndsTheTurnWithEveryOpenCallSettled(t *testing.T) {
 	model := scriptedmodel.New(t,
 		scriptedmodel.ToolCalls(

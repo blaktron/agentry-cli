@@ -378,3 +378,157 @@ func TestWhenThingsHappenedIsNoPartOfTheMessages(t *testing.T) {
 		t.Errorf("a call that took under a millisecond is written as %s", line)
 	}
 }
+
+// A call is answered with the result recorded for it, not with the first
+// result that carries its id: a server may use an id again in a later
+// reply, or twice in one.
+func TestProjectAnswersEachCallWithItsOwnResult(t *testing.T) {
+	entries := []Entry{
+		{Kind: KindHeader, Version: Version, Conversation: "c"},
+		{Kind: KindUser, Text: "task"},
+		{Kind: KindAssistant, Parts: []llm.Part{call("call_1", "fs_read")}},
+		{Kind: KindCall, CallID: "call_1"},
+		{Kind: KindResult, CallID: "call_1", Result: result("call_1", "FIRST")},
+		{Kind: KindAssistant, Parts: []llm.Part{call("call_1", "fs_read")}},
+		{Kind: KindCall, CallID: "call_1"},
+		{Kind: KindResult, CallID: "call_1", Result: result("call_1", "SECOND")},
+		// One reply that uses an id twice: its results are the calls' in
+		// the order they were recorded.
+		{Kind: KindAssistant, Parts: []llm.Part{call("call_1", "fs_read"), call("call_1", "fs_list")}},
+		{Kind: KindCall, CallID: "call_1"},
+		{Kind: KindResult, CallID: "call_1", Result: result("call_1", "THIRD")},
+		{Kind: KindCall, CallID: "call_1"},
+		{Kind: KindResult, CallID: "call_1", Result: result("call_1", "FOURTH")},
+		// An id used again by a reply whose call was started and never
+		// answered, and by one whose call was never started.
+		{Kind: KindAssistant, Parts: []llm.Part{call("call_1", "fs_read"), call("call_1", "fs_read")}},
+		{Kind: KindCall, CallID: "call_1"},
+	}
+	want := strings.Join([]string{
+		"user text:task",
+		"assistant call:call_1",
+		"user result:call_1=FIRST",
+		"assistant call:call_1",
+		"user result:call_1=SECOND",
+		"assistant call:call_1 | call:call_1",
+		"user result:call_1=THIRD | result:call_1=FOURTH",
+		"assistant call:call_1 | call:call_1",
+		"user result:call_1=" + Interrupted + "! | result:call_1=" + NotRun + "!",
+	}, "\n")
+	if got := shape(Project(entries)); got != want {
+		t.Errorf("messages:\n%s\nwant:\n%s", got, want)
+	}
+	msgs := Project(entries)
+	if r := msgs[6].Parts[1]; r.Name != "fs_list" {
+		t.Errorf("the second result of the reply is named %q, its call fs_list", r.Name)
+	}
+}
+
+// A clear names the result entry it replaces, so a call id that is used
+// again loses only the result that was cleared. A clear written without the
+// entry replaces every result of its call id recorded before it, and none
+// recorded after.
+func TestAClearReplacesTheResultItNames(t *testing.T) {
+	entries := []Entry{
+		{Kind: KindHeader, Version: Version, Conversation: "c"},
+		{Kind: KindUser, Text: "task"},
+		{Kind: KindAssistant, Parts: []llm.Part{call("call_1", "fs_read")}},
+		{Kind: KindCall, CallID: "call_1"},
+		{Kind: KindResult, CallID: "call_1", Result: result("call_1", "FIRST")},
+		{Kind: KindAssistant, Parts: []llm.Part{call("call_1", "fs_read")}},
+		{Kind: KindCall, CallID: "call_1"},
+		{Kind: KindResult, CallID: "call_1", Result: result("call_1", "SECOND")},
+		{Kind: KindAssistant, Parts: []llm.Part{{Kind: llm.Text, Text: "done"}}},
+		{Kind: KindUser, Text: "next"},
+	}
+	after := func(clear Cleared) string {
+		all := append(append([]Entry(nil), entries...),
+			Entry{Kind: KindClear, Cleared: []Cleared{clear}},
+			Entry{Kind: KindAssistant, Parts: []llm.Part{call("call_1", "fs_read")}},
+			Entry{Kind: KindCall, CallID: "call_1"},
+			Entry{Kind: KindResult, CallID: "call_1", Result: result("call_1", "THIRD")},
+		)
+		return shape(Project(all))
+	}
+	messages := func(first, second string) string {
+		return strings.Join([]string{
+			"user text:task",
+			"assistant call:call_1",
+			"user result:call_1=" + first,
+			"assistant call:call_1",
+			"user result:call_1=" + second,
+			"assistant text:done",
+			"user text:next",
+			"assistant call:call_1",
+			"user result:call_1=THIRD",
+		}, "\n")
+	}
+	if got, want := after(Cleared{CallID: "call_1", Text: "[cleared]", Entry: 4}), messages("[cleared]", "SECOND"); got != want {
+		t.Errorf("a clear of the first result:\n%s\nwant:\n%s", got, want)
+	}
+	if got, want := after(Cleared{CallID: "call_1", Text: "[cleared]", Entry: 7}), messages("FIRST", "[cleared]"); got != want {
+		t.Errorf("a clear of the second result:\n%s\nwant:\n%s", got, want)
+	}
+	if got, want := after(Cleared{CallID: "call_1", Text: "[cleared]"}), messages("[cleared]", "[cleared]"); got != want {
+		t.Errorf("a clear that names no entry:\n%s\nwant:\n%s", got, want)
+	}
+	// An entry that is no result, or one written after the clear, is not
+	// one a clear can have replaced.
+	for _, entry := range []int{2, 13, 99, -1} {
+		if got, want := after(Cleared{CallID: "call_1", Text: "[cleared]", Entry: entry}), messages("FIRST", "SECOND"); got != want {
+			t.Errorf("a clear of entry %d:\n%s\nwant:\n%s", entry, got, want)
+		}
+	}
+}
+
+// A record may hold the same call id in every reply, as one does whose
+// server gave its calls no ids and whose client numbered them by their
+// place in a reply. It opens as it is, and each call is answered with its
+// own result.
+func TestAFileWithRepeatedCallIDsAnswersEachCall(t *testing.T) {
+	const id = "repeated-ids"
+	file, err := os.ReadFile(filepath.Join("testdata", id+".jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, id+".jsonl")
+	if err := os.WriteFile(path, file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, existed, err := Open(dir, id)
+	if err != nil || !existed {
+		t.Fatalf("open: existed %v, %v", existed, err)
+	}
+	want := strings.Join([]string{
+		"user text:Read a.txt and say what it holds.",
+		"assistant call:call_1",
+		"user result:call_1=the contents of one.txt",
+		"assistant call:call_1",
+		"user result:call_1=the contents of two.txt",
+		"assistant call:call_1",
+		"user result:call_1=the contents of three.txt",
+		"assistant text:Three files read.",
+	}, "\n")
+	results := 0
+	for _, e := range l.Entries() {
+		if e.Kind == KindResult {
+			results++
+			if e.CallID != "call_1" {
+				t.Fatalf("the file holds a result of the call %s", e.CallID)
+			}
+		}
+	}
+	if results != 3 {
+		t.Fatalf("the file holds %d results, want three that share an id", results)
+	}
+	if got := shape(l.Messages()); got != want {
+		t.Errorf("messages:\n%s\nwant:\n%s", got, want)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != string(file) {
+		t.Errorf("opening the file changed it: %v", err)
+	}
+}

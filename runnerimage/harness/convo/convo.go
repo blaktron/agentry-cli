@@ -149,6 +149,11 @@ type Entry struct {
 type Cleared struct {
 	CallID string `json:"callId"`
 	Text   string `json:"text"`
+	// Entry is the index in the file of the result entry that is replaced.
+	// A call id can be used more than once in a conversation, and the entry
+	// says which of its results is meant. A clear written without one
+	// replaces every result of the call id that was recorded before it.
+	Entry int `json:"entry,omitempty"`
 }
 
 // Texts the model is shown for a call that has no recorded result.
@@ -325,11 +330,55 @@ func Live(entries []Entry) int {
 	return 0
 }
 
+// Placeholders is the text each cleared result is replaced by, under the
+// index of its result entry.
+func Placeholders(entries []Entry) map[int]string {
+	out := map[int]string{}
+	// results is the result entries of each call id so far, oldest first.
+	results := map[string][]int{}
+	for i, e := range entries {
+		switch e.Kind {
+		case KindResult:
+			if e.Result != nil {
+				results[e.CallID] = append(results[e.CallID], i)
+			}
+		case KindClear:
+			for _, c := range e.Cleared {
+				switch {
+				case c.Entry == 0:
+					// The first entry of a file is its header, so no
+					// result is at index zero: the clear names none.
+					for _, r := range results[c.CallID] {
+						out[r] = c.Text
+					}
+				case c.Entry > 0 && c.Entry < i && entries[c.Entry].Kind == KindResult && entries[c.Entry].Result != nil:
+					out[c.Entry] = c.Text
+					// Any other index names no result written before the
+					// clear, and replaces nothing.
+				}
+			}
+		}
+	}
+	return out
+}
+
+// answers is what the record holds for one reply's calls: the result
+// entries of each call id in the order they were recorded, and how many
+// calls of each id were started.
+type answers struct {
+	results map[string][]int
+	started map[string]int
+}
+
 // Project is Messages for a list of entries.
+//
+// A result answers a call of the reply it was recorded after, never one of
+// another reply, so a call id that a server uses again names a new call.
+// Where one reply uses an id more than once, its results answer its calls
+// in the order they were recorded.
 func Project(entries []Entry) []llm.Message {
-	started := map[string]bool{}
-	results := map[string]llm.Part{}
-	cleared := map[string]string{}
+	replies := map[int]*answers{}
+	cleared := Placeholders(entries)
 	stubs := map[int]string{}
 	lastAssistant := -1
 	summary := -1
@@ -339,24 +388,22 @@ func Project(entries []Entry) []llm.Message {
 	for i, e := range entries {
 		switch e.Kind {
 		case KindCall:
-			started[e.CallID] = true
+			if a := replies[lastAssistant]; a != nil {
+				a.started[e.CallID]++
+			}
 		case KindResult:
-			if e.Result != nil {
-				if _, dup := results[e.CallID]; !dup {
-					results[e.CallID] = *e.Result
-				}
+			if a := replies[lastAssistant]; a != nil && e.Result != nil {
+				a.results[e.CallID] = append(a.results[e.CallID], i)
 			}
 		case KindAssistant:
 			lastAssistant = i
+			replies[i] = &answers{results: map[string][]int{}, started: map[string]int{}}
 		case KindStub:
 			if lastAssistant >= 0 {
 				stubs[lastAssistant] = e.Text
 			}
 		case KindClear:
 			edited = i
-			for _, c := range e.Cleared {
-				cleared[c.CallID] = c.Text
-			}
 		case KindCompaction:
 			edited = i
 			summary = i
@@ -370,18 +417,25 @@ func Project(entries []Entry) []llm.Message {
 			}
 		}
 	}
-	answer := func(calls []llm.Part) []llm.Part {
+	// answer is the results of the calls of the reply at index reply.
+	answer := func(reply int, calls []llm.Part) []llm.Part {
 		var out []llm.Part
+		a := replies[reply]
+		seen := map[string]int{}
 		for _, c := range calls {
-			r, ok := results[c.CallID]
-			switch text, gone := cleared[c.CallID]; {
-			case ok && gone:
-				r = llm.Part{Text: text}
-			case !ok:
-				r = llm.Part{Kind: llm.Result, Failed: true, Text: NotRun}
-				if started[c.CallID] {
-					r.Text = Interrupted
+			n := seen[c.CallID]
+			seen[c.CallID]++
+			var r llm.Part
+			switch recorded := a.results[c.CallID]; {
+			case n < len(recorded):
+				r = *entries[recorded[n]].Result
+				if text, gone := cleared[recorded[n]]; gone {
+					r = llm.Part{Text: text}
 				}
+			case n < a.started[c.CallID]:
+				r = llm.Part{Failed: true, Text: Interrupted}
+			default:
+				r = llm.Part{Failed: true, Text: NotRun}
 			}
 			r.Kind, r.CallID, r.Name = llm.Result, c.CallID, c.Name
 			out = append(out, r)
@@ -402,23 +456,27 @@ func Project(entries []Entry) []llm.Message {
 	if summary >= 0 {
 		user(llm.Part{Kind: llm.Text, Text: entries[summary].Text})
 	}
-	var open []llm.Part // the last assistant message's calls, not yet answered
+	// open is the calls of the reply at index asked that are not answered
+	// yet.
+	var open []llm.Part
+	asked := -1
 	for i := Live(entries); i < len(entries); i++ {
 		e := entries[i]
 		switch e.Kind {
 		case KindUser:
-			parts := answer(open)
+			parts := answer(asked, open)
 			open = nil
 			user(append(parts, llm.Part{Kind: llm.Text, Text: e.Text})...)
 		case KindAssistant:
 			if len(open) > 0 {
-				user(answer(open)...)
+				user(answer(asked, open)...)
 				open = nil
 			}
 			if stub, ok := stubs[i]; ok {
 				msgs = append(msgs, llm.Message{Role: llm.Assistant, Parts: []llm.Part{{Kind: llm.Text, Text: stub}}})
 				continue
 			}
+			asked = i
 			var parts []llm.Part
 			for _, p := range e.Parts {
 				if p.Kind == llm.Reasoning && i < edited {
@@ -436,7 +494,7 @@ func Project(entries []Entry) []llm.Message {
 		}
 	}
 	if len(open) > 0 {
-		user(answer(open)...)
+		user(answer(asked, open)...)
 	}
 	return msgs
 }

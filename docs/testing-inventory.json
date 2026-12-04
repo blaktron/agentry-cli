@@ -2263,7 +2263,8 @@
             "TestOpenAIsOwnAPICutCallsAndRefusals",
             "TestOneRunOnGemini",
             "TestGeminiCutAnswersAndRefusals",
-            "TestAConversationsCostIsARunningTotalFromItsRecord"
+            "TestAConversationsCostIsARunningTotalFromItsRecord",
+            "TestACallIDTheServerUsesAgainNamesANewCall"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2290,6 +2291,7 @@
             "TestCallAfterCallInSilenceIsAnsweredAndNeverEndsTheTurn",
             "TestAConversationIsSummarisedAtASizeOfItsOwnInALargeWindow",
             "TestOldResultsAreClearedOnlyOnceTheCacheIsCold",
+            "TestAClearReachesOnlyItsOwnResultsWhereCallIDsRepeat",
             "TestAConversationNearTheWindowIsReplacedByASummary",
             "TestAConversationAlreadyPastTheWindowIsSummarisedFromABoundedCopy",
             "TestACompactionKeepsTheCallsTheModelHasNotReadTheResultsOf",
@@ -2343,6 +2345,7 @@
           "tests": [
             "TestASessionRunsEachPromptAsATurnOfOneConversation",
             "TestADeniedCallIsItsResultAndTheTurnGoesOn",
+            "TestAnInterruptSettlesEveryCallOfAReplyThatRepeatsAnID",
             "TestAnInterruptEndsTheTurnWithEveryOpenCallSettled",
             "TestATurnStoppedInTheMiddleOfAnAnswerKeepsWhatWasWritten",
             "TestASteerJoinsTheConversationAtTheNextBoundary",
@@ -12005,7 +12008,10 @@
             "TestOpenRefuses",
             "TestProjectAppliesTheRecordsEdits",
             "TestAFileWithNoTimesReadsAsItDid",
-            "TestWhenThingsHappenedIsNoPartOfTheMessages"
+            "TestWhenThingsHappenedIsNoPartOfTheMessages",
+            "TestProjectAnswersEachCallWithItsOwnResult",
+            "TestAClearReplacesTheResultItNames",
+            "TestAFileWithRepeatedCallIDsAnswersEachCall"
           ],
           "fuzz": [],
           "benchmarks": [],

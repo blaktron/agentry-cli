@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -389,12 +387,4 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 		resp.Finish = FinishOther
 	}
 	return resp, nil
-}
-
-// newCallID is an id for a call the server gave none. Results are matched
-// to calls by id across the whole conversation, so it must not repeat.
-func newCallID() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return "call_" + hex.EncodeToString(b[:])
 }

@@ -42,8 +42,7 @@ var replays = []replay{
 	{name: "a round of searches made over and over, summary or not", play: repeatedRound(false)},
 	{name: "replies that stop carrying reasoning", play: reasoningStops,
 		defect: "a model that was reasoning and has stopped is left to go on as it is"},
-	{name: "a server that gives its calls no ids", play: callsWithoutIDs,
-		defect: "a call whose id an earlier reply used is answered with the earlier call's result"},
+	{name: "a server that gives its calls no ids", play: callsWithoutIDs},
 	{name: "a refusal", play: refusals,
 		defect: "a reply the model refused to give ends the turn as answered, or as a broken connection"},
 	{name: "an answer the content filter ended", play: filteredAnswers,
@@ -195,34 +194,87 @@ func reasoningStops(t *testing.T) []string {
 }
 
 // callsWithoutIDs is a Chat Completions server that gives no call an id,
-// over three replies of one call each. Every call has a result of its own.
+// over three replies of one call each, and a fourth reply of one call once
+// the conversation is carried on by a new process. Every call has a result
+// of its own.
 func callsWithoutIDs(t *testing.T) []string {
 	ask := func(path string) scriptedmodel.Step {
 		return scriptedmodel.ToolCalls(scriptedmodel.Call{Name: "fs_read", Arguments: `{"path":"` + path + `"}`}).WithoutCallIDs()
 	}
-	model := scriptedmodel.New(t, ask("one.txt"), ask("two.txt"), ask("three.txt"), scriptedmodel.Text("Three files read."))
+	model := scriptedmodel.New(t,
+		ask("one.txt"), ask("two.txt"), ask("three.txt"), scriptedmodel.Text("Three files read."),
+		ask("four.txt"), scriptedmodel.Text("Four files read."),
+	)
 	g := newGateway(t, "fs_read")
-	g.call = func(_ context.Context, _ string, args json.RawMessage) (string, string) {
-		var a struct{ Path string }
-		_ = json.Unmarshal(args, &a)
-		return textResult("the contents of " + a.Path), ""
-	}
-	code, _, stderr := run(t, model, g, runOpts{configEdit: chat(model, nil)})
-	reqs := model.Requests()
-	if code != harness.ExitAnswered || len(reqs) != 4 || len(g.called()) != 3 {
+	g.call = contentsOfPath
+	dir := t.TempDir()
+	code, _, stderr := run(t, model, g, runOpts{dir: dir, configEdit: chat(model, nil)})
+	if reqs := model.Requests(); code != harness.ExitAnswered || len(reqs) != 4 || len(g.called()) != 3 {
 		t.Fatalf("exit %d after %d requests and %d calls, stderr: %s", code, len(reqs), len(g.called()), stderr)
+	}
+	code, _, stderr = run(t, model, g, runOpts{dir: dir, task: "And four.txt.", configEdit: chat(model, nil)})
+	reqs := model.Requests()
+	if code != harness.ExitAnswered || len(reqs) != 6 || len(g.called()) != 4 {
+		t.Fatalf("carried on: exit %d after %d requests and %d calls, stderr: %s", code, len(reqs), len(g.called()), stderr)
 	}
 
 	var wrong faults
-	var results []string
-	for _, m := range reqs[3].Messages {
-		for _, r := range m.Results {
-			results = append(results, r.Text)
+	for i, r := range reqs {
+		// The first request has no call yet, and each one after it one
+		// more, but for the request the new process opens with.
+		calls := min(i, 3)
+		if i == 5 {
+			calls = 4
+		}
+		for _, w := range ownResults(r, calls, true) {
+			wrong.add("request %d: %s", i+1, w)
 		}
 	}
-	want := []string{"the contents of one.txt", "the contents of two.txt", "the contents of three.txt"}
-	if strings.Join(results, " | ") != strings.Join(want, " | ") {
-		wrong.add("the model was sent the results %q, want %q", results, want)
+	return wrong
+}
+
+// contentsOfPath is a file tool whose result names the path it was asked
+// for.
+func contentsOfPath(_ context.Context, _ string, args json.RawMessage) (string, string) {
+	var a struct{ Path string }
+	_ = json.Unmarshal(args, &a)
+	return textResult("the contents of " + a.Path), ""
+}
+
+// ownResults is what is wrong with the calls and results a request carries,
+// where the request is to carry so many calls to contentsOfPath: each call
+// is followed by a result that has the call's id and names the call's path,
+// and, with distinct, no id names two calls.
+func ownResults(r scriptedmodel.Request, calls int, distinct bool) []string {
+	var wrong faults
+	var open []scriptedmodel.Call
+	ids := map[string]bool{}
+	n := 0
+	for _, m := range r.Messages {
+		for _, res := range m.Results {
+			if len(open) == 0 {
+				wrong.add("the result %q answers no call", res.Text)
+				continue
+			}
+			c := open[0]
+			open = open[1:]
+			var a struct{ Path string }
+			_ = json.Unmarshal([]byte(c.Arguments), &a)
+			if res.CallID != c.ID || res.Text != "the contents of "+a.Path {
+				wrong.add("the call %s for %s was answered with the result %s, %q", c.ID, a.Path, res.CallID, res.Text)
+			}
+		}
+		for _, c := range m.Calls {
+			if c.ID == "" || (distinct && ids[c.ID]) {
+				wrong.add("the id %q names more than one call", c.ID)
+			}
+			ids[c.ID] = true
+			open = append(open, c)
+			n++
+		}
+	}
+	if n != calls || len(open) != 0 {
+		wrong.add("%d call(s), %d of them not answered, want %d answered", n, len(open), calls)
 	}
 	return wrong
 }
