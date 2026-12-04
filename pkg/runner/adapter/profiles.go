@@ -221,6 +221,17 @@ func CheckExtraBody(m policy.Model) json.RawMessage {
 	return out.ExtraBody
 }
 
+// Reasons reports whether m's family profile says it reasons: its template
+// is switched to thinking, or its earlier reasoning is sent back. Only a
+// model on an endpoint of the person's own has a profile.
+func Reasons(m policy.Model) bool {
+	if !m.OwnEndpoint() {
+		return false
+	}
+	p := profileFor(m.Name)
+	return p != nil && (p.enableThinking != nil && *p.enableThinking || p.replayReasoning != nil && *p.replayReasoning)
+}
+
 // ReplaysReasoning reports whether a run sends m's earlier reasoning back,
 // as its family needs.
 func ReplaysReasoning(m policy.Model) bool {

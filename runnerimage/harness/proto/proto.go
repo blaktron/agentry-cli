@@ -129,6 +129,12 @@ type Loop struct {
 	// that never does is left alone. Zero looks for none. Such a streak
 	// is answered like any other, but never ends a turn.
 	Quiet int `json:"quiet,omitempty"`
+	// Unreasoned is how many replies in a row that make calls and hold no
+	// reasoning are a streak, once the model has reasoned in the turn: a
+	// model that reasons and then stops has often lost its thread, before
+	// any repeated call shows it. Zero looks for none. Such a streak is
+	// answered like any other, but never ends a turn.
+	Unreasoned int `json:"unreasoned,omitempty"`
 	// EscalateAfter is how many answers in a row are a message. The next
 	// streak is answered with a summary that replaces the conversation, so
 	// the model starts again from its notes, and the count begins again.
@@ -336,8 +342,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("harness configuration: loop.repeats and loop.cycleRepeats count at least 2 repeats, and loop.maxPeriod at least 2 calls")
 	case c.Loop != nil && (c.Loop.Window < 0 || c.Loop.Stale < 0 || c.Loop.Stale > c.Loop.Window || (c.Loop.Stale == 0) != (c.Loop.Window == 0) || c.Loop.Window > 0 && c.Loop.Stale < 2):
 		return Config{}, fmt.Errorf("harness configuration: loop.stale counts at least 2 and at most loop.window calls, and the two are set together")
-	case c.Loop != nil && (c.Loop.EscalateAfter < 0 || c.Loop.Summaries < 0 || c.Loop.Quiet < 0):
-		return Config{}, fmt.Errorf("harness configuration: loop.escalateAfter, loop.summaries and loop.quiet must not be negative")
+	case c.Loop != nil && (c.Loop.EscalateAfter < 0 || c.Loop.Summaries < 0 || c.Loop.Quiet < 0 || c.Loop.Unreasoned < 0):
+		return Config{}, fmt.Errorf("harness configuration: loop.escalateAfter, loop.summaries, loop.quiet and loop.unreasoned must not be negative")
 	case c.ColdClear != nil && (c.ColdClear.AfterSeconds <= 0 || c.ColdClear.KeepTurns < 0 || c.ColdClear.KeepBrowser < 0 || c.ColdClear.MinBytes < 0):
 		return Config{}, fmt.Errorf("harness configuration: coldClear.afterSeconds must be positive, and keepTurns, keepBrowser and minBytes not negative")
 	case c.Compaction != nil && (c.Compaction.Threshold <= 0 || c.Compaction.Threshold >= 1):
@@ -412,7 +418,9 @@ const (
 	// WarnLoopNudge: the model repeated a call and was told to reach its
 	// goal another way. Tool names the call, Count how often it repeated.
 	// With the reason NudgeQuiet it made Count calls in a row without a
-	// word of reasoning or text, and was told to take stock.
+	// word of reasoning or text, and was told to take stock; with
+	// NudgeUnreasoned it gave Count replies in a row with calls and no
+	// reasoning, after it had reasoned, and was told to think again.
 	WarnLoopNudge = "loop_nudge"
 	// WarnLengthRecovery: a reply cut off at the output limit was taken out
 	// of what the model is sent, and the model was told. Reason is what was
@@ -422,7 +430,9 @@ const (
 	// is how many.
 	WarnColdClear = "cold_clear"
 	// WarnCompaction: the conversation was replaced by a summary. Reason is
-	// why, one of the Compaction constants.
+	// why, one of the Compaction constants. Streak, with CompactionLoop, is
+	// the kind of streak that set it off: StreakRepeats, NudgeQuiet or
+	// NudgeUnreasoned.
 	WarnCompaction = "compaction"
 	// WarnCompactionFailed: a summary could not be made, and the
 	// conversation was left as it was. Reason is why one was wanted.
@@ -447,6 +457,14 @@ const (
 	// things stood (a prompt while a turn is under way, an answer to nothing
 	// asked). Reason is the command's type. The session goes on.
 	WarnCommandRefused = "command_refused"
+	// WarnFirstByteSlow: a request of the conversation waited far longer for
+	// the first byte of its reply than the requests before it, though it
+	// began with every message the request before it held, so the server
+	// had that much of it read already. WaitMs is this request's wait,
+	// Count the usual wait in milliseconds. The server is likely reading
+	// the whole conversation again instead of using its cache. Nothing in
+	// the turn changes for it.
+	WarnFirstByteSlow = "first_byte_slow"
 )
 
 // What the output limit cut off (a length_recovery warning's reason).
@@ -460,6 +478,13 @@ const (
 // silence, with nothing repeated.
 const NudgeQuiet = "quiet"
 
+// NudgeUnreasoned is the reason of a loop_nudge warning for replies with
+// calls and no reasoning, from a model that had reasoned.
+const NudgeUnreasoned = "unreasoned"
+
+// StreakRepeats is the streak of a loop compaction set off by repeated calls.
+const StreakRepeats = "repeats"
+
 // Why a conversation was summarised (a compaction warning's reason).
 const (
 	// CompactionThreshold: it reached the configured share of the window.
@@ -468,8 +493,8 @@ const (
 	CompactionOverflow = "overflow"
 	// CompactionRequest: the runner asked for it with a compact command.
 	CompactionRequest = "request"
-	// CompactionLoop: the model kept repeating calls, or making call after
-	// call without a word, after it was told.
+	// CompactionLoop: the model kept repeating calls, making call after
+	// call without a word, or calling without reasoning, after it was told.
 	CompactionLoop = "loop"
 )
 
@@ -628,7 +653,8 @@ type Event struct {
 	// RetryAfterSeconds is the wait the server asked for, a part of a
 	// second counted as a whole one, and zero when it asked for none.
 	// WaitMs, on a retry warning, is the wait before the request is sent
-	// again: the server's, or the harness's own.
+	// again: the server's, or the harness's own; on a first_byte_slow
+	// warning, how long the request waited for its first byte.
 	Class             string `json:"class,omitempty"`
 	Status            int    `json:"status,omitempty"`
 	RetryAfterSeconds int    `json:"retryAfterSeconds,omitempty"`
@@ -651,6 +677,9 @@ type Event struct {
 	// Summary is the text the conversation was replaced by (a compaction
 	// warning).
 	Summary string `json:"summary,omitempty"`
+	// Streak is the kind of streak a loop compaction answered (a
+	// compaction warning whose reason is CompactionLoop).
+	Streak string `json:"streak,omitempty"`
 }
 
 // RequestSummary marks the token count of a request that asked the model

@@ -81,6 +81,12 @@ const (
 	// model that stops reasoning mid-run goes on calling tools to no end,
 	// and one that is still working rarely makes so many in silence.
 	agentryHarnessOwnQuiet = 60
+	// On a server of the person's own, with a model whose family reasons,
+	// agentryHarnessOwnUnreasoned replies in a row that make calls with no
+	// reasoning, after the model has reasoned in the turn, are a streak
+	// too: a local model that stops reasoning on a long run has lost its
+	// thread, and goes on to repeat itself before a repeat is seen.
+	agentryHarnessOwnUnreasoned = 8
 	// agentryHarnessOwnCompactAt is the size, in tokens, at which a
 	// conversation on a server of the person's own is summarised when the
 	// share of the window comes later: a model served locally loses its
@@ -153,6 +159,9 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 	if in.Model.OwnEndpoint() {
 		threshold, compactAt, idle = ownEndpointCompaction, agentryHarnessOwnCompactAt, agentryHarnessIdleOwn
 		cfg.Loop.Quiet = agentryHarnessOwnQuiet
+		if Reasons(in.Model) {
+			cfg.Loop.Unreasoned = agentryHarnessOwnUnreasoned
+		}
 	}
 	notes, checkpoint := spec.ChecklistForHarness, checkpointText
 	if in.Persistent {
@@ -503,6 +512,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventEmptyReply, Text: ev.Text, Raw: raw}}
 		case proto.WarnStopReason:
 			return []Event{{Kind: EventStopReason, Text: ev.Text, Raw: raw}}
+		case proto.WarnFirstByteSlow:
+			return []Event{{Kind: EventFirstByteSlow, Text: ev.Text, Raw: raw}}
 		}
 	case proto.TypeSteered:
 		return []Event{{Kind: EventSteered, Raw: raw}}

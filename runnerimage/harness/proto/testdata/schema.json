@@ -45,6 +45,7 @@
       "repeats": "int",
       "stale": "int, optional",
       "summaries": "int, optional",
+      "unreasoned": "int, optional",
       "window": "int, optional"
     },
     "maxSteps": "int, optional",
@@ -106,6 +107,7 @@
     "seq": "int64",
     "status": "int, optional",
     "stopReason": "string, optional",
+    "streak": "string, optional",
     "summary": "string, optional",
     "text": "string, optional",
     "tool": "string, optional",

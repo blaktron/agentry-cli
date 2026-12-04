@@ -2499,6 +2499,20 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/unreasoned_test.go",
+          "tests": [
+            "TestRepliesThatStopReasoningGoFromAMessageToASummaryAndNeverEndTheTurn",
+            "TestTheSameRepliesGiveTheSameDecisions",
+            "TestRepliesWithoutReasoningAreNoStreakUntilAModelThatReasonedStops",
+            "TestAFirstByteFarSlowerThanUsualIsTold",
+            "TestAnAnswerThatReasonsEndsARunWithoutReasoning"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -2584,7 +2598,8 @@
             "TestTwoCallsWithTheSameArgumentsWrittenAnotherWayAreOneRepeat",
             "TestASessionOfTheAgentryHarnessIsShownLikeARun",
             "TestASessionOfAnotherHarnessIsShownFromTheSessionsOwnEvents",
-            "TestAReplyThatWasAskedForAgainIsCountedOnce"
+            "TestAReplyThatWasAskedForAgainIsCountedOnce",
+            "TestALoopSummarysStreakAndASlowFirstByteAreShown"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -4785,7 +4800,8 @@
             "TestAServersFindingsChangeOnlyWhatTheyName",
             "TestTheHarnesssCallLimitIsPastEveryToolsOwn",
             "TestEveryWarningOfTheHarnessIsAnEventOfItsOwn",
-            "TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked"
+            "TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked",
+            "TestOnlyAModelThatReasonsIsWatchedForReasoningThatStops"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12428,6 +12444,17 @@
           "tests": [
             "TestACallPastItsLimitIsAnsweredAsTimedOut",
             "TestAnErrorGivenAsTheLimitPassesIsStillTheGatewaysError"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/firstbyte_test.go",
+          "tests": [
+            "TestAFirstByteJumpIsSeenOnlyWhereTheBeginningHeld",
+            "TestATurnsFirstRequestIsComparedWithNothing"
           ],
           "fuzz": [],
           "benchmarks": [],

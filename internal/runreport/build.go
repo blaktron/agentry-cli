@@ -405,7 +405,7 @@ func (b *builder) warning(ev proto.Event) {
 	switch ev.Code {
 	case proto.WarnCompaction, proto.WarnCompactionFailed:
 		s := Summary{
-			AfterRequest: last, Reason: ev.Reason, Failed: ev.Code == proto.WarnCompactionFailed,
+			AfterRequest: last, Reason: ev.Reason, Streak: ev.Streak, Failed: ev.Code == proto.WarnCompactionFailed,
 			Requests: b.asked, Words: ev.Text, Text: ev.Summary,
 		}
 		if !s.Failed {
@@ -424,7 +424,7 @@ func (b *builder) warning(ev proto.Event) {
 	}
 	b.r.Notices = append(b.r.Notices, Notice{
 		AfterRequest: len(b.r.Requests), Code: ev.Code, Reason: ev.Reason, Tool: ev.Tool, Count: ev.Count,
-		Class: ev.Class, Status: ev.Status, Words: ev.Text,
+		Class: ev.Class, Status: ev.Status, WaitMS: ev.WaitMs, Words: ev.Text,
 	})
 }
 

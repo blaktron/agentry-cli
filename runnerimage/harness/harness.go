@@ -115,6 +115,12 @@ type Harness struct {
 	bytesPerToken float64
 	learnedWindow int64
 	compactPast   int64
+	// loopStreak is the kind of streak a summary under way answers, named
+	// in its compaction warning.
+	loopStreak string
+	// firstBytes watches how long each request of the conversation waits
+	// for the first byte of its reply.
+	firstBytes firstByteWatch
 
 	// steers are the runner's messages waiting for a place in the
 	// conversation.
@@ -315,6 +321,9 @@ func (h *Harness) Close() error {
 func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 	h.turn = ctx
 	h.said.Reset()
+	// A turn's first request follows a wait for the person, long enough
+	// for a server's cache to lapse, so it is compared with nothing.
+	h.firstBytes.newTurn()
 	// What the runner sent between turns goes ahead of the prompt.
 	if _, err := h.steered(); err != nil {
 		return h.endFailed(proto.ClassHarness, err)
@@ -340,6 +349,9 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 	// quiet counts the calls made since the model last wrote a word of
 	// reasoning or text, and spoke says it has written some this turn.
 	quiet, spoke := 0, false
+	// unreasoned counts the replies with calls and no reasoning since the
+	// model last reasoned, and thought says it has reasoned this turn.
+	unreasoned, thought := 0, false
 	// empties counts the replies with no text and no call that have
 	// followed one another.
 	empties := 0
@@ -373,12 +385,13 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 		}
 		msgs := h.log.Messages()
 		size := len(h.cfg.System) + h.toolBytes + messagesBytes(msgs)
-		reply, err := h.stream(ctx, llm.Request{
+		req := llm.Request{
 			System:    h.cfg.System,
 			Messages:  msgs,
 			Tools:     h.tools,
 			MaxTokens: h.cfg.Model.MaxOutputTokens,
-		}, h.delta)
+		}
+		reply, err := h.stream(ctx, req, h.delta)
 		if err != nil {
 			if !llm.IsError(err, llm.Overflow) || h.cfg.Compaction == nil || shortened {
 				return h.endModelError(err)
@@ -403,13 +416,14 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 		if err := h.record(reply); err != nil {
 			return h.endFailed(proto.ClassHarness, err)
 		}
+		h.watchFirstBytes(req, reply)
 		// The reply is whole and recorded: nothing of it is left to keep
 		// should the turn be stopped from here on.
 		h.said.Reset()
 
 		var calls []llm.Part
 		var answer strings.Builder
-		worded := false
+		worded, reasoned := false, false
 		for _, p := range reply.Parts {
 			switch p.Kind {
 			case llm.Call:
@@ -418,6 +432,12 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 				answer.WriteString(p.Text)
 			}
 			worded = worded || (p.Kind == llm.Text || p.Kind == llm.Reasoning) && strings.TrimSpace(p.Text) != ""
+			reasoned = reasoned || p.Kind == llm.Reasoning && strings.TrimSpace(p.Text) != ""
+		}
+		// Any reply that reasons, with calls or without, ends a run of
+		// replies without reasoning.
+		if reasoned {
+			unreasoned, thought = 0, true
 		}
 
 		// A reply the output limit cut off is taken out of what the model
@@ -549,12 +569,18 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 		if l := h.cfg.Loop; !found.found() && l != nil && l.Quiet > 0 && spoke && quiet >= l.Quiet {
 			found = streak{quiet: quiet}
 		}
+		if !reasoned {
+			unreasoned++
+		}
+		if l := h.cfg.Loop; !found.found() && l != nil && l.Unreasoned > 0 && thought && unreasoned >= l.Unreasoned {
+			found = streak{unreasoned: unreasoned}
+		}
 		// A streak is answered after the results of all the reply's calls:
 		// with a message; after enough of those, with a summary in place of
 		// the conversation; and, once that has been done, by ending the
 		// turn.
 		if found.found() {
-			quiet = 0
+			quiet, unreasoned = 0, 0
 			escalate := h.cfg.Loop.EscalateAfter > 0 && told >= h.cfg.Loop.EscalateAfter
 			spent := summaries >= h.cfg.Loop.Summaries
 			switch {
@@ -776,7 +802,12 @@ func (h *Harness) nudge(s streak, last bool) error {
 	if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteNudge, Text: nudgeText(s, earlier, last)}); err != nil {
 		return err
 	}
-	if !s.repeats() {
+	switch {
+	case s.unreasoned > 0:
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnLoopNudge, Count: s.unreasoned, Reason: proto.NudgeUnreasoned,
+			Text: fmt.Sprintf("%d replies in a row made calls with no reasoning, from a model that had reasoned; the model was told to think before its next call.", s.unreasoned)})
+		return nil
+	case !s.repeats():
 		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnLoopNudge, Count: s.quiet, Reason: proto.NudgeQuiet,
 			Text: fmt.Sprintf("%d calls in a row with no word of reasoning or text; the model was told to take stock.", s.quiet)})
 		return nil
@@ -815,7 +846,10 @@ func (h *Harness) summariseLoop(ctx context.Context, s streak) error {
 	if h.cfg.Compaction == nil {
 		return errNoSummary
 	}
-	if err := h.compact(ctx, reasonLoop, 0); err != nil {
+	h.loopStreak = s.kind()
+	err := h.compact(ctx, reasonLoop, 0)
+	h.loopStreak = ""
+	if err != nil {
 		return err
 	}
 	return h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteNudge, Text: loopSummaryNote(s)})

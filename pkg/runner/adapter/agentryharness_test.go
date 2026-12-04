@@ -890,3 +890,39 @@ func TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked(t *testing.T) {
 		}
 	}
 }
+
+// Replies that stop carrying reasoning are a streak only for a model on a
+// server of the person's own whose family reasons.
+func TestOnlyAModelThatReasonsIsWatchedForReasoningThatStops(t *testing.T) {
+	unreasoned := func(m policy.Model) int {
+		t.Helper()
+		in := agentryHarnessInput()
+		in.Model = m
+		r, err := (&agentryHarnessAdapter{}).Compile(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := proto.DecodeConfig(bytes.NewReader(r.Files["harness.json"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Loop.Unreasoned
+	}
+	own := func(name string) policy.Model {
+		return policy.Model{Provider: "custom", Name: name, BaseURL: "http://agentry-host.internal:1234/v1", ContextWindow: 65536}
+	}
+	for _, name := range []string{"Qwen3.6-35B-A3B", "Qwen3.5-27B", "NVIDIA-Nemotron-3-Nano-30B-A3B", "Kimi-K2.6", "deepseek-v4.1"} {
+		if got := unreasoned(own(name)); got != agentryHarnessOwnUnreasoned {
+			t.Errorf("%s, which reasons: %d", name, got)
+		}
+	}
+	for _, m := range []policy.Model{
+		own("gemma-4-31b-it"), own("Qwen3-Coder-Next"), own("llama-4-scout"),
+		{Provider: policy.ProviderAnthropic, Name: "claude-sonnet-5-5", APIKeyEnv: "K"},
+		{Provider: policy.ProviderOpenRouter, Name: "qwen/qwen3.6-35b-a3b", APIKeyEnv: "K"},
+	} {
+		if got := unreasoned(m); got != 0 {
+			t.Errorf("%s on %s, which does not reason or is hosted: %d", m.Name, m.Provider, got)
+		}
+	}
+}

@@ -207,6 +207,12 @@ const (
 	// the harness does not know. The turn's end that follows carries the
 	// failure. Text is the harness's words, with the server's own.
 	EventStopReason EventKind = "stop_reason"
+	// EventFirstByteSlow says a model request waited far longer for the
+	// first byte of its reply than the requests before it, though it began
+	// as the one before it did: the server is likely reading the whole
+	// conversation again. Nothing in the turn changes for it. Text is the
+	// harness's words.
+	EventFirstByteSlow EventKind = "first_byte_slow"
 	// EventSteered says the harness put the messages it was handed during
 	// a turn into the conversation, at this point of the turn.
 	EventSteered EventKind = "steered"
