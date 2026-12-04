@@ -2414,7 +2414,8 @@
           "path": "internal/harnesstest/share_test.go",
           "tests": [
             "TestAGroupOfLargeResultsNearTheWindowIsCutToItsShare",
-            "TestAResultAloneOrWithNoWindowKeepsTheResultLimit"
+            "TestAResultAloneOrWithNoWindowKeepsTheResultLimit",
+            "TestAGroupsShareKeepsTheResultLimitAndTheLeastAResultHolds"
           ],
           "fuzz": [],
           "benchmarks": [],

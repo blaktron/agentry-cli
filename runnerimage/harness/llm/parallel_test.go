@@ -35,6 +35,7 @@ func TestARequestWithToolsLetsTheModelMakeSeveralCalls(t *testing.T) {
 			{name: "without tools"},
 			{name: "the extra body's value", extra: `{"parallel_tool_calls":false}`, tools: oneTool, want: "false", sent: true},
 			{name: "a null in the extra body", extra: `{"parallel_tool_calls":null}`, tools: oneTool},
+			{name: "a null in the extra body, without tools", extra: `{"parallel_tool_calls":null}`},
 		} {
 			c.ExtraBody = json.RawMessage(tc.extra)
 			if _, err := c.Stream(context.Background(), Request{Tools: tc.tools, Messages: []Message{{Role: User, Parts: []Part{{Kind: Text, Text: "go"}}}}}, nil); err != nil {

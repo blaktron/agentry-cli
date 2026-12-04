@@ -75,12 +75,12 @@ type (
 	}
 )
 
-// body builds the request. It is a map so that ExtraBody's members and the
-// sampling fields sit at the top level beside the API's own.
 // parallelToolCalls is the request member that lets a model make several
 // calls in one reply.
 const parallelToolCalls = "parallel_tool_calls"
 
+// body builds the request. It is a map so that ExtraBody's members and the
+// sampling fields sit at the top level beside the API's own.
 func (c *Chat) body(req Request) ([]byte, error) {
 	out := map[string]any{
 		"model":          c.Model,
@@ -132,13 +132,14 @@ func (c *Chat) body(req Request) ([]byte, error) {
 		}
 		out["tools"] = tools
 		// The model may make calls that do not depend on each other in one
-		// reply.
-		switch v, named := extra[parallelToolCalls]; {
-		case !named:
+		// reply, unless the extra body says otherwise.
+		if _, named := extra[parallelToolCalls]; !named {
 			out[parallelToolCalls] = true
-		case bytes.Equal(bytes.TrimSpace(v), []byte("null")):
-			delete(out, parallelToolCalls)
 		}
+	}
+	// A null in the extra body leaves the member out.
+	if v, named := extra[parallelToolCalls]; named && bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		delete(out, parallelToolCalls)
 	}
 
 	var buf bytes.Buffer
