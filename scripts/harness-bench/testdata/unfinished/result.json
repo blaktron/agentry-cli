@@ -1,0 +1,1 @@
+{"agentry":"run/v1","status":"error","exitCode":13,"exitClass":"timeout","usage":{"inputTokens":48000,"outputTokens":2100,"costUsd":0,"wallMs":1800000,"turns":19},"checklist":{"ending":"all steps done","steps":4}}
