@@ -37,6 +37,8 @@ type gateway struct {
 	// tools is what tools/list answers, pageSize a page (0 is all at once).
 	tools    []string
 	pageSize int
+	// readOnly are the tools the listing marks read-only.
+	readOnly map[string]bool
 	// call answers tools/call: a result object, or a JSON-RPC error.
 	call func(ctx context.Context, name string, args json.RawMessage) (result string, rpcError string)
 	// stream answers tools/call as an event stream.
@@ -149,7 +151,11 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		var items []string
 		for _, name := range g.tools[start:end] {
-			items = append(items, fmt.Sprintf(`{"name":%q,"description":"The %s tool.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}}}}`, name, name))
+			mark := ""
+			if g.readOnly[name] {
+				mark = `,"annotations":{"readOnlyHint":true}`
+			}
+			items = append(items, fmt.Sprintf(`{"name":%q,"description":"The %s tool.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}}}%s}`, name, name, mark))
 		}
 		answer(fmt.Sprintf(`{"tools":[%s]%s}`, strings.Join(items, ","), next), "")
 	case "tools/call":

@@ -133,11 +133,14 @@ func TestDecodeConfigRefuses(t *testing.T) {
 		"no session folder":         edit(func(m map[string]any) { m["sessionDir"] = "" }),
 		"not JSON":                  "version: 1",
 		"a result limit with no room for its notice": edit(func(m map[string]any) { m["results"] = map[string]any{"maxBytes": 100} }),
-		"an unknown field in a block":                edit(func(m map[string]any) { m["scrub"] = map[string]any{"off": true} }),
-		"a streak of one call":                       edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 1} }),
-		"sequences with no length":                   edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 5, "cycleRepeats": 3} }),
-		"negative recoveries":                        edit(func(m map[string]any) { m["lengthRecoveries"] = -1 }),
-		"a negative limit for a call":                edit(func(m map[string]any) { m["callTimeoutSeconds"] = -1 }),
+		"a tool both overlapping and alone": edit(func(m map[string]any) {
+			m["calls"] = map[string]any{"maxInFlight": 8, "overlap": []string{"fs_read"}, "alone": []string{"fs_read"}}
+		}),
+		"an unknown field in a block": edit(func(m map[string]any) { m["scrub"] = map[string]any{"off": true} }),
+		"a streak of one call":        edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 1} }),
+		"sequences with no length":    edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 5, "cycleRepeats": 3} }),
+		"negative recoveries":         edit(func(m map[string]any) { m["lengthRecoveries"] = -1 }),
+		"a negative limit for a call": edit(func(m map[string]any) { m["callTimeoutSeconds"] = -1 }),
 		"a clear with no lifetime": edit(func(m map[string]any) {
 			m["coldClear"] = map[string]any{"afterSeconds": 0, "keepTurns": 2, "keepBrowser": 2}
 		}),

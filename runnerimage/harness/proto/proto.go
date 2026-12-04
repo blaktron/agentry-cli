@@ -9,8 +9,10 @@ package proto
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -74,8 +76,16 @@ type Calls struct {
 	// MaxInFlight is the most calls sent and not yet answered at once.
 	MaxInFlight int `json:"maxInFlight"`
 	// Overlap names the tools whose calls may overlap others: tools that
-	// only read. A call of any other tool runs alone.
+	// only read.
 	Overlap []string `json:"overlap,omitempty"`
+	// Alone names tools whose calls run alone whatever the gateway's list
+	// marks them: tools whose handlers are known to change something or to
+	// hold one thing at a time.
+	Alone []string `json:"alone,omitempty"`
+	// Hinted says what becomes of a tool named in neither list: with it, a
+	// tool the gateway lists as read-only (annotations.readOnlyHint) may
+	// overlap others; without it, or unmarked, it runs alone.
+	Hinted bool `json:"hinted,omitempty"`
 }
 
 // MaxInFlight is the most calls a configuration may let be unanswered at
@@ -327,6 +337,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("harness configuration: compaction.notes must be one line")
 	case c.Calls != nil && (c.Calls.MaxInFlight < 1 || c.Calls.MaxInFlight > MaxInFlight):
 		return Config{}, fmt.Errorf("harness configuration: calls.maxInFlight must be from 1 to %d", MaxInFlight)
+	case c.Calls != nil && slices.ContainsFunc(c.Calls.Alone, func(t string) bool { return slices.Contains(c.Calls.Overlap, t) }):
+		return Config{}, errors.New("harness configuration: a tool is named in both calls.overlap and calls.alone")
 	case c.Retry != nil && (c.Retry.Attempts < 0 || c.Retry.BaseSeconds < 0 || c.Retry.MaxSeconds < c.Retry.BaseSeconds || c.Retry.IdleSeconds < 0):
 		return Config{}, fmt.Errorf("harness configuration: retry holds a negative figure, or maxSeconds below baseSeconds")
 	}
