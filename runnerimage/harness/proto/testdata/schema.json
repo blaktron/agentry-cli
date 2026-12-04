@@ -119,7 +119,8 @@
       "request": "string, optional",
       "started": "string, optional"
     },
-    "v": "int"
+    "v": "int",
+    "waitMs": "int, optional"
   },
   "values": {
     "command.type": [

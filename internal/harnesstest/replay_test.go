@@ -51,8 +51,7 @@ var replays = []replay{
 	{name: "a reply cut at its output limit", play: cutReplies},
 	{name: "a stream that holds what no API sends", play: garbledStreams},
 	{name: "a tool call that never returns", play: hungCall},
-	{name: "a wait the server asks for as a date", play: retryAfterADate,
-		defect: "Retry-After given as a date is not read, and the request is sent again at once"},
+	{name: "a wait the server asks for as a date", play: retryAfterADate},
 }
 
 func TestReplays(t *testing.T) {

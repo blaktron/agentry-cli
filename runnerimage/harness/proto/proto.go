@@ -149,9 +149,11 @@ type Retry struct {
 	// Attempts is how many times a failed request is sent again.
 	Attempts int `json:"attempts"`
 	// BaseSeconds is the wait before the first of them; each later wait is
-	// twice the one before, and none is longer than MaxSeconds. A wait the
-	// server asks for is kept instead when it is no longer than MaxSeconds;
-	// a longer one ends the retries.
+	// twice the one before, and none is longer than MaxSeconds. Each is
+	// then shortened by chance to no less than half of itself, so that
+	// requests which failed together are not sent again together. A wait
+	// the server asks for is kept whole instead when it is no longer than
+	// MaxSeconds; a longer one ends the retries.
 	BaseSeconds int `json:"baseSeconds"`
 	MaxSeconds  int `json:"maxSeconds"`
 	// IdleSeconds ends a request whose reply has sent nothing for this
@@ -378,7 +380,8 @@ const (
 	// conversation was left as it was. Reason is why one was wanted.
 	WarnCompactionFailed = "compaction_failed"
 	// WarnRetry: a model request failed and is sent again. Class is the
-	// failure's, Count the attempt. What the failed request streamed is
+	// failure's, Count the attempt, WaitMs the wait before it is sent, and
+	// RetryAfterSeconds what the server asked for when it asked. What the failed request streamed is
 	// part of no reply: the text and reasoning events written since the
 	// last usage or turn_end event, or since the first event when there
 	// is neither, are taken back. The request sent again writes its own.
@@ -573,10 +576,14 @@ type Event struct {
 	Count int    `json:"count,omitempty"`
 	// Class is an error's class, one of the Class constants. Status is
 	// the HTTP status the server answered with, zero when there was none.
-	// RetryAfterSeconds is the wait the server asked for.
+	// RetryAfterSeconds is the wait the server asked for, a part of a
+	// second counted as a whole one, and zero when it asked for none.
+	// WaitMs, on a retry warning, is the wait before the request is sent
+	// again: the server's, or the harness's own.
 	Class             string `json:"class,omitempty"`
 	Status            int    `json:"status,omitempty"`
 	RetryAfterSeconds int    `json:"retryAfterSeconds,omitempty"`
+	WaitMs            int    `json:"waitMs,omitempty"`
 
 	// Reason says why a turn ended, one of the End constants, or what a
 	// warning's code says it is.

@@ -191,13 +191,19 @@ func TestARequestSentAgainIsTimedAsTheAttemptThatWasAnswered(t *testing.T) {
 	if code != harness.ExitAnswered {
 		t.Fatalf("exit %d, stderr: %s", code, stderr)
 	}
-	if n := len(warnings(events, proto.WarnRetry)); n != 1 {
-		t.Fatalf("%d requests were sent again, want 1: %s", n, types(events))
+	again := warnings(events, proto.WarnRetry)
+	if len(again) != 1 {
+		t.Fatalf("%d requests were sent again, want 1: %s", len(again), types(events))
+	}
+	waited := time.Duration(again[0].WaitMs) * time.Millisecond
+	if waited < 500*time.Millisecond || waited > time.Second {
+		t.Fatalf("the wait before the request was sent again is %s, outside half a second to one", waited)
 	}
 	u := last(t, events, proto.TypeUsage).Usage
 	started, first, ended := when(t, u.Started), when(t, u.FirstByte), when(t, u.Ended)
-	// The failed attempt took failsAfter, and the wait after it a second.
-	if early := started.Sub(before); early < failsAfter+time.Second {
+	// The failed attempt took failsAfter, and the wait after it what its
+	// warning says.
+	if early := started.Sub(before); early < failsAfter+waited {
 		t.Errorf("the request is timed from %s into the run, before the attempt that was answered was sent", early)
 	}
 	if started.After(first) || first.After(ended) || ended.Sub(started) >= failsAfter {

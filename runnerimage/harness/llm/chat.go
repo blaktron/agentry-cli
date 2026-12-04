@@ -9,9 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // Chat reaches a model over OpenAI-style Chat Completions, as OpenAI-
@@ -277,11 +275,7 @@ func chatHTTPError(res *http.Response) error {
 		// window in a member of its own.
 		e.Window = StatedWindow(string(raw))
 	}
-	if s := res.Header.Get("Retry-After"); s != "" {
-		if secs, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && secs >= 0 {
-			e.RetryAfter = time.Duration(secs) * time.Second
-		}
-	}
+	e.RetryAfter = retryAfter(res.Header)
 	return e
 }
 

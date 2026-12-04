@@ -8,9 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // AnthropicBaseURL is the Anthropic API's own address.
@@ -248,11 +246,7 @@ func anthropicHTTPError(res *http.Response) error {
 		msg = res.Status
 	}
 	e := withWindow(&Error{Status: res.StatusCode, Message: msg, Class: anthropicClass(res.StatusCode, wire.Error.Type, msg)})
-	if s := res.Header.Get("Retry-After"); s != "" {
-		if secs, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && secs >= 0 {
-			e.RetryAfter = time.Duration(secs) * time.Second
-		}
-	}
+	e.RetryAfter = retryAfter(res.Header)
 	return e
 }
 

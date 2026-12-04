@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1562,6 +1563,14 @@ func TestAFailureThatMayPassIsSentAgain(t *testing.T) {
 		model := scriptedmodel.New(t, scriptedmodel.RateLimited(90*time.Second))
 		code, events, _ := run(t, model, g, runOpts{configEdit: retry(2, 0, 5, 0)})
 		if e := last(t, events, proto.TypeError); code != harness.ExitFailed || e.Class != proto.ClassRateLimit || e.RetryAfterSeconds != 90 || len(model.Requests()) != 1 {
+			t.Errorf("exit %d, error %+v", code, e)
+		}
+	})
+	t.Run("nor when it asks for one as a date", func(t *testing.T) {
+		at := time.Now().Add(90 * time.Second).UTC().Format(http.TimeFormat)
+		model := scriptedmodel.New(t, scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").WithHeader("Retry-After", at))
+		code, events, _ := run(t, model, g, runOpts{configEdit: retry(2, 0, 5, 0)})
+		if e := last(t, events, proto.TypeError); code != harness.ExitFailed || e.Class != proto.ClassRateLimit || e.RetryAfterSeconds < 88 || e.RetryAfterSeconds > 90 || len(model.Requests()) != 1 {
 			t.Errorf("exit %d, error %+v", code, e)
 		}
 	})
