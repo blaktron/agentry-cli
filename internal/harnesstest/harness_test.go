@@ -1336,10 +1336,6 @@ func TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun(t *testing.T) {
 	}
 }
 
-// runtimeMark opens every message the harness writes to the model in its
-// own name.
-const runtimeMark = "Note from the agent runtime, not the user: "
-
 func TestAnEmptyReplyIsAskedForAgain(t *testing.T) {
 	for name, empty := range map[string]scriptedmodel.Step{
 		"nothing at all":  scriptedmodel.Text(""),
@@ -1368,7 +1364,7 @@ func TestAnEmptyReplyIsAskedForAgain(t *testing.T) {
 				}
 				// The model is told in the runtime's name, after a message
 				// of its own that stands for the reply that held nothing.
-				if note := lastMessage(t, reqs[1]); !strings.HasPrefix(note.Text, runtimeMark) || !strings.Contains(note.Text, "no text and no tool call") {
+				if note := lastMessage(t, reqs[1]); !strings.HasPrefix(note.Text, runtimeNote) || !strings.Contains(note.Text, "no text and no tool call") {
 					t.Errorf("the model was asked again with: %q", note.Text)
 				}
 				if said := saidBefore(t, reqs[1]); said == "" || strings.Contains(said, "should be read first") {
@@ -1405,21 +1401,25 @@ func TestTwoEmptyRepliesInARowEndTheTurn(t *testing.T) {
 }
 
 func TestEmptyRepliesThatDoNotFollowOneAnotherAreEachAskedForAgain(t *testing.T) {
-	model := scriptedmodel.New(t,
-		scriptedmodel.Text(""),
-		asks("c1", "fs_read", `{"path":"a.txt"}`),
-		scriptedmodel.Text(""),
-		scriptedmodel.Text("Done."),
-	)
-	g := newGateway(t, "fs_read")
-	code, events, stderr := run(t, model, g, runOpts{})
-	if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitAnswered || end.Text != "Done." {
-		t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
-	}
-	if w := warnings(events, proto.WarnEmptyReply); len(w) != 2 || w[0].Count != 1 || w[1].Count != 1 {
-		t.Errorf("warnings for the empty replies: %+v", w)
-	}
-	if got := g.called(); len(got) != 1 {
-		t.Errorf("calls that reached the gateway: %v", got)
+	for name, between := range map[string]scriptedmodel.Step{
+		"a tool call between them":     asks("c1", "fs_read", `{"path":"a.txt"}`),
+		"a cut-off reply between them": scriptedmodel.Cut("The report beg"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				scriptedmodel.Text(""),
+				between,
+				scriptedmodel.Text(""),
+				scriptedmodel.Text("Done."),
+			)
+			g := newGateway(t, "fs_read")
+			code, events, stderr := run(t, model, g, runOpts{configEdit: set("lengthRecoveries", 1)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitAnswered || end.Text != "Done." {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if w := warnings(events, proto.WarnEmptyReply); len(w) != 2 || w[0].Count != 1 || w[1].Count != 1 {
+				t.Errorf("warnings for the empty replies: %+v", w)
+			}
+		})
 	}
 }

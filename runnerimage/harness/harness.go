@@ -387,6 +387,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 		// and the turn goes on. Its calls are not run.
 		if reply.Finish == llm.FinishLength && recoveries < h.cfg.LengthRecoveries {
 			recoveries++
+			empties = 0
 			if err := h.recoverCut(reply.Response, recoveries); err != nil {
 				return h.endFailed(proto.ClassHarness, err)
 			}
@@ -434,6 +435,11 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 		// asked once more, and a second such reply ends the turn: the
 		// runner is not asked whether a turn with no answer ends.
 		if asked == 0 && strings.TrimSpace(answer.String()) == "" {
+			// A turn told to stop meanwhile ends as stopped, with no note
+			// written for a reply the model will not be asked for again.
+			if h.stopped() {
+				return h.endStopped(), nil
+			}
 			empties++
 			if err := h.emptyReply(empties); err != nil {
 				return h.endFailed(proto.ClassHarness, err)
