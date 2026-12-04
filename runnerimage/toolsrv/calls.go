@@ -97,7 +97,7 @@ func (s *server) toolEndBlocked(args json.RawMessage) (string, bool) {
 // recordCall appends one tool call's outcome; end_blocked records its own.
 func (s *server) recordCall(tool string, ok bool) {
 	fault := s.callFault && !ok
-	s.callFault = false
+	s.callFault, s.callRecorded = false, true
 	if tool == ToolEndBlocked {
 		return
 	}

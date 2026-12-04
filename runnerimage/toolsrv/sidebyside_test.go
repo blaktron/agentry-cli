@@ -16,22 +16,23 @@ import (
 	"github.com/blaktron/agentry-cli/runnerimage/webscan"
 )
 
-// quiet is how long a test waits to see that nothing more happens.
-const quiet = 200 * time.Millisecond
+// quietTime is how long a test waits to see that nothing more happens.
+const quietTime = 200 * time.Millisecond
 
-// live is a tools server answering on a pipe: each request line is sent as
+// liveServer is a tools server answering on a pipe: each request line is sent as
 // it is written, and each response arrives on resps as it leaves.
-type live struct {
+type liveServer struct {
 	t     *testing.T
 	in    *os.File
 	resps chan map[string]any
 	seen  map[float64]map[string]any
 }
 
-// lines hands each response line, written whole by writeMsg, to resps.
-type lines chan map[string]any
+// responseLines hands each response line, written whole by writeMsg, to
+// resps.
+type responseLines chan map[string]any
 
-func (l lines) Write(b []byte) (int, error) {
+func (l responseLines) Write(b []byte) (int, error) {
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
 		return 0, err
@@ -40,7 +41,7 @@ func (l lines) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func serveLive(t *testing.T, s *server) *live {
+func serveLive(t *testing.T, s *server) *liveServer {
 	t.Helper()
 	// A pipe of the system's, so a request is written whether or not the
 	// server is reading.
@@ -49,7 +50,7 @@ func serveLive(t *testing.T, s *server) *live {
 		t.Fatal(err)
 	}
 	resps := make(chan map[string]any, 64)
-	s.out = lines(resps)
+	s.out = responseLines(resps)
 	done := make(chan error, 1)
 	go func() { done <- s.serve(pr) }()
 	t.Cleanup(func() {
@@ -64,10 +65,10 @@ func serveLive(t *testing.T, s *server) *live {
 		}
 		_ = pr.Close()
 	})
-	return &live{t: t, in: pw, resps: resps, seen: map[float64]map[string]any{}}
+	return &liveServer{t: t, in: pw, resps: resps, seen: map[float64]map[string]any{}}
 }
 
-func (l *live) send(id int, tool string, args map[string]any) {
+func (l *liveServer) send(id int, tool string, args map[string]any) {
 	l.t.Helper()
 	if _, err := io.WriteString(l.in, callLine(id, tool, args)+"\n"); err != nil {
 		l.t.Fatal(err)
@@ -75,7 +76,7 @@ func (l *live) send(id int, tool string, args map[string]any) {
 }
 
 // answer waits for the response to request id.
-func (l *live) answer(id int) map[string]any {
+func (l *liveServer) answer(id int) map[string]any {
 	l.t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
@@ -94,12 +95,12 @@ func (l *live) answer(id int) map[string]any {
 }
 
 // none says no response arrives in the quiet time.
-func (l *live) none(what string) {
+func (l *liveServer) none(what string) {
 	l.t.Helper()
 	select {
 	case m := <-l.resps:
 		l.t.Fatalf("%s, but call %v was answered", what, m["id"])
-	case <-time.After(quiet):
+	case <-time.After(quietTime):
 	}
 }
 
@@ -110,6 +111,7 @@ type heldChecks struct {
 	entered chan string
 	release chan struct{}
 	free    chan struct{}
+	freed   sync.Once
 }
 
 func holdChecks(t *testing.T, s *server) *heldChecks {
@@ -125,8 +127,18 @@ func holdChecks(t *testing.T, s *server) *heldChecks {
 	return h
 }
 
+// let lets one held call go on.
+func (h *heldChecks) let(t *testing.T) {
+	t.Helper()
+	select {
+	case h.release <- struct{}{}:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no call was held to let go on")
+	}
+}
+
 // letGo lets every call held, and every later one, go on.
-func (h *heldChecks) letGo() { close(h.free) }
+func (h *heldChecks) letGo() { h.freed.Do(func() { close(h.free) }) }
 
 // arrive waits for n calls to reach their check.
 func (h *heldChecks) arrive(t *testing.T, n int) {
@@ -146,7 +158,7 @@ func (h *heldChecks) noMore(t *testing.T, what string) {
 	select {
 	case root := <-h.entered:
 		t.Fatalf("%s, but a call checked a name in %s", what, root)
-	case <-time.After(quiet):
+	case <-time.After(quietTime):
 	}
 }
 
@@ -178,7 +190,7 @@ func TestReadsSentTogetherAreAnsweredSideBySide(t *testing.T) {
 	}
 	h.arrive(t, len(names))
 	for range len(names) - 1 {
-		h.release <- struct{}{}
+		h.let(t)
 	}
 	answered := 0
 	for answered < len(names)-1 {
@@ -193,7 +205,7 @@ func TestReadsSentTogetherAreAnsweredSideBySide(t *testing.T) {
 		}
 	}
 	l.none("one read is still held")
-	h.release <- struct{}{}
+	h.let(t)
 	if r := resultOf(t, <-l.resps); r["isError"] != false {
 		t.Fatalf("the held read: %v", r)
 	}
@@ -212,7 +224,7 @@ func TestAtMostEightReadsRunAtOnce(t *testing.T) {
 	}
 	h.arrive(t, maxSharedCalls)
 	h.noMore(t, fmt.Sprintf("%d reads are running", maxSharedCalls))
-	h.release <- struct{}{}
+	h.let(t)
 	h.arrive(t, 1)
 	h.noMore(t, "one read ended and one began")
 }
@@ -233,13 +245,13 @@ func TestNoNameIsCheckedWhileAWriteRuns(t *testing.T) {
 		h.arrive(t, 1)
 		h.noMore(t, "the write is held")
 		l.none("the write is held")
-		h.release <- struct{}{}
+		h.let(t)
 		if r := resultOf(t, l.answer(1)); r["isError"] != false {
 			t.Fatalf("the write: %v", r)
 		}
 		h.arrive(t, 3)
 		for range 3 {
-			h.release <- struct{}{}
+			h.let(t)
 		}
 		// A read sent after the write reads what it wrote.
 		if text := firstText(t, l.answer(2)); !strings.Contains(text, "new") {
@@ -259,17 +271,17 @@ func TestNoNameIsCheckedWhileAWriteRuns(t *testing.T) {
 		l.send(4, ToolFSRead, readArgs("a"))
 		h.arrive(t, 2)
 		h.noMore(t, "two reads are held")
-		h.release <- struct{}{}
+		h.let(t)
 		h.noMore(t, "one read is still held")
-		h.release <- struct{}{}
+		h.let(t)
 		l.answer(1)
 		l.answer(2)
 		h.arrive(t, 1)
 		h.noMore(t, "the write is held")
-		h.release <- struct{}{}
+		h.let(t)
 		l.answer(3)
 		h.arrive(t, 1)
-		h.release <- struct{}{}
+		h.let(t)
 		if text := firstText(t, l.answer(4)); !strings.Contains(text, "new") {
 			t.Fatalf("the read after the write = %q", text)
 		}
@@ -284,7 +296,8 @@ func firstText(t *testing.T, resp map[string]any) string {
 
 // What every call records holds when many run at once: each call has one
 // line in the calls ledger, and of the reads of one page in one turn exactly
-// one is answered with the page and the others with the stub.
+// one is answered with the page and the others with the stub. The first
+// eight reads are held until all are under way, so they run together.
 func TestWhatCallsRecordHoldsWhenTheyRunTogether(t *testing.T) {
 	spec := callsSpec(t)
 	spec.FSRead = Access{Enabled: true}
@@ -294,19 +307,21 @@ func TestWhatCallsRecordHoldsWhenTheyRunTogether(t *testing.T) {
 	for _, f := range files {
 		mustWrite(t, filepath.Join(spec.WorkspaceDir, f), []byte("text of "+f))
 	}
+	s := newTestServer(t, spec)
+	h := holdChecks(t, s)
+	l := serveLive(t, s)
+	defer h.letGo()
 	const each = 6
-	var reqs []string
-	for i := range each * len(files) {
-		reqs = append(reqs, callLine(i+1, ToolFSRead, readArgs(files[i%len(files)])))
+	calls := each * len(files)
+	for i := range calls {
+		l.send(i+1, ToolFSRead, readArgs(files[i%len(files)]))
 	}
-	resps := runServe(t, spec, reqs...)
-	if len(resps) != len(reqs) {
-		t.Fatalf("%d answers to %d calls", len(resps), len(reqs))
-	}
+	h.arrive(t, maxSharedCalls)
+	h.letGo()
 	pages, stubs := map[string]int{}, map[string]int{}
-	for i, r := range resps {
+	for i := range calls {
 		f := files[i%len(files)]
-		switch text := firstText(t, r); {
+		switch text := firstText(t, l.answer(i+1)); {
 		case strings.HasPrefix(text, RereadStub):
 			stubs[f]++
 		case strings.Contains(text, "text of "+f):
@@ -321,10 +336,10 @@ func TestWhatCallsRecordHoldsWhenTheyRunTogether(t *testing.T) {
 		}
 	}
 	got := readCalls(t, spec.Calls.Ledger)
-	if len(got) != len(reqs)+1 {
-		t.Fatalf("the ledger has %d lines for %d calls", len(got)-1, len(reqs))
+	if len(got) != calls {
+		t.Fatalf("the ledger has %d lines for %d calls", len(got), calls)
 	}
-	for _, e := range got[1:] {
+	for _, e := range got {
 		if e != (CallEntry{Tool: ToolFSRead, OK: true}) {
 			t.Errorf("ledger line %+v", e)
 		}
@@ -364,7 +379,7 @@ func TestTwoReadsOfAnInputAtOnceScanItOnce(t *testing.T) {
 	select {
 	case <-sc.entered:
 		t.Fatal("a second scan of the same input began")
-	case <-time.After(quiet):
+	case <-time.After(quietTime):
 	}
 	once.Do(func() { close(sc.release) })
 	for _, id := range []int{1, 2} {

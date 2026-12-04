@@ -90,6 +90,8 @@ type server struct {
 type callState struct {
 	// callStubbed says the call was answered with its re-read stub.
 	callStubbed bool
+	// callRecorded says the call has its line in the calls ledger.
+	callRecorded bool
 	// callNote is a notice the tool asked to have appended to its answer
 	// (repeat.go); a repeat's own notice comes before it.
 	callNote string
@@ -318,19 +320,21 @@ const maxQueuedCalls = 256
 // gate. The function it returns ends the queue and waits until every call
 // admitted has been answered.
 func (s *server) admitCalls() (drain func()) {
-	s.queue = make(chan rpcRequest, maxQueuedCalls)
+	queue := make(chan rpcRequest, maxQueuedCalls)
+	s.queue = queue
 	var answering sync.WaitGroup
 	admitted := make(chan struct{})
 	go func() {
 		defer close(admitted)
-		for req := range s.queue {
+		for req := range queue {
 			if answer := s.takeCall(req); answer != nil {
 				answering.Go(answer)
 			}
 		}
 	}()
 	return func() {
-		close(s.queue)
+		s.queue = nil
+		close(queue)
 		<-admitted
 		answering.Wait()
 	}
@@ -580,7 +584,9 @@ func (c *server) answerCall(id json.RawMessage, d toolDef, args json.RawMessage)
 	defer func() {
 		if r := recover(); r != nil {
 			c.logf("tool %s panicked: %v", d.name, r)
-			c.recordCall(d.name, false)
+			if !c.callRecorded {
+				c.recordCall(d.name, false)
+			}
 			c.writeError(id, codeInternal, fmt.Sprintf("tool %s failed internally", d.name))
 		}
 	}()
