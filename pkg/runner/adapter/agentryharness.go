@@ -28,6 +28,11 @@ import (
 // AgentryHarnessAdapterName is the registry key and --adapter value.
 const AgentryHarnessAdapterName = policy.AgentryHarnessAdapter
 
+// CallsTogether is whether the harness an adapter names runs the calls of
+// one reply at the same time, so its model may be told to make independent
+// calls in one reply. Only the Agentry harness is configured to.
+func CallsTogether(name string) bool { return name == AgentryHarnessAdapterName }
+
 const (
 	// agentryHarnessConfig is the harness's configuration in the plan.
 	agentryHarnessConfig = "harness.json"

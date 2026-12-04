@@ -518,6 +518,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		inputView:    inputView,
 		review:       in.Review,
 		budget:       budget,
+		together:     adapter.CallsTogether(adapterName),
 		persistent:   mode == manifest.ModePersistent,
 	}, body)
 

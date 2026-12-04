@@ -64,6 +64,7 @@ type (
 		Instructions    string   `json:"instructions,omitempty"`
 		Input           []any    `json:"input"`
 		Tools           []rTool  `json:"tools,omitempty"`
+		Parallel        bool     `json:"parallel_tool_calls,omitempty"`
 		Stream          bool     `json:"stream"`
 		Store           bool     `json:"store"`
 		Include         []string `json:"include"`
@@ -85,6 +86,9 @@ func (c *Responses) body(req Request) ([]byte, error) {
 		// Not strict: a strict tool needs a schema with no optional
 		// property, which the tools' own schemas do not promise.
 		out.Tools = append(out.Tools, rTool{Type: "function", Name: t.Name, Description: t.Description, Parameters: schema})
+		// The model may make calls that do not depend on each other in
+		// one reply.
+		out.Parallel = true
 	}
 	for _, m := range req.Messages {
 		out.Input = append(out.Input, responsesItems(m)...)

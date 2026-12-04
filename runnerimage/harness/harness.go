@@ -924,7 +924,7 @@ func (h *Harness) prepare(ctx context.Context, p *pending) error {
 // answer gives a call that is not sent its result.
 func (h *Harness) answer(p *pending, r llm.Part) error {
 	p.answered = true
-	text, err := h.resultEvent(p.call, p.place, r, false, untimed)
+	text, err := h.resultEvent(p.call, p.place, r, p.limit, false, untimed)
 	p.result = text
 	return err
 }
@@ -969,7 +969,7 @@ func (h *Harness) send(ctx context.Context, p *pending) error {
 	default:
 		r, unchanged = resultPart(res)
 	}
-	text, rerr := h.resultEvent(c, p.place, r, unchanged, took)
+	text, rerr := h.resultEvent(c, p.place, r, p.limit, unchanged, took)
 	p.result = text
 	if rerr != nil {
 		return rerr
@@ -1054,23 +1054,30 @@ func typed(mimeType string) string {
 }
 
 // shape is a result as the model is sent it: scrubbed, but for a tool whose
-// results are passed on as they are, and held to the result policy's size.
-func (h *Harness) shape(c llm.Part, r llm.Part) llm.Part {
+// results are passed on as they are, and held to limit bytes (none when
+// limit is not above zero).
+func (h *Harness) shape(c llm.Part, r llm.Part, limit int) llm.Part {
 	r.Kind, r.CallID, r.Name = llm.Result, c.CallID, c.Name
 	if h.cfg.Scrub != nil && !h.unchanged[c.Name] {
 		r.Text = scrubText(r.Text)
 	}
-	if h.cfg.Results != nil {
-		r.Text, _ = cutResult(r.Text, h.cfg.Results.MaxBytes)
-	}
+	r.Text, _ = cutResult(r.Text, limit)
 	return r
+}
+
+// resultLimit is the result policy's size, or zero with none.
+func (h *Harness) resultLimit() int {
+	if h.cfg.Results == nil {
+		return 0
+	}
+	return h.cfg.Results.MaxBytes
 }
 
 // result records a call's result without reporting it as an event: the
 // result of a call that was never offered to the gateway. The record holds
 // what the model is sent.
 func (h *Harness) result(c llm.Part, place int, r llm.Part) error {
-	r = h.shape(c, r)
+	r = h.shape(c, r, h.resultLimit())
 	return h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Place: place, Result: &r})
 }
 
@@ -1080,9 +1087,10 @@ const untimed = time.Duration(-1)
 
 // resultEvent records a call's result and reports it, and returns the
 // result as the model is sent it. place is the call's place in its reply,
-// and took how long the tool took to answer, or untimed.
-func (h *Harness) resultEvent(c llm.Part, place int, r llm.Part, unchanged bool, took time.Duration) (string, error) {
-	r = h.shape(c, r)
+// limit the most bytes the result may hold (shape), and took how long the
+// tool took to answer, or untimed.
+func (h *Harness) resultEvent(c llm.Part, place int, r llm.Part, limit int, unchanged bool, took time.Duration) (string, error) {
+	r = h.shape(c, r, limit)
 	var ms *int64
 	if took >= 0 {
 		n := took.Milliseconds()

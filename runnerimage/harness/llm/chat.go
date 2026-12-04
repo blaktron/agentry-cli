@@ -30,7 +30,9 @@ type Chat struct {
 	// Sampling is sent with every request; a nil field is left out.
 	Temperature, TopP, MinP, PresencePenalty, RepetitionPenalty *float64
 	TopK                                                        *int64
-	// ExtraBody's members are added to every request's body as they are.
+	// ExtraBody's members are added to every request's body as they are. A
+	// parallel_tool_calls member stands in for the one sent with the tools,
+	// and a null one leaves it out, for a server that refuses it.
 	ExtraBody json.RawMessage
 	// ReplayReasoning sends earlier reasoning back with each assistant
 	// message, as reasoning_content.
@@ -75,14 +77,18 @@ type (
 
 // body builds the request. It is a map so that ExtraBody's members and the
 // sampling fields sit at the top level beside the API's own.
+// parallelToolCalls is the request member that lets a model make several
+// calls in one reply.
+const parallelToolCalls = "parallel_tool_calls"
+
 func (c *Chat) body(req Request) ([]byte, error) {
 	out := map[string]any{
 		"model":          c.Model,
 		"stream":         true,
 		"stream_options": map[string]bool{"include_usage": true},
 	}
+	var extra map[string]json.RawMessage
 	if len(bytes.TrimSpace(c.ExtraBody)) > 0 {
-		var extra map[string]json.RawMessage
 		if err := json.Unmarshal(c.ExtraBody, &extra); err != nil {
 			return nil, fmt.Errorf("the extra body is not a JSON object: %w", err)
 		}
@@ -125,6 +131,14 @@ func (c *Chat) body(req Request) ([]byte, error) {
 			tools = append(tools, d)
 		}
 		out["tools"] = tools
+		// The model may make calls that do not depend on each other in one
+		// reply.
+		switch v, named := extra[parallelToolCalls]; {
+		case !named:
+			out[parallelToolCalls] = true
+		case bytes.Equal(bytes.TrimSpace(v), []byte("null")):
+			delete(out, parallelToolCalls)
+		}
 	}
 
 	var buf bytes.Buffer
