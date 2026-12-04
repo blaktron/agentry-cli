@@ -11,6 +11,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
+	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 	"github.com/blaktron/agentry/pkg/manifest"
 )
 
@@ -101,6 +102,9 @@ const (
 	// minutes before its first token.
 	agentryHarnessIdleHosted = 5 * 60
 	agentryHarnessIdleOwn    = 30 * 60
+	// agentryHarnessInFlight is the most calls of one reply the harness
+	// sends and waits on at once. Only calls that read are sent together.
+	agentryHarnessInFlight = 8
 )
 
 // persistentCheckpointText is what a persistent agent's summary keeps beside
@@ -147,6 +151,10 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 	}
 	cfg.Compaction = &proto.Compaction{Threshold: threshold, MaxTokens: compactAt, Checkpoint: checkpoint, Notes: notes}
 	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle}
+	// The calls of a reply that only read are sent together. Which tools
+	// those are is the tools server's to say, beside their definitions; a
+	// tool of any other server runs alone.
+	cfg.Calls = &proto.Calls{MaxInFlight: agentryHarnessInFlight, Overlap: toolsrv.Overlapping()}
 }
 
 func init() { Register(&agentryHarnessAdapter{}) }

@@ -475,7 +475,7 @@ func (s *harnessSession) readLoop() {
 				kind, answer = EventPermissionGranted, proto.CmdPermit
 			}
 			_ = s.send(proto.Command{Type: answer, CallID: ev.CallID})
-			s.emit(Event{Kind: kind, Text: ev.Tool, Raw: rawCopy(line)})
+			s.emit(Event{Kind: kind, Text: ev.Tool, CallID: ev.CallID, Raw: rawCopy(line)})
 		case proto.TypeTurnEnding:
 			_ = s.send(proto.Command{Type: proto.CmdAccept})
 			s.observe(ev.Type, line)

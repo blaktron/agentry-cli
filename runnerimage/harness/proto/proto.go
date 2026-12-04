@@ -57,7 +57,30 @@ type Config struct {
 	Compaction *Compaction `json:"compaction,omitempty"`
 	// Retry sends a model request again after a failure that may pass.
 	Retry *Retry `json:"retry,omitempty"`
+	// Calls sends the calls of a reply that only read together. With it
+	// left out, a reply's calls run one at a time, in the model's order.
+	Calls *Calls `json:"calls,omitempty"`
 }
+
+// Calls says which of a reply's calls may be sent together.
+//
+// A call either may overlap others or runs alone. Calls that may overlap
+// and follow one another in a reply are sent together, at most MaxInFlight
+// of them unanswered at once. A call that runs alone starts after every call
+// before it in the reply has returned, and no later call starts until it
+// has. Whatever order the results come back in, the model is sent them in
+// the order it made the calls.
+type Calls struct {
+	// MaxInFlight is the most calls sent and not yet answered at once.
+	MaxInFlight int `json:"maxInFlight"`
+	// Overlap names the tools whose calls may overlap others: tools that
+	// only read. A call of any other tool runs alone.
+	Overlap []string `json:"overlap,omitempty"`
+}
+
+// MaxInFlight is the most calls a configuration may let be unanswered at
+// once.
+const MaxInFlight = 64
 
 // Results is the result policy.
 type Results struct {
@@ -302,6 +325,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("harness configuration: compaction.maxTokens must not be negative")
 	case c.Compaction != nil && strings.ContainsAny(c.Compaction.Notes, "\r\n"):
 		return Config{}, fmt.Errorf("harness configuration: compaction.notes must be one line")
+	case c.Calls != nil && (c.Calls.MaxInFlight < 1 || c.Calls.MaxInFlight > MaxInFlight):
+		return Config{}, fmt.Errorf("harness configuration: calls.maxInFlight must be from 1 to %d", MaxInFlight)
 	case c.Retry != nil && (c.Retry.Attempts < 0 || c.Retry.BaseSeconds < 0 || c.Retry.MaxSeconds < c.Retry.BaseSeconds || c.Retry.IdleSeconds < 0):
 		return Config{}, fmt.Errorf("harness configuration: retry holds a negative figure, or maxSeconds below baseSeconds")
 	}

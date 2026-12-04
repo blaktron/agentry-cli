@@ -532,3 +532,29 @@ func TestAFileWithRepeatedCallIDsAnswersEachCall(t *testing.T) {
 		t.Errorf("opening the file changed it: %v", err)
 	}
 }
+
+// Calls sent together are recorded in the order they return. An entry that
+// says its call's place answers the call at that place, whatever its id and
+// wherever it was recorded.
+func TestProjectAnswersACallByItsPlace(t *testing.T) {
+	entries := []Entry{
+		{Kind: KindHeader, Version: Version, Conversation: "c"},
+		{Kind: KindUser, Text: "task"},
+		{Kind: KindAssistant, Parts: []llm.Part{call("same", "fs_read"), call("same", "fs_read"), call("other", "fs_read"), call("last", "fs_read")}},
+		{Kind: KindCall, CallID: "same", Place: 1},
+		{Kind: KindCall, CallID: "same", Place: 2},
+		{Kind: KindCall, CallID: "other", Place: 3},
+		// The second call returned first; the third never returned, and the
+		// fourth was never sent.
+		{Kind: KindResult, CallID: "same", Place: 2, Result: result("same", "SECOND")},
+		{Kind: KindResult, CallID: "same", Place: 1, Result: result("same", "FIRST")},
+	}
+	want := strings.Join([]string{
+		"user text:task",
+		"assistant call:same | call:same | call:other | call:last",
+		"user result:same=FIRST | result:same=SECOND | result:other=" + Interrupted + "! | result:last=" + NotRun + "!",
+	}, "\n")
+	if got := shape(Project(entries)); got != want {
+		t.Errorf("messages:\n%s\nwant:\n%s", got, want)
+	}
+}

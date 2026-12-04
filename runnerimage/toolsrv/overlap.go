@@ -1,0 +1,70 @@
+package toolsrv
+
+import "sort"
+
+// overlapping names the tools whose calls only read what the run holds or
+// what is outside it, and keep nothing of one call for the next but counts.
+// A harness may send a call of one of them beside other such calls of the
+// same reply.
+var overlapping = map[string]bool{
+	ToolFSRead:           true,
+	ToolFSList:           true,
+	ToolGrep:             true,
+	ToolGlob:             true,
+	ToolListInputs:       true,
+	ToolReadInput:        true,
+	ToolSearchInputs:     true,
+	ToolKnowledgeList:    true,
+	ToolKnowledgeRead:    true,
+	ToolKnowledgeSearch:  true,
+	ToolScratchList:      true,
+	ToolScratchRead:      true,
+	ToolScratchSearch:    true,
+	ToolSkillRead:        true,
+	ToolVoiceRead:        true,
+	ToolWebSearch:        true,
+	ToolWebRead:          true,
+	ToolRegistrySearch:   true,
+	ToolCalendarFeeds:    true,
+	ToolCalendarEvents:   true,
+	ToolCalendarFreeTime: true,
+	ToolBackgroundOutput: true,
+}
+
+// alone names the tools whose calls run alone: each changes the run's
+// files or state, or holds something one call at a time can use (fetch
+// saves a large page to the scratch folder; view_reference hands its call
+// an image through the server's state). A harness starts a call of one of
+// them only after every call before it in the reply has returned, and
+// starts no later call until it has.
+var alone = map[string]bool{
+	ToolFSWrite:        true,
+	ToolScratchWrite:   true,
+	ToolRunCommand:     true,
+	ToolStopBackground: true,
+	ToolChecklist:      true,
+	ToolWriteReport:    true,
+	ToolExportPDF:      true,
+	ToolRenderPreview:  true,
+	ToolCheckDesign:    true,
+	ToolDocumentPages:  true,
+	ToolCropLogo:       true,
+	ToolTakePicture:    true,
+	ToolDependencyScan: true,
+	ToolAIReview:       true,
+	ToolEndBlocked:     true,
+	ToolFetch:          true,
+	ToolViewReference:  true,
+}
+
+// Overlapping returns, in name order, the tools of the server whose calls a
+// harness may send beside one another. Every other tool of the server runs
+// alone.
+func Overlapping() []string {
+	names := make([]string, 0, len(overlapping))
+	for name := range overlapping {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}

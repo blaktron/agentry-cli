@@ -48,5 +48,32 @@
     "baseSeconds": 2,
     "maxSeconds": 60,
     "idleSeconds": 300
+  },
+  "calls": {
+    "maxInFlight": 8,
+    "overlap": [
+      "background_output",
+      "calendar_events",
+      "calendar_feeds",
+      "calendar_free_time",
+      "fs_list",
+      "fs_read",
+      "glob",
+      "grep",
+      "knowledge_list",
+      "knowledge_read",
+      "knowledge_search",
+      "list_inputs",
+      "read_input",
+      "registry_search",
+      "scratch_list",
+      "scratch_read",
+      "scratch_search",
+      "search_inputs",
+      "skill_read",
+      "voice_read",
+      "web_read",
+      "web_search"
+    ]
   }
 }

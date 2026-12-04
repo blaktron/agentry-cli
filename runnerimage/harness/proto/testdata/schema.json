@@ -7,6 +7,12 @@
   },
   "config": {
     "callTimeoutSeconds": "int, optional",
+    "calls": {
+      "maxInFlight": "int",
+      "overlap": [
+        "string"
+      ]
+    },
     "coldClear": {
       "afterSeconds": "int",
       "browserTools": [

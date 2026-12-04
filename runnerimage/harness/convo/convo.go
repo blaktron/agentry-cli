@@ -113,6 +113,12 @@ type Entry struct {
 	// result of a result entry.
 	CallID string    `json:"callId,omitempty"`
 	Result *llm.Part `json:"result,omitempty"`
+	// Place, on a call or result entry, is the call's place among the calls
+	// of its reply, from 1. Calls sent together are recorded in the order
+	// they return, and a reply may use one id for more than one call, so the
+	// place says which call an entry is about. An entry written without one
+	// is matched by its call id, in the order the entries were recorded.
+	Place int `json:"place,omitempty"`
 
 	// Usage is set on a usage entry.
 	Usage *llm.Usage `json:"usage,omitempty"`
@@ -365,20 +371,29 @@ func Placeholders(entries []Entry) map[int]string {
 	return out
 }
 
-// answers is what the record holds for one reply's calls: the result
-// entries of each call id in the order they were recorded, and how many
-// calls of each id were started.
+// answers is what the record holds for one reply's calls. Entries that say
+// a call's place are kept by it: the result entry of each place, and the
+// places started. The others are kept by call id: the result entries of each
+// id in the order they were recorded, and how many calls of each id were
+// started.
 type answers struct {
+	placed  map[int]int
+	begun   map[int]bool
 	results map[string][]int
 	started map[string]int
+}
+
+func newAnswers() *answers {
+	return &answers{placed: map[int]int{}, begun: map[int]bool{}, results: map[string][]int{}, started: map[string]int{}}
 }
 
 // Project is Messages for a list of entries.
 //
 // A result answers a call of the reply it was recorded after, never one of
-// another reply, so a call id that a server uses again names a new call.
-// Where one reply uses an id more than once, its results answer its calls
-// in the order they were recorded.
+// another reply, so a call id that a server uses again names a new call. A
+// result that says its call's place answers the call at that place; one
+// that does not, where its reply uses an id more than once, answers that
+// id's calls in the order the results were recorded.
 func Project(entries []Entry) []llm.Message {
 	replies := map[int]*answers{}
 	cleared := Placeholders(entries)
@@ -391,16 +406,28 @@ func Project(entries []Entry) []llm.Message {
 	for i, e := range entries {
 		switch e.Kind {
 		case KindCall:
-			if a := replies[lastAssistant]; a != nil {
+			switch a := replies[lastAssistant]; {
+			case a == nil:
+			case e.Place > 0:
+				a.begun[e.Place] = true
+			default:
 				a.started[e.CallID]++
 			}
 		case KindResult:
-			if a := replies[lastAssistant]; a != nil && e.Result != nil {
-				a.results[e.CallID] = append(a.results[e.CallID], i)
+			a := replies[lastAssistant]
+			if a == nil || e.Result == nil {
+				break
 			}
+			if e.Place > 0 {
+				if _, dup := a.placed[e.Place]; !dup {
+					a.placed[e.Place] = i
+				}
+				break
+			}
+			a.results[e.CallID] = append(a.results[e.CallID], i)
 		case KindAssistant:
 			lastAssistant = i
-			replies[i] = &answers{results: map[string][]int{}, started: map[string]int{}}
+			replies[i] = newAnswers()
 		case KindStub:
 			if lastAssistant >= 0 {
 				stubs[lastAssistant] = e.Text
@@ -424,21 +451,31 @@ func Project(entries []Entry) []llm.Message {
 	answer := func(reply int, calls []llm.Part) []llm.Part {
 		var out []llm.Part
 		a := replies[reply]
+		// recorded is the result entry at index at, as the model is sent it.
+		recorded := func(at int) llm.Part {
+			if text, gone := cleared[at]; gone {
+				return llm.Part{Text: text}
+			}
+			return *entries[at].Result
+		}
 		seen := map[string]int{}
-		for _, c := range calls {
-			n := seen[c.CallID]
-			seen[c.CallID]++
+		for k, c := range calls {
 			var r llm.Part
-			switch recorded := a.results[c.CallID]; {
-			case n < len(recorded):
-				r = *entries[recorded[n]].Result
-				if text, gone := cleared[recorded[n]]; gone {
-					r = llm.Part{Text: text}
-				}
-			case n < a.started[c.CallID]:
+			if at, ok := a.placed[k+1]; ok {
+				r = recorded(at)
+			} else if a.begun[k+1] {
 				r = llm.Part{Failed: true, Text: Interrupted}
-			default:
-				r = llm.Part{Failed: true, Text: NotRun}
+			} else {
+				n := seen[c.CallID]
+				seen[c.CallID]++
+				switch byID := a.results[c.CallID]; {
+				case n < len(byID):
+					r = recorded(byID[n])
+				case n < a.started[c.CallID]:
+					r = llm.Part{Failed: true, Text: Interrupted}
+				default:
+					r = llm.Part{Failed: true, Text: NotRun}
+				}
 			}
 			r.Kind, r.CallID, r.Name = llm.Result, c.CallID, c.Name
 			out = append(out, r)
