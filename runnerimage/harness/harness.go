@@ -302,6 +302,9 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 	// quiet counts the calls made since the model last wrote a word of
 	// reasoning or text, and spoke says it has written some this turn.
 	quiet, spoke := 0, false
+	// empties counts the replies with no text and no call that have
+	// followed one another.
+	empties := 0
 	// recoveries counts this turn's replies taken out as cut off.
 	// shortened says the request about to be sent is the one a refusal as
 	// too long was answered with a summary for: a second refusal ends the
@@ -390,6 +393,9 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			continue
 		}
 
+		// asked is how many calls the reply made, run or not.
+		asked := len(calls)
+
 		// A reply the model declined to give, or its server's filter
 		// stopped, ends the turn as refused. The runner is not asked
 		// whether the turn ends there.
@@ -424,6 +430,24 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			}
 			calls = nil
 		}
+		// A reply with no text and no call is no answer. The model is
+		// asked once more, and a second such reply ends the turn: the
+		// runner is not asked whether a turn with no answer ends.
+		if asked == 0 && strings.TrimSpace(answer.String()) == "" {
+			empties++
+			if err := h.emptyReply(empties); err != nil {
+				return h.endFailed(proto.ClassHarness, err)
+			}
+			if empties > emptyReplies {
+				return h.end(proto.EndEmpty, ""), nil
+			}
+			// What the runner sent meanwhile goes with the note.
+			if _, err := h.steered(); err != nil {
+				return h.endFailed(proto.ClassHarness, err)
+			}
+			continue
+		}
+		empties = 0
 		if len(calls) == 0 {
 			// The model answered. A message the runner sent while it did
 			// is the conversation's next, and the turn goes on.
@@ -605,6 +629,39 @@ func (h *Harness) recoverCut(reply *llm.Response, n int) error {
 	}
 	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnLengthRecovery, Reason: kind, Count: n,
 		Text: fmt.Sprintf("A reply cut off at the output limit (%s) was taken out of the conversation and the model was told why (%d of %d).", kind, n, h.cfg.LengthRecoveries)})
+	return nil
+}
+
+// emptyReplies is how many replies with no text and no call may follow one
+// another before the turn ends: the model is asked again after each but the
+// last.
+const emptyReplies = 1
+
+const (
+	// emptyStub is the assistant message kept in place of a reply that
+	// held no text and no call.
+	emptyStub = "[This answer held no text and no tool call.]"
+	// emptyNote tells the model what its reply held and what to do now.
+	emptyNote = runtimeNote + "your last answer held no text and no tool call, so there was nothing to act on. " +
+		"Take the next step of the task with a tool call, or give your final answer. " +
+		"Another answer with nothing in it ends the turn."
+)
+
+// emptyReply puts a stub in place of a reply that held no text and no call,
+// so the model is sent a message of its own where the reply was, and, when
+// the model is to be asked again, tells it so. n is how many such replies
+// have now followed one another.
+func (h *Harness) emptyReply(n int) error {
+	if err := h.log.Append(convo.Entry{Kind: convo.KindStub, Text: emptyStub, Reason: convo.NoteEmpty}); err != nil {
+		return err
+	}
+	text := "A reply of the model held no text and no tool call, and the model was asked again."
+	if n > emptyReplies {
+		text = "A reply of the model held no text and no tool call, as the one before it did, and the turn ended there."
+	} else if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteEmpty, Text: emptyNote}); err != nil {
+		return err
+	}
+	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: n, Text: text})
 	return nil
 }
 

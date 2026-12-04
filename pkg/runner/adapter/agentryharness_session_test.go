@@ -395,6 +395,11 @@ func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
 		h.expect(proto.CmdPrompt)
 		h.write(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: "pause_turn", Text: "The model's server ended a reply"})
 		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: "pause_turn", Text: "Half an answer"})
+		// One in which the model's reply held nothing, twice.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 1})
+		h.write(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 2})
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndEmpty})
 		// One that ends in a way this driver has no name for.
 		h.expect(proto.CmdPrompt)
 		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: "an ending of a later harness", Text: "Half an answer"})
@@ -413,6 +418,9 @@ func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
 	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), `"pause_turn"`) {
 		t.Errorf("the turn the server ended: %v", err)
 	}
+	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), "the model returned nothing") {
+		t.Errorf("the turn of empty replies: %v", err)
+	}
 	if turn, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), "an ending of a later harness") {
 		t.Errorf("the turn that ended in a way the driver does not know: %+v, %v", turn, err)
 	}
@@ -426,7 +434,7 @@ func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
 		}
 	}
 	// Each failure is said once.
-	if len(errs) != 2 || !strings.Contains(errs[0], "provider refused") || !strings.Contains(errs[1], `"pause_turn"`) {
+	if len(errs) != 3 || !strings.Contains(errs[0], "provider refused") || !strings.Contains(errs[1], `"pause_turn"`) || !strings.Contains(errs[2], "the model returned nothing") {
 		t.Errorf("error events: %q", errs)
 	}
 }

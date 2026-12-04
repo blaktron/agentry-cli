@@ -2270,7 +2270,10 @@
             "TestARefusalsWordsArePassedOnInBoundedLength",
             "TestTheCallsOfARefusedReplyAreNotRun",
             "TestAReplyEndedForAReasonTheHarnessDoesNotKnow",
-            "TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun"
+            "TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun",
+            "TestAnEmptyReplyIsAskedForAgain",
+            "TestTwoEmptyRepliesInARowEndTheTurn",
+            "TestEmptyRepliesThatDoNotFollowOneAnotherAreEachAskedForAgain"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2362,7 +2365,8 @@
             "TestTheSessionModeNeedsItsConfiguration",
             "TestACompactionTheRunnerAsksFor",
             "TestAnInterruptGivesUpACompactionTheRunnerAskedFor",
-            "TestAConversationCarriedOnUnderAnotherFrameLeavesItsOldReasoningBehind"
+            "TestAConversationCarriedOnUnderAnotherFrameLeavesItsOldReasoningBehind",
+            "TestATurnStoppedBeforeAnyWordIsNotAskedForAgain"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7950,7 +7954,7 @@
             "TestAHarnessThatAsksIsToldToGoOnAfterAnEmptyAnswer",
             "TestAHarnessThatAsksIsLetEnd",
             "TestAHarnessThatExitsWithItsStdinUnreadEndsTheRun",
-            "TestATurnTheProviderEndedFailsTheRunAndSaysWhy",
+            "TestATurnThatEndedWithNoAnswerFailsTheRunAndSaysWhy",
             "TestALongRunsEventsAreCountedInTheReceipt"
           ],
           "fuzz": [],

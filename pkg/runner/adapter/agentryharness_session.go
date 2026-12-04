@@ -364,6 +364,8 @@ func (s *harnessSession) Prompt(ctx context.Context, text string) (*Turn, error)
 		// The same words as the error event this turn's end was passed
 		// on as.
 		return nil, errors.New(agentryHarnessStopReasonText(t.end))
+	case proto.EndEmpty:
+		return nil, errors.New(agentryHarnessEmptyText)
 	case proto.EndInterrupted:
 		out.StopReason = StopInterrupted
 	case proto.EndAnswerCut:

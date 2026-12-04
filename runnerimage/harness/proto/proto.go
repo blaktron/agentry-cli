@@ -375,6 +375,10 @@ const (
 	// WarnRetry: a model request failed and is sent again. Class is the
 	// failure's, Count the attempt.
 	WarnRetry = "retry"
+	// WarnEmptyReply: a reply of the model held no text and no call. Count
+	// is how many such replies have now followed one another. After the
+	// first the model is asked again; the second ends the turn.
+	WarnEmptyReply = "empty_reply"
 	// WarnStopReason: the model's server ended a reply for a reason the
 	// harness does not know. StopReason is the server's word for it. The
 	// turn ends there, with the same word.
@@ -478,6 +482,9 @@ const (
 	// filter stopped the reply; an error event of the class refusal
 	// precedes it.
 	EndRefused = "refused"
+	// EndEmpty: the model's reply held no text and no call, and so did its
+	// reply when it was asked again.
+	EndEmpty = "empty"
 	// EndStopReason: the model's server ended the reply for a reason the
 	// harness does not know. StopReason is the server's word for it, and
 	// Text what the model had written.

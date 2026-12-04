@@ -423,6 +423,8 @@ func ended(code string) string {
 		return "The runner stopped the turn"
 	case proto.EndRefused:
 		return "The model's provider refused the reply"
+	case proto.EndEmpty:
+		return "The model's reply held nothing, and held nothing again when it was asked again"
 	case proto.EndStopReason:
 		return "The model's server ended the reply for a reason the harness does not know"
 	}

@@ -1335,3 +1335,91 @@ func TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun(t *testing.T) {
 		})
 	}
 }
+
+// runtimeMark opens every message the harness writes to the model in its
+// own name.
+const runtimeMark = "Note from the agent runtime, not the user: "
+
+func TestAnEmptyReplyIsAskedForAgain(t *testing.T) {
+	for name, empty := range map[string]scriptedmodel.Step{
+		"nothing at all":  scriptedmodel.Text(""),
+		"reasoning alone": scriptedmodel.Text("").WithReasoning("The file should be read first."),
+	} {
+		for _, api := range wireAPIs {
+			t.Run(name+"/"+api.name, func(t *testing.T) {
+				model := scriptedmodel.New(t, empty, scriptedmodel.Text("The answer."))
+				g := newGateway(t, "fs_read")
+
+				code, events, stderr := run(t, model, g, runOpts{configEdit: api.on(model)})
+				if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitAnswered || end.Reason != proto.EndAnswered || end.Text != "The answer." {
+					t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+				}
+				if w := warnings(events, proto.WarnEmptyReply); len(w) != 1 || w[0].Count != 1 {
+					t.Errorf("warnings for the empty reply: %+v", w)
+				}
+				// The runner is asked whether the turn ends once, on the
+				// answer.
+				if n := strings.Count(types(events), proto.TypeTurnEnding); n != 1 {
+					t.Errorf("the runner was asked %d times whether the turn ends: %s", n, types(events))
+				}
+				reqs := model.Requests()
+				if len(reqs) != 2 {
+					t.Fatalf("%d requests, want 2", len(reqs))
+				}
+				// The model is told in the runtime's name, after a message
+				// of its own that stands for the reply that held nothing.
+				if note := lastMessage(t, reqs[1]); !strings.HasPrefix(note.Text, runtimeMark) || !strings.Contains(note.Text, "no text and no tool call") {
+					t.Errorf("the model was asked again with: %q", note.Text)
+				}
+				if said := saidBefore(t, reqs[1]); said == "" || strings.Contains(said, "should be read first") {
+					t.Errorf("the empty reply went back to the model as %q", said)
+				}
+			})
+		}
+	}
+}
+
+func TestTwoEmptyRepliesInARowEndTheTurn(t *testing.T) {
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t, scriptedmodel.Text(""), scriptedmodel.Text(""), scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndEmpty || end.Text != "" {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if w := warnings(events, proto.WarnEmptyReply); len(w) != 2 || w[0].Count != 1 || w[1].Count != 2 {
+				t.Errorf("warnings for the empty replies: %+v", w)
+			}
+			if strings.Contains(types(events), proto.TypeTurnEnding) {
+				t.Errorf("the runner was asked whether a turn with no answer ends: %s", types(events))
+			}
+			// The conversation goes on from a record the server takes.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+		})
+	}
+}
+
+func TestEmptyRepliesThatDoNotFollowOneAnotherAreEachAskedForAgain(t *testing.T) {
+	model := scriptedmodel.New(t,
+		scriptedmodel.Text(""),
+		asks("c1", "fs_read", `{"path":"a.txt"}`),
+		scriptedmodel.Text(""),
+		scriptedmodel.Text("Done."),
+	)
+	g := newGateway(t, "fs_read")
+	code, events, stderr := run(t, model, g, runOpts{})
+	if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitAnswered || end.Text != "Done." {
+		t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+	}
+	if w := warnings(events, proto.WarnEmptyReply); len(w) != 2 || w[0].Count != 1 || w[1].Count != 1 {
+		t.Errorf("warnings for the empty replies: %+v", w)
+	}
+	if got := g.called(); len(got) != 1 {
+		t.Errorf("calls that reached the gateway: %v", got)
+	}
+}
