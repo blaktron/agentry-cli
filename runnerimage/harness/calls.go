@@ -74,11 +74,12 @@ func (h *Harness) inFlight() int {
 	if h.cfg.Calls == nil {
 		return 1
 	}
-	return h.cfg.Calls.MaxInFlight
+	return max(h.cfg.Calls.MaxInFlight, 1)
 }
 
 // sendGroup sends the prepared calls of a group that are not answered yet,
-// in the model's order, with no more than the limit unanswered at once, and
+// started in the model's order, with no more than the limit unanswered at
+// once, and
 // waits for all of them. A call that fails is that call's result and does
 // not end the others. Once the turn is cancelled, or the log cannot be
 // written, no further call is sent.

@@ -3,8 +3,9 @@ package toolsrv
 import "sort"
 
 // overlapping names the tools whose calls only read what the run holds or
-// what is outside it. A harness may send a call of one of them beside other
-// such calls of the same reply.
+// what is outside it, and keep nothing of one call for the next but counts.
+// A harness may send a call of one of them beside other such calls of the
+// same reply.
 var overlapping = map[string]bool{
 	ToolFSRead:           true,
 	ToolFSList:           true,
@@ -21,10 +22,8 @@ var overlapping = map[string]bool{
 	ToolScratchSearch:    true,
 	ToolSkillRead:        true,
 	ToolVoiceRead:        true,
-	ToolViewReference:    true,
 	ToolWebSearch:        true,
 	ToolWebRead:          true,
-	ToolFetch:            true,
 	ToolRegistrySearch:   true,
 	ToolCalendarFeeds:    true,
 	ToolCalendarEvents:   true,
@@ -33,9 +32,11 @@ var overlapping = map[string]bool{
 }
 
 // alone names the tools whose calls run alone: each changes the run's
-// files or state, or holds something one call at a time can use. A harness
-// starts a call of one of them only after every call before it in the reply
-// has returned, and starts no later call until it has.
+// files or state, or holds something one call at a time can use (fetch
+// saves a large page to the scratch folder; view_reference hands its call
+// an image through the server's state). A harness starts a call of one of
+// them only after every call before it in the reply has returned, and
+// starts no later call until it has.
 var alone = map[string]bool{
 	ToolFSWrite:        true,
 	ToolScratchWrite:   true,
@@ -52,6 +53,8 @@ var alone = map[string]bool{
 	ToolDependencyScan: true,
 	ToolAIReview:       true,
 	ToolEndBlocked:     true,
+	ToolFetch:          true,
+	ToolViewReference:  true,
 }
 
 // Overlapping returns, in name order, the tools of the server whose calls a

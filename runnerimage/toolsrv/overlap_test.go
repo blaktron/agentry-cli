@@ -92,7 +92,9 @@ func TestOverlappingIsSortedAndHoldsNoToolThatWrites(t *testing.T) {
 	if !slices.IsSorted(got) || len(got) != len(overlapping) {
 		t.Fatalf("Overlapping() = %v", got)
 	}
-	for _, name := range []string{ToolFSWrite, ToolScratchWrite, ToolRunCommand, ToolWriteReport, ToolChecklist} {
+	// Each of these writes a file, keeps state for its own call, or runs a
+	// program.
+	for _, name := range []string{ToolFSWrite, ToolScratchWrite, ToolRunCommand, ToolWriteReport, ToolChecklist, ToolFetch, ToolViewReference, ToolTakePicture, ToolExportPDF, ToolStopBackground} {
 		if slices.Contains(got, name) {
 			t.Errorf("%s may overlap", name)
 		}

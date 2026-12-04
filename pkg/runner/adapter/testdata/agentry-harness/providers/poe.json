@@ -56,7 +56,6 @@
       "calendar_events",
       "calendar_feeds",
       "calendar_free_time",
-      "fetch",
       "fs_list",
       "fs_read",
       "glob",
@@ -72,7 +71,6 @@
       "scratch_search",
       "search_inputs",
       "skill_read",
-      "view_reference",
       "voice_read",
       "web_read",
       "web_search"

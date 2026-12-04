@@ -90,7 +90,8 @@ func (k *tracker) now() (open, most int) {
 }
 
 // waitFor waits until cond holds. After five seconds it marks the test
-// failed and reports false; it may be called from any goroutine.
+// failed and reports false. Called from a goroutine of the test's, that
+// goroutine is started with background.
 func waitFor(t *testing.T, what string, cond func() bool) bool {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -102,6 +103,17 @@ func waitFor(t *testing.T, what string, cond func() bool) bool {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return true
+}
+
+// background runs f on a goroutine that the test waits for before it ends, so
+// nothing f reports comes after the test.
+func background(t *testing.T, f func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	t.Cleanup(func() { <-done })
 }
 
 // Eight reads are in flight at once, and never more, whatever the reply asks.
@@ -120,12 +132,12 @@ func TestAGroupOfReadsIsInFlightTogetherUpToTheLimit(t *testing.T) {
 		}
 		return textResult("text of " + pathOf(args)), ""
 	}
-	go func() {
+	background(t, func() {
 		waitFor(t, "eight calls in flight", func() bool { open, _ := k.now(); return open == 8 })
 		// Long enough for a ninth to arrive if one were sent.
 		time.Sleep(100 * time.Millisecond)
 		close(release)
-	}()
+	})
 
 	code, events, stderr := run(t, model, g, runOpts{configEdit: overlapping(8, "fs_read")})
 	if code != harness.ExitAnswered {
@@ -339,8 +351,8 @@ func TestAWriteBetweenReadsRunsAlone(t *testing.T) {
 	}
 }
 
-// With no calls block, a reply's calls run one at a time, as they always
-// have.
+// With no calls block, a reply's calls run one at a time, in the model's
+// order.
 func TestWithNoCallsBlockCallsRunOneAtATime(t *testing.T) {
 	model := scriptedmodel.New(t, reads("a", "b", "c"), scriptedmodel.Text("Done."))
 	g := newGateway(t, "fs_read")
@@ -417,10 +429,10 @@ func TestAHarnessKilledWithCallsInFlightSendsNoneAgain(t *testing.T) {
 		return textResult("late"), ""
 	}
 	ctx, kill := context.WithCancel(context.Background())
-	go func() {
+	background(t, func() {
 		waitFor(t, "two calls in flight", func() bool { open, _ := k.now(); return open == 2 })
 		kill()
-	}()
+	})
 	dir := t.TempDir()
 	if code, _, _ := run(t, model, g, runOpts{dir: dir, ctx: ctx, configEdit: overlapping(2, "fs_read")}); code != harness.ExitFailed {
 		t.Errorf("exit %d, want %d", code, harness.ExitFailed)
