@@ -2411,6 +2411,18 @@
           ]
         },
         {
+          "path": "internal/harnesstest/share_test.go",
+          "tests": [
+            "TestAGroupOfLargeResultsNearTheWindowIsCutToItsShare",
+            "TestAResultAloneOrWithNoWindowKeepsTheResultLimit",
+            "TestAGroupsShareKeepsTheResultLimitAndTheLeastAResultHolds"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/timing_test.go",
           "tests": [
             "TestARunRecordsWhenEachRequestAndEachCallHappened",
@@ -5728,7 +5740,8 @@
             "TestARepositoryQuestionIsNamedInTheInputs",
             "TestAURLQuestionIsNamedInTheInputs",
             "TestAnUnreviewedAgentIsToldNothingReadsThePagesFirst",
-            "TestTheSettingsLineGoesWithTheSettingsTools"
+            "TestTheSettingsLineGoesWithTheSettingsTools",
+            "TestAHarnessThatRunsCallsTogetherSaysSoWithoutGrowingThePrompt"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12147,6 +12160,16 @@
           "dependencyHints": [
             "HTTP transport"
           ]
+        },
+        {
+          "path": "runnerimage/harness/llm/parallel_test.go",
+          "tests": [
+            "TestARequestWithToolsLetsTheModelMakeSeveralCalls"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/harness/llm/responses_test.go",

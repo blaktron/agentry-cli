@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/blaktron/agentry-cli/runnerimage/harness/llm"
+	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 )
 
 // pending is one call of a reply on its way through the harness.
@@ -19,6 +20,8 @@ type pending struct {
 	answered bool
 	// result is the call's result as the model is sent it, once it has one.
 	result string
+	// limit is the most bytes its result may hold (share).
+	limit int
 }
 
 // runCalls runs a reply's calls and returns each one's result as the model
@@ -36,9 +39,10 @@ type pending struct {
 // The error is non-nil only when the log could not be written or the turn
 // was cancelled; the calls not sent by then have no result.
 func (h *Harness) runCalls(ctx context.Context, calls []llm.Part) ([]string, error) {
+	limit := h.share(len(calls))
 	all := make([]*pending, len(calls))
 	for i, c := range calls {
-		all[i] = &pending{call: c, place: i + 1}
+		all[i] = &pending{call: c, place: i + 1, limit: limit}
 	}
 	for start := 0; start < len(all); {
 		end := start + 1
@@ -67,6 +71,24 @@ func (h *Harness) runCalls(ctx context.Context, calls []llm.Part) ([]string, err
 		results[i] = p.result
 	}
 	return results, nil
+}
+
+// share is the most bytes each result of a reply of n calls may hold: the
+// result policy's size, and for a reply of several calls in a window the
+// harness knows, no more than an equal share of half the room left in it,
+// so a reply's results together cannot fill the window. A share is never
+// less than room for the notice of what was cut.
+func (h *Harness) share(n int) int {
+	limit, w := h.resultLimit(), h.window()
+	if n < 2 || w <= 0 {
+		return limit
+	}
+	room := max(w-h.contextTokens(), 0)
+	each := max(int(float64(room)*h.rate()/2/float64(n)), proto.MinResultBytes)
+	if limit > 0 && limit < each {
+		return limit
+	}
+	return each
 }
 
 // inFlight is the most calls of a group sent and not yet answered at once.
