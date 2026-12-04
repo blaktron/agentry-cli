@@ -62,7 +62,7 @@ func TestAgentryHarnessCompilesAConfigurationItsHarnessReads(t *testing.T) {
 		// Past the half hour the longest tool gives itself.
 		CallTimeoutSeconds: 2100,
 		ColdClear:          &proto.ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, MinBytes: 4096},
-		Compaction:         &proto.Compaction{Threshold: 0.8, Checkpoint: checkpointText, Notes: spec.ChecklistForHarness},
+		Compaction:         &proto.Compaction{Threshold: 0.8, Checkpoint: agentryHarnessCheckpointText, Notes: spec.ChecklistForHarness},
 		Retry:              &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300},
 		// The tools server's reads are sent together, eight at most.
 		Calls: &proto.Calls{MaxInFlight: 8, Overlap: toolsrv.Overlapping(), Alone: runnersAlone(), Hinted: true},
@@ -923,6 +923,20 @@ func TestOnlyAModelThatReasonsIsWatchedForReasoningThatStops(t *testing.T) {
 	} {
 		if got := unreasoned(m); got != 0 {
 			t.Errorf("%s on %s, which does not reason or is hosted: %d", m.Name, m.Provider, got)
+		}
+	}
+}
+
+// The Agentry harness puts the task and the checklist back after a summary
+// from its own record, so its summary asks only for the rest, in fewer words
+// than Docker Agent's.
+func TestTheAgentryHarnessesCheckpointAsksForLessThanDockerAgents(t *testing.T) {
+	if len(agentryHarnessCheckpointText) > len(checkpointText) {
+		t.Errorf("the checkpoint takes %d bytes, more than Docker Agent's %d", len(agentryHarnessCheckpointText), len(checkpointText))
+	}
+	for _, kept := range []string{"the task", "checklist"} {
+		if strings.Contains(agentryHarnessCheckpointText, kept) {
+			t.Errorf("the checkpoint asks for %s, which the harness puts back itself", kept)
 		}
 	}
 }

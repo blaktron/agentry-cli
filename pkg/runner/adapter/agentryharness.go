@@ -122,6 +122,13 @@ const (
 	agentryHarnessInFlight = 8
 )
 
+// agentryHarnessCheckpointText is the headings the Agentry harness's summary
+// keeps. The task, the checklist and the calls made follow the summary from
+// the harness's own record, so it does not ask the model to copy them, as
+// Docker Agent's checkpointText does.
+const agentryHarnessCheckpointText = "Keep, under these headings: done, in progress, and blocked with why; " +
+	"the files, paths and identifiers in play; the next step."
+
 // persistentCheckpointText is what a persistent agent's summary keeps beside
 // checkpointText: what the conversation brought of lasting use that the
 // agent's memory does not hold yet. A compaction is one summary request,
@@ -163,9 +170,9 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 			cfg.Loop.Unreasoned = agentryHarnessOwnUnreasoned
 		}
 	}
-	notes, checkpoint := spec.ChecklistForHarness, checkpointText
+	notes, checkpoint := spec.ChecklistForHarness, agentryHarnessCheckpointText
 	if in.Persistent {
-		notes, checkpoint = spec.AgentChecklistForHarness, checkpointText+persistentCheckpointText
+		notes, checkpoint = spec.AgentChecklistForHarness, agentryHarnessCheckpointText+persistentCheckpointText
 	}
 	cfg.Compaction = &proto.Compaction{Threshold: threshold, MaxTokens: compactAt, Checkpoint: checkpoint, Notes: notes}
 	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle}

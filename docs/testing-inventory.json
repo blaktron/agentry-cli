@@ -2477,6 +2477,20 @@
           "dependencyHints": []
         },
         {
+          "path": "internal/harnesstest/summarykeeps_test.go",
+          "tests": [
+            "TestWhatASummaryCouldLoseFollowsItFromTheRecord",
+            "TestAConversationSummarisedWithoutTheRecordAfterItCarriesOn",
+            "TestAPromptTheConversationKeepsAfterASummaryIsNotPutBackAsWell"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "internal/harnesstest/timing_test.go",
           "tests": [
             "TestARunRecordsWhenEachRequestAndEachCallHappened",
@@ -4801,7 +4815,8 @@
             "TestTheHarnesssCallLimitIsPastEveryToolsOwn",
             "TestEveryWarningOfTheHarnessIsAnEventOfItsOwn",
             "TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked",
-            "TestOnlyAModelThatReasonsIsWatchedForReasoningThatStops"
+            "TestOnlyAModelThatReasonsIsWatchedForReasoningThatStops",
+            "TestTheAgentryHarnessesCheckpointAsksForLessThanDockerAgents"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12455,6 +12470,25 @@
           "tests": [
             "TestAFirstByteJumpIsSeenOnlyWhereTheBeginningHeld",
             "TestATurnsFirstRequestIsComparedWithNothing"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/ledger_test.go",
+          "tests": [
+            "TestTheLedgerIsTheRecordsCallsEachOnceInTheOrderFirstMade",
+            "TestAResultIsPairedWithItsOwnCall",
+            "TestTheLedgerIsBoundedAndSaysWhatItLeftOut",
+            "TestALedgerLineIsOneLineWithNoPartOfASecret",
+            "TestThePersonsWordsArePutBackUnlessTheConversationStillHoldsThem",
+            "TestOnlyAToolThatReadsAPathNamesAFileRead",
+            "TestTheChecklistIsTheLatestItsToolGave",
+            "TestWhatFollowsASummaryIsMarkedAndScrubbedButForThePersonsWords",
+            "TestARepeatedResultIsFoldedInALoopsSummaryRequest",
+            "TestTheSummaryInstructionDoesNotGrow"
           ],
           "fuzz": [],
           "benchmarks": [],

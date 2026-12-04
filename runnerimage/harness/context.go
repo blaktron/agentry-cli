@@ -133,13 +133,15 @@ const (
 // The summary request, and the message a summary reaches the model in.
 const (
 	// summaryAsk is the instruction a summary request ends with.
+	// What follows the summary from the record (the task, the checklist
+	// and the calls made) is not asked of it.
 	summaryAsk = runtimeNote + "this conversation is about to be replaced by a summary of it, " +
 		"%s. " +
-		"Write that summary now, as your whole reply, and call no tool. " +
-		"Whoever carries on will have the summary and the tools and nothing else of this conversation, " +
-		"so the summary must hold everything needed to go on from here, and end with the next step to take, " +
-		"said so exactly that it can be taken without reading anything else first. " +
-		"If the conversation opens with an earlier summary, carry over what still matters from it."
+		"Write it now as your whole reply, calling no tool. " +
+		"Whoever carries on gets only it, the tools and the runtime's record of the task, checklist and calls made, " +
+		"so keep: problems met and how they were solved; options set aside and why; exact constraints and values; " +
+		"the state now; what is open; details costly to find again; last, the next step, said exactly. " +
+		"Carry over what still matters from an earlier summary."
 	// summaryWhySize and summaryWhyLoop are why, as summaryAsk says it.
 	// The second also asks the summary to name what was repeated, so
 	// whoever carries on does not make those calls again.
@@ -343,7 +345,15 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 		if short {
 			ask += summaryShort
 		}
-		msgs := summaryInput(live, level)
+		// A summary made for a loop sees each repeat once. Any other is
+		// asked for of the conversation as it stands, which the server has
+		// read already: reading a long one again costs a server of the
+		// person's own more than the repeats would save.
+		input := live
+		if reason == reasonLoop {
+			input = foldRepeats(live)
+		}
+		msgs := summaryInput(input, level)
 		msgs = appendUser(msgs, llm.Part{Kind: llm.Text, Text: ask})
 		// A request that would leave the summary no room is not sent: the
 		// next level is smaller. The last level is sent whatever room it
@@ -397,6 +407,10 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 			open = summaryOpenLoop
 		}
 		stored = open + summary
+	}
+	// What the model could lose in a summary follows it, from the record.
+	if back := putBack(entries, keep, h.cfg.Scrub != nil); back != "" {
+		stored += "\n\n" + back
 	}
 	if c := h.cfg.Compaction; c != nil && c.Notes != "" {
 		stored += "\n\nYour notes are in " + c.Notes + ": read that file before anything else, then go on from where it says you are, and keep it up to date."
