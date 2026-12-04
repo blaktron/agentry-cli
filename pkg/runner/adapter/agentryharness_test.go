@@ -376,7 +376,7 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	}
 	// Reasoning is never the result, so the event carries none of it. What
 	// the model reasoned stays in the raw line, which the run's event
-	// receipt keeps masked, as every adapter's reasoning does.
+	// receipt keeps masked, as the default harness's adapter does too.
 	if ev := one(`{"v":1,"seq":3,"type":"reasoning","text":"private"}`); ev.Kind != EventReasoning || ev.Text != "" || !strings.Contains(string(ev.Raw), `"text":"private"`) {
 		t.Errorf("reasoning: %+v", ev)
 	}
@@ -569,6 +569,9 @@ func TestAgentryHarnessLongRunEvents(t *testing.T) {
 			t.Errorf("a failed compaction for %s: %+v", reason, ev)
 		}
 	}
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"compaction_failed","text":"The conversation could not be summarised."}`); ev.Kind != EventCompactionFailed || ev.Text != "The conversation could not be summarised." {
+		t.Errorf("a failed compaction with no reason: %+v", ev)
+	}
 	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"command_refused","reason":"prompt","text":"The command \"prompt\" was not taken: a turn is under way."}`); ev.Kind != EventCommandRefused || ev.Text != `The command "prompt" was not taken: a turn is under way.` {
 		t.Errorf("a refused command: %+v", ev)
 	}
@@ -756,9 +759,12 @@ func TestEveryWarningOfTheHarnessIsAnEventOfItsOwn(t *testing.T) {
 				if !strings.HasPrefix(name.Name, "Warn") || i >= len(vs.Values) {
 					continue
 				}
-				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-					codes[name.Name], _ = strconv.Unquote(lit.Value)
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Errorf("proto.%s is not a string written out, so this test cannot read it", name.Name)
+					continue
 				}
+				codes[name.Name], _ = strconv.Unquote(lit.Value)
 			}
 		}
 	}

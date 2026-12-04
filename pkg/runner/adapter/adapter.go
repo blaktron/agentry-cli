@@ -188,7 +188,7 @@ const (
 	EventCompaction EventKind = "compaction"
 	// EventCompactionFailed says the harness could not replace the
 	// conversation with a summary and left it as it was. Text is why a
-	// summary was wanted, in the words EventCompaction gives its reasons.
+	// summary was wanted, one of the reasons EventCompaction gives.
 	EventCompactionFailed EventKind = "compaction_failed"
 	// EventCommandRefused says the harness did not take a command the
 	// runner wrote to it, as things stood (a prompt during a turn, an
