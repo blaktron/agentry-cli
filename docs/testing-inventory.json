@@ -4649,7 +4649,8 @@
             "TestAgentryHarnessFramesTheRunnersCommands",
             "TestAgentryHarnessLongRunSettings",
             "TestAgentryHarnessProviderGoldens",
-            "TestTheHarnesssCallLimitIsPastEveryToolsOwn"
+            "TestTheHarnesssCallLimitIsPastEveryToolsOwn",
+            "TestEveryWarningOfTheHarnessIsAnEventOfItsOwn"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7479,7 +7480,8 @@
             "TestASessionOnTheRunnersOwnHarnessEndsOutOfCredits",
             "TestTheSessionProtocolDrivesTheRunnersOwnHarness",
             "TestTheSessionProtocolSteersATurnOnTheRunnersOwnHarness",
-            "TestASessionTakesBackWhatABrokenReplyStreamed"
+            "TestASessionTakesBackWhatABrokenReplyStreamed",
+            "TestASessionSaysWhatItsHarnessDidInItsOwnWords"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7651,7 +7653,8 @@
             "TestTheEnvelopeKeepsNoTextOfTheModelsAsAToolsName",
             "TestAStartedAgainHarnesssFiguresAreTheRuns",
             "TestWhichFiguresEachHarnesssRecordedRunReports",
-            "TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun"
+            "TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun",
+            "TestReasoningIsKeptMaskedInTheReceiptAndIsNeverTheAnswer"
           ],
           "fuzz": [],
           "benchmarks": [],
