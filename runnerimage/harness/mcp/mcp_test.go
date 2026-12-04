@@ -112,9 +112,11 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.got = append(s.got, req)
 	if req.Method == "initialize" {
-		if req.Session != "" {
+		// A new session is asked for in no session and no revision yet:
+		// the revision is agreed by the answer.
+		if req.Session != "" || req.Version != "" {
 			s.mu.Unlock()
-			http.Error(w, "initialize names no session", http.StatusBadRequest)
+			http.Error(w, "initialize names no session and no revision", http.StatusBadRequest)
 			return
 		}
 		s.sessions++
@@ -188,8 +190,8 @@ func TestASessionIsOpenedAndNamedOnEveryRequest(t *testing.T) {
 			t.Errorf("%s was sent with session %q, version %q, %q", r.Method, r.Session, r.Version, r.Bearer)
 		}
 	}
-	if got[0].Session != "" {
-		t.Errorf("initialize named a session: %q", got[0].Session)
+	if got[0].Session != "" || got[0].Version != "" {
+		t.Errorf("initialize named session %q, revision %q", got[0].Session, got[0].Version)
 	}
 }
 
@@ -327,9 +329,8 @@ func TestAToolListThatNeverEndsIsRefused(t *testing.T) {
 	}
 }
 
-// The tools are read whenever they are asked for: a list that changed is
-// the new one.
-func TestAChangedToolListIsReadAsItIsNow(t *testing.T) {
+// The tools are read each time they are asked for.
+func TestTheToolListIsReadEachTimeItIsAskedFor(t *testing.T) {
 	s := newServer(t)
 	c := open(t, s)
 	first, err := c.ListTools(t.Context())

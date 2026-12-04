@@ -305,12 +305,15 @@ func (c *Client) post(ctx context.Context, msg rpcRequest) (*http.Response, erro
 	c.mu.Lock()
 	session, protocol := c.session, c.protocol
 	c.mu.Unlock()
-	// A new session is asked for with none named.
-	if session != "" && msg.Method != "initialize" {
-		req.Header.Set("Mcp-Session-Id", session)
-	}
-	if protocol != "" {
-		req.Header.Set("MCP-Protocol-Version", protocol)
+	// A new session is asked for with none named, and in no revision: the
+	// answer agrees one, which may not be the forgotten session's.
+	if msg.Method != "initialize" {
+		if session != "" {
+			req.Header.Set("Mcp-Session-Id", session)
+		}
+		if protocol != "" {
+			req.Header.Set("MCP-Protocol-Version", protocol)
+		}
 	}
 
 	res, err := c.HTTP.Do(req)

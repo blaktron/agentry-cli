@@ -983,15 +983,20 @@ func resultPart(res *mcp.Result) (part llm.Part, unchanged bool) {
 			text = append(text, link)
 		case c.Type == "resource" && c.Resource != nil && c.Resource.Text != "":
 			text = append(text, c.Resource.Text)
+			said = said || strings.TrimSpace(c.Resource.Text) != ""
 			unchanged = true
 		case c.Type == "resource" && c.Resource != nil && c.Resource.Blob != "":
 			text = append(text, fmt.Sprintf("The tool returned the bytes of %s%s, which are not passed on.", c.Resource.URI, typed(c.Resource.MimeType)))
-		case c.Type != "resource":
+		case c.Type == "resource":
+			text = append(text, "The tool returned a resource with nothing in it the harness reads.")
+		default:
 			text = append(text, fmt.Sprintf("The tool returned content of a kind the harness does not read (%q).", c.Type))
 		}
 	}
 	// A tool that declares its output's shape may answer with that alone;
-	// with no text beside it, the structured result is the text.
+	// with no text beside it, the structured result is the text. A text
+	// beside it is, by the protocol, its serialised form or what the tool
+	// chose to say of it, so it is not repeated.
 	if !said && len(bytes.TrimSpace(res.StructuredContent)) > 0 && string(bytes.TrimSpace(res.StructuredContent)) != "null" {
 		text = append([]string{string(bytes.TrimSpace(res.StructuredContent))}, text...)
 	}

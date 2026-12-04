@@ -12192,7 +12192,7 @@
             "TestAServerThatNamesNoRevisionIsSpokenToInTheClients",
             "TestTheToolListIsReadPageByPage",
             "TestAToolListThatNeverEndsIsRefused",
-            "TestAChangedToolListIsReadAsItIsNow",
+            "TestTheToolListIsReadEachTimeItIsAskedFor",
             "TestAStreamedAnswerIsFoundAmongOtherMessages",
             "TestAStreamThatEndsWithNoAnswerIsAnError",
             "TestAResultIsReadInEachOfItsForms",
