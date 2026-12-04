@@ -98,7 +98,11 @@ const (
 	FinishToolCalls Finish = "tool_calls"
 	// FinishLength: the reply stopped at the output limit.
 	FinishLength Finish = "length"
-	// FinishOther: the server ended the reply for a reason of its own.
+	// FinishRefusal: the model declined to answer, or its server's content
+	// filter stopped the reply.
+	FinishRefusal Finish = "refusal"
+	// FinishOther: the server ended the reply for a reason this client
+	// does not know.
 	FinishOther Finish = "other"
 )
 
@@ -121,7 +125,13 @@ type Response struct {
 	// Parts is the reply in order: reasoning, text and calls.
 	Parts  []Part
 	Finish Finish
-	Usage  Usage
+	// Stop is the server's own word for why the reply ended, set when
+	// Finish is FinishRefusal or FinishOther and the server gave one.
+	Stop string
+	// Refusal is what the server said with a reply it refused. It is not
+	// the reply's text and is in none of its parts.
+	Refusal string
+	Usage   Usage
 	// Model is the model that answered, as its server named it: the id a
 	// router or an alias resolved to, which need not be the one asked for.
 	// Empty when the server named none.

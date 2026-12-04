@@ -446,6 +446,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventAnswerCut, Raw: raw}}
 		case proto.EndMaxSteps:
 			return []Event{{Kind: EventError, Text: "the harness reached its limit of model requests for one turn", Raw: raw}}
+		case proto.EndStopReason:
+			return []Event{{Kind: EventError, Text: agentryHarnessStopReasonText(ev), Raw: raw}}
 		}
 	}
 	return []Event{{Kind: EventOther, Raw: raw}}
@@ -489,8 +491,23 @@ func agentryHarnessErrorText(ev proto.Event) string {
 		return "the connection to the model was closed unexpectedly (" + text + ")"
 	case proto.ClassGateway:
 		return "the tool gateway failed (" + text + ")"
+	case proto.ClassRefusal:
+		// A refusal ends the run, whatever its words are: they are the
+		// provider's or the model's, and the engine must not read a
+		// failure to wait out into them. They are left to the recorded
+		// event.
+		return "the model's provider refused to answer; what it said, where it said anything, is in the run's recorded events"
 	}
 	return text
+}
+
+// agentryHarnessStopReasonText is the failure of a turn that ended because
+// the model's server ended a reply for a reason the harness does not know.
+func agentryHarnessStopReasonText(ev proto.Event) string {
+	if ev.StopReason == "" {
+		return "the model's server ended its reply early and gave no reason, so the reply was not taken for an answer"
+	}
+	return fmt.Sprintf("the model's server ended its reply for a reason the harness does not know (%q), so the reply was not taken for an answer", ev.StopReason)
 }
 
 // PromptCommand frames a turn's first message as the harness reads it.

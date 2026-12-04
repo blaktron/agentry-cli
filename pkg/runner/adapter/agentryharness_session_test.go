@@ -384,6 +384,47 @@ func TestAgentryHarnessSessionAPromptErrorCarriesTheHarnessesWords(t *testing.T)
 	}
 }
 
+func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
+	rw, _ := startFakeHarness(t, func(h *fakeHarness) {
+		h.opened(false)
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Text: "the model's provider refused the reply: I can't help with that."})
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused})
+		// The session is there for the next turn, whose reply the server
+		// ends for a reason of its own.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: "pause_turn", Text: "The model's server ended a reply"})
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: "pause_turn", Text: "Half an answer"})
+		// And one that answers.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndAnswered, Text: "Done."})
+	})
+	drv, closeAndCollect := driveHarnessSession(t, rw, SessionOptions{})
+	ctx := harnessTestContext(t)
+	if err := drv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), "provider refused") {
+		t.Errorf("the refused turn: %v", err)
+	}
+	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), `"pause_turn"`) {
+		t.Errorf("the turn the server ended: %v", err)
+	}
+	if turn, err := drv.Prompt(ctx, "go"); err != nil || turn.Text != "Done." || turn.StopReason != stopEndTurn {
+		t.Errorf("the answered turn: %+v, %v", turn, err)
+	}
+	var errs []string
+	for _, ev := range closeAndCollect() {
+		if ev.Kind == EventError {
+			errs = append(errs, ev.Text)
+		}
+	}
+	// Each failure is said once.
+	if len(errs) != 2 || !strings.Contains(errs[0], "provider refused") || !strings.Contains(errs[1], `"pause_turn"`) {
+		t.Errorf("error events: %q", errs)
+	}
+}
+
 func TestAgentryHarnessSessionEventsAreCompleteBeforeThePromptReturns(t *testing.T) {
 	rw, _ := startFakeHarness(t, func(h *fakeHarness) {
 		h.opened(false)

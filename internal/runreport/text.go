@@ -421,6 +421,10 @@ func ended(code string) string {
 		return "The model kept repeating calls after it was told and after a summary"
 	case proto.EndInterrupted:
 		return "The runner stopped the turn"
+	case proto.EndRefused:
+		return "The model's provider refused the reply"
+	case proto.EndStopReason:
+		return "The model's server ended the reply for a reason the harness does not know"
 	}
 	return "The last turn ended"
 }

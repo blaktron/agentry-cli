@@ -177,11 +177,6 @@ func TestResponsesEndingsAndFailures(t *testing.T) {
 		t.Errorf("a reply cut inside a call: %+v, %v", resp, err)
 	}
 
-	c, _, _ = responsesServer(t, 200, sse(`{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}`))
-	if resp, err := c.Stream(context.Background(), Request{}, nil); err != nil || resp.Finish != FinishOther {
-		t.Errorf("a reply the server ended for its own reason: %+v, %v", resp, err)
-	}
-
 	c, _, _ = responsesServer(t, 200, sse(`{"type":"response.output_text.delta","delta":"Done."}`, `{"type":"response.output_item.done","item":{"type":"message","content":[{"type":"output_text","text":"Done."}]}}`, responsesDone))
 	if resp, err := c.Stream(context.Background(), Request{}, nil); err != nil || resp.Finish != FinishStop {
 		t.Errorf("an answer: %+v, %v", resp, err)

@@ -246,8 +246,9 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 				Name    string `json:"name"`
 				Args    string `json:"arguments"`
 				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
+					Type    string `json:"type"`
+					Text    string `json:"text"`
+					Refusal string `json:"refusal"`
 				} `json:"content"`
 				Summary []struct {
 					Text string `json:"text"`
@@ -260,8 +261,15 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 			case "message":
 				var text strings.Builder
 				for _, part := range item.Content {
-					if part.Type == "output_text" {
+					switch part.Type {
+					case "output_text":
 						text.WriteString(part.Text)
+					case "refusal":
+						// Words the model declines with: not its answer.
+						if resp.Refusal != "" && part.Refusal != "" {
+							resp.Refusal += "\n"
+						}
+						resp.Refusal += part.Refusal
 					}
 				}
 				if text.Len() > 0 {
@@ -289,11 +297,17 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 				resp.Usage.Input -= *d.Cached
 				resp.Usage.CacheRead, resp.Usage.CacheReported = *d.Cached, true
 			}
+			resp.Refusal = strings.TrimSpace(resp.Refusal)
+			reason := ev.Response.IncompleteDetails.Reason
 			switch {
-			case ev.Type == "response.incomplete" && ev.Response.IncompleteDetails.Reason == "max_output_tokens":
+			case ev.Type == "response.incomplete" && reason == "max_output_tokens":
 				resp.Finish = FinishLength
+			case ev.Type == "response.incomplete" && reason == "content_filter":
+				resp.Finish, resp.Stop = FinishRefusal, reason
 			case ev.Type == "response.incomplete":
-				resp.Finish = FinishOther
+				resp.Finish, resp.Stop = FinishOther, reason
+			case resp.Refusal != "":
+				resp.Finish = FinishRefusal
 			case calls > 0:
 				resp.Finish = FinishToolCalls
 			default:

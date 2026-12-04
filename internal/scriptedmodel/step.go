@@ -53,10 +53,11 @@ type Step struct {
 	reasoning string
 	calls     []Call
 	usage     Usage
-	cut       bool // the answer ended at the output limit
-	filtered  bool // the server's content filter ended the answer
-	garbled   bool // the stream also holds what no API sends
-	noCallIDs bool // the calls carry no id
+	cut       bool   // the answer ended at the output limit
+	filtered  bool   // the server's content filter ended the answer
+	stop      string // the reason the server gives for ending the answer, when it is one of its own
+	garbled   bool   // the stream also holds what no API sends
+	noCallIDs bool   // the calls carry no id
 
 	// An HTTP answer.
 	status      int

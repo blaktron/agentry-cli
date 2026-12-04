@@ -390,9 +390,11 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 				resp.Finish = FinishToolCalls
 			case "max_tokens":
 				resp.Finish = FinishLength
+			case "refusal":
+				resp.Finish, resp.Stop = FinishRefusal, ev.Delta.StopReason
 			case "":
 			default:
-				resp.Finish = FinishOther
+				resp.Finish, resp.Stop = FinishOther, ev.Delta.StopReason
 			}
 		case "message_stop":
 			stopped = true

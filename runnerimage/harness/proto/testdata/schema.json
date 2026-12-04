@@ -93,6 +93,7 @@
     "retryAfterSeconds": "int, optional",
     "seq": "int64",
     "status": "int, optional",
+    "stopReason": "string, optional",
     "summary": "string, optional",
     "text": "string, optional",
     "tool": "string, optional",
@@ -142,6 +143,7 @@
       "server",
       "gateway",
       "loop",
+      "refusal",
       "harness"
     ],
     "event.code": [
@@ -151,6 +153,7 @@
       "compaction",
       "compaction_failed",
       "retry",
+      "stop_reason",
       "command_refused"
     ],
     "event.reason": [
@@ -159,7 +162,9 @@
       "error",
       "max_steps",
       "loop",
-      "interrupted"
+      "interrupted",
+      "refused",
+      "stop_reason"
     ],
     "event.type": [
       "ready",

@@ -173,11 +173,11 @@ func TestTheContractIsWhatTheSchemaSays(t *testing.T) {
 		"values": map[string][]string{
 			"command.type":                   {CmdPrompt, CmdAccept, CmdContinue, CmdOpen, CmdSteer, CmdInterrupt, CmdPermit, CmdDeny, CmdCompact},
 			"event.type":                     {TypeReady, TypeText, TypeReasoning, TypeToolCall, TypeToolResult, TypeUsage, TypeWarning, TypeError, TypeTurnEnding, TypeTurnEnd, TypePermission, TypeSteered},
-			"event.reason":                   {EndAnswered, EndAnswerCut, EndError, EndMaxSteps, EndLoop, EndInterrupted},
-			"event.code":                     {WarnLoopNudge, WarnLengthRecovery, WarnColdClear, WarnCompaction, WarnCompactionFailed, WarnRetry, WarnCommandRefused},
+			"event.reason":                   {EndAnswered, EndAnswerCut, EndError, EndMaxSteps, EndLoop, EndInterrupted, EndRefused, EndStopReason},
+			"event.code":                     {WarnLoopNudge, WarnLengthRecovery, WarnColdClear, WarnCompaction, WarnCompactionFailed, WarnRetry, WarnStopReason, WarnCommandRefused},
 			"warning.reason.length_recovery": {CutAnswer, CutReasoning, CutToolCall},
 			"warning.reason.compaction":      {CompactionThreshold, CompactionOverflow, CompactionRequest, CompactionLoop},
-			"event.class":                    {ClassOverflow, ClassCapacity, ClassRateLimit, ClassCredits, ClassAuth, ClassRequest, ClassTransport, ClassServer, ClassGateway, ClassLoop, ClassHarness},
+			"event.class":                    {ClassOverflow, ClassCapacity, ClassRateLimit, ClassCredits, ClassAuth, ClassRequest, ClassTransport, ClassServer, ClassGateway, ClassLoop, ClassRefusal, ClassHarness},
 			"model.api":                      {APIAnthropic, APIChat, APIResponses, APIGemini},
 		},
 	}

@@ -65,6 +65,8 @@ func (s Step) playAnthropic(x *exchange) {
 	}
 	stop := "end_turn"
 	switch {
+	case s.stop != "":
+		stop = s.stop
 	case s.filtered:
 		stop = "refusal"
 	case s.cut:
@@ -150,6 +152,8 @@ func (s Step) playAnthropic(x *exchange) {
 func (s Step) playChat(x *exchange) {
 	finish := "stop"
 	switch {
+	case s.stop != "":
+		finish = s.stop
 	case s.filtered:
 		finish = "content_filter"
 	case s.cut:
@@ -263,6 +267,8 @@ func (s Step) playResponses(x *exchange) {
 	}
 	status, details := "completed", "null"
 	switch {
+	case s.stop != "":
+		status, details = "incomplete", `{"reason":`+q(s.stop)+`}`
 	case s.filtered:
 		status, details = "incomplete", `{"reason":"content_filter"}`
 	case s.cut:
@@ -316,7 +322,7 @@ func (s Step) playResponses(x *exchange) {
 		send("response.output_item.done", fmt.Sprintf(`"output_index":%d,"item":%s`, index, callItem(i, c)))
 		index++
 	}
-	if s.cut || s.filtered {
+	if s.cut || s.filtered || s.stop != "" {
 		send("response.incomplete", `"response":`+response)
 		return
 	}
@@ -349,6 +355,8 @@ func geminiError(status int, message string) string {
 func (s Step) playGemini(x *exchange) {
 	finish := "STOP"
 	switch {
+	case s.stop != "":
+		finish = s.stop
 	case s.filtered:
 		finish = "SAFETY"
 	case s.cut:

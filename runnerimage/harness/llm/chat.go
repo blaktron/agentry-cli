@@ -320,7 +320,10 @@ type cChunk struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
-			Content          string `json:"content"`
+			Content string `json:"content"`
+			// Refusal is words the model declines with, in place of
+			// content.
+			Refusal          string `json:"refusal"`
 			ReasoningContent string `json:"reasoning_content"`
 			Reasoning        string `json:"reasoning"`
 			ReasoningText    string `json:"reasoning_text"`
@@ -354,6 +357,7 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 	}
 	var (
 		text, reasoning strings.Builder
+		refusal         strings.Builder
 		calls           []*call
 		byIndex         = map[int]*call{}
 		finish          string
@@ -423,6 +427,7 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 			d := choice.Delta
 			emit(Reasoning, d.ReasoningContent+d.Reasoning+d.ReasoningText)
 			split.write(d.Content)
+			refusal.WriteString(d.Refusal)
 			for _, tc := range d.ToolCalls {
 				// A server that numbers its calls says which one a
 				// piece belongs to; one that does not sends each call
@@ -484,19 +489,28 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 		}
 		resp.Parts = append(resp.Parts, Part{Kind: Call, CallID: id, Name: cl.name, Arguments: args})
 	}
+	resp.Refusal = strings.TrimSpace(refusal.String())
 	switch finish {
-	case "length":
+	case "length", "model_length":
 		resp.Finish = FinishLength
 	case "tool_calls", "function_call":
 		resp.Finish = FinishToolCalls
-	case "stop":
-		// Some servers end a reply that asks for calls with "stop".
+	case "stop", "eos", "eos_token", "stop_sequence", "end_turn":
+		// Some servers end a reply that asks for calls as they end an
+		// answer.
 		resp.Finish = FinishStop
 		if len(calls) > 0 {
 			resp.Finish = FinishToolCalls
 		}
+	case "content_filter":
+		resp.Finish, resp.Stop = FinishRefusal, finish
 	default:
-		resp.Finish = FinishOther
+		resp.Finish, resp.Stop = FinishOther, finish
+	}
+	// A reply that declines says so in words of its own and ends as an
+	// answer does.
+	if resp.Refusal != "" && resp.Finish == FinishStop {
+		resp.Finish = FinishRefusal
 	}
 	return resp, nil
 }

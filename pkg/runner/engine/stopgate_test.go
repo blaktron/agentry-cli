@@ -377,6 +377,47 @@ func TestAHarnessThatExitsWithItsStdinUnreadEndsTheRun(t *testing.T) {
 	}
 }
 
+// A turn the model's provider refused, or ended for a reason the harness
+// does not know, fails the run, and says which. The harness is not started
+// again for it, whatever the provider's words were.
+func TestATurnTheProviderEndedFailsTheRunAndSaysWhy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		script func(h *gatedIO)
+		want   string
+	}{
+		"a refusal": {func(h *gatedIO) {
+			h.emit(proto.Event{Type: proto.TypeUsage, Usage: &proto.Usage{Input: 100, Output: 1, ContextTokens: 100}})
+			h.emit(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Text: "the model's provider refused the reply: I can't help with an overloaded server."})
+			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused})
+		}, "the model's provider refused to answer"},
+		"an ending the harness does not know": {func(h *gatedIO) {
+			h.answer("Half an answer")
+			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: "pause_turn", Text: "The model's server ended a reply"})
+			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: "pause_turn", Text: "Half an answer"})
+		}, `the model's server ended its reply for a reason the harness does not know ("pause_turn")`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := &gatedHarness{script: func(h *gatedIO) int {
+				if _, ok := h.read(); !ok {
+					return 1
+				}
+				tc.script(h)
+				return 3
+			}}
+			p, f := gatedFixture(t, g)
+			p.Stderr = io.Discard
+			_, err := Run(context.Background(), f, p)
+			var ce *ClassifiedError
+			if !errors.As(err, &ce) || ce.Code != ExitHarness || !strings.Contains(err.Error(), "harness error: "+tc.want) {
+				t.Fatalf("the run's error: %v", err)
+			}
+			if starts, _ := g.snapshot(); starts != 1 {
+				t.Errorf("the harness was started %d times, want once", starts)
+			}
+		})
+	}
+}
+
 // What the harness did to carry a long run is counted in the receipt, and
 // text streamed by a request that failed and was sent again is no part of
 // the answer.
