@@ -1,0 +1,10 @@
+{"v":2,"seq":1,"type":"ready","conversation":"run-1","tools":["fs_read","write_report"]}
+{"v":2,"seq":2,"type":"usage","usage":{"input":12000,"cacheRead":0,"cacheWrite":0,"cacheReported":true,"output":300,"model":"local-test","started":"2026-12-03T21:28:20Z","firstByte":"2026-12-03T21:28:21Z","ended":"2026-12-03T21:28:25Z"}}
+{"v":2,"seq":3,"type":"tool_call","callId":"call-1","tool":"fs_read","arguments":{"path":"package-lock.json"}}
+{"v":2,"seq":4,"type":"tool_result","text":"lockfile","callId":"call-1","tool":"fs_read","durationMs":4}
+{"v":2,"seq":5,"type":"usage","usage":{"input":0,"cacheRead":12000,"cacheWrite":0,"cacheReported":true,"output":900,"model":"local-test","started":"2026-12-03T21:28:26Z","firstByte":"2026-12-03T21:28:27Z","ended":"2026-12-03T21:28:40Z"}}
+{"v":2,"seq":6,"type":"tool_call","callId":"call-2","tool":"write_report","arguments":{"path":"audit.md"}}
+{"v":2,"seq":7,"type":"tool_result","text":"written","callId":"call-2","tool":"write_report","durationMs":9}
+{"v":2,"seq":8,"type":"usage","usage":{"input":0,"cacheRead":24000,"cacheWrite":0,"cacheReported":true,"output":900,"model":"local-test","started":"2026-12-03T21:28:41Z","firstByte":"2026-12-03T21:28:42Z","ended":"2026-12-03T21:28:50Z"}}
+{"v":2,"seq":9,"type":"text","text":"The audit is written."}
+{"v":2,"seq":10,"type":"turn_end","text":"The audit is written.","reason":"answered","conversation":"run-1"}

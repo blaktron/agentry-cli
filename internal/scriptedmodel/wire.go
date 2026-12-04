@@ -59,15 +59,20 @@ func chatError(status int, message string) string {
 // playAnthropic answers as the Anthropic Messages API: a stream of typed
 // events when the request asked for one, a whole message otherwise.
 func (s Step) playAnthropic(x *exchange) {
+	if s.noCallIDs {
+		x.unsupported("call without an id")
+		return
+	}
 	stop := "end_turn"
 	switch {
+	case s.filtered:
+		stop = "refusal"
 	case s.cut:
 		stop = "max_tokens"
 	case len(s.calls) > 0:
 		stop = "tool_use"
 	}
-	usage := fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d}`,
-		s.usage.Input, s.usage.CacheWrite, s.usage.CacheRead, s.usage.Output)
+	usage := s.anthropicUsage()
 	id := fmt.Sprintf("msg_%d", x.n)
 	signature := fmt.Sprintf("signature-%d", x.n)
 
@@ -95,6 +100,7 @@ func (s Step) playAnthropic(x *exchange) {
 	x.sse()
 	x.event("message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":%s}}`,
 		q(id), q(x.req.Model), fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":0}`, s.usage.Input, s.usage.CacheWrite, s.usage.CacheRead)))
+	s.garble(x)
 
 	index := 0
 	block := func(start string, deltas ...string) {
@@ -119,21 +125,12 @@ func (s Step) playAnthropic(x *exchange) {
 	if s.text != "" {
 		a, b := halves(s.text)
 		block(`{"type":"text","text":""}`, `{"type":"text_delta","text":`+q(a)+`}`)
-		if s.kind == kindStall {
-			x.hold()
-			return
-		}
-		if s.kind == kindDrop {
-			x.drop()
+		if s.breakOff(x) {
 			return
 		}
 		x.event("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":%d,"delta":{"type":"text_delta","text":%s}}`, index, q(b)))
 		end()
-	} else if s.kind == kindStall {
-		x.hold()
-		return
-	} else if s.kind == kindDrop {
-		x.drop()
+	} else if s.breakOff(x) {
 		return
 	}
 	for i, c := range s.calls {
@@ -153,14 +150,22 @@ func (s Step) playAnthropic(x *exchange) {
 func (s Step) playChat(x *exchange) {
 	finish := "stop"
 	switch {
+	case s.filtered:
+		finish = "content_filter"
 	case s.cut:
 		finish = "length"
 	case len(s.calls) > 0:
 		finish = "tool_calls"
 	}
-	usage := fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d},"completion_tokens_details":{"reasoning_tokens":%d}}`,
-		s.usage.Input+s.usage.CacheRead, s.usage.Output, s.usage.Input+s.usage.CacheRead+s.usage.Output, s.usage.CacheRead, s.usage.Reasoning)
+	usage := s.chatUsage()
 	id := fmt.Sprintf("chatcmpl-%d", x.n)
+	// idOf is a call's id member, with its comma, or nothing.
+	idOf := func(i int, c Call) string {
+		if s.noCallIDs {
+			return ""
+		}
+		return `"id":` + q(callID("call", x, i, c)) + `,`
+	}
 
 	if !x.req.Stream && s.kind == kindReply {
 		msg := `"role":"assistant","content":` + q(s.text)
@@ -169,7 +174,7 @@ func (s Step) playChat(x *exchange) {
 		}
 		var calls []string
 		for i, c := range s.calls {
-			calls = append(calls, fmt.Sprintf(`{"id":%s,"type":"function","function":{"name":%s,"arguments":%s}}`, q(callID("call", x, i, c)), q(c.Name), q(c.Arguments)))
+			calls = append(calls, fmt.Sprintf(`{%s"type":"function","function":{"name":%s,"arguments":%s}}`, idOf(i, c), q(c.Name), q(c.Arguments)))
 		}
 		if len(calls) > 0 {
 			msg += `,"tool_calls":[` + join(calls) + `]`
@@ -186,6 +191,7 @@ func (s Step) playChat(x *exchange) {
 
 	x.sse()
 	chunk(`{"role":"assistant","content":""}`, "null")
+	s.garble(x)
 	if s.reasoning != "" {
 		a, b := halves(s.reasoning)
 		chunk(`{"reasoning_content":`+q(a)+`}`, "null")
@@ -194,21 +200,16 @@ func (s Step) playChat(x *exchange) {
 	if s.text != "" {
 		a, b := halves(s.text)
 		chunk(`{"content":`+q(a)+`}`, "null")
-		if s.kind == kindReply {
+		if !s.broken() {
 			chunk(`{"content":`+q(b)+`}`, "null")
 		}
 	}
-	if s.kind == kindStall {
-		x.hold()
-		return
-	}
-	if s.kind == kindDrop {
-		x.drop()
+	if s.breakOff(x) {
 		return
 	}
 	for i, c := range s.calls {
 		a, b := halves(c.Arguments)
-		chunk(fmt.Sprintf(`{"tool_calls":[{"index":%d,"id":%s,"type":"function","function":{"name":%s,"arguments":""}}]}`, i, q(callID("call", x, i, c)), q(c.Name)), "null")
+		chunk(fmt.Sprintf(`{"tool_calls":[{"index":%d,%s"type":"function","function":{"name":%s,"arguments":""}}]}`, i, idOf(i, c), q(c.Name)), "null")
 		chunk(fmt.Sprintf(`{"tool_calls":[{"index":%d,"function":{"arguments":%s}}]}`, i, q(a)), "null")
 		chunk(fmt.Sprintf(`{"tool_calls":[{"index":%d,"function":{"arguments":%s}}]}`, i, q(b)), "null")
 	}
@@ -236,9 +237,12 @@ func join(parts []string) string {
 // asked for no stream. Reasoning is a reasoning item with a summary and an
 // encrypted_content a client sends back to continue without stored state.
 func (s Step) playResponses(x *exchange) {
+	if s.noCallIDs {
+		x.unsupported("call without an id")
+		return
+	}
 	id := fmt.Sprintf("resp_%d", x.n)
-	usage := fmt.Sprintf(`{"input_tokens":%d,"input_tokens_details":{"cached_tokens":%d},"output_tokens":%d,"output_tokens_details":{"reasoning_tokens":%d},"total_tokens":%d}`,
-		s.usage.Input+s.usage.CacheRead, s.usage.CacheRead, s.usage.Output, s.usage.Reasoning, s.usage.Input+s.usage.CacheRead+s.usage.Output)
+	usage := s.responsesUsage()
 
 	var items []string
 	reasoningItem := fmt.Sprintf(`{"type":"reasoning","id":"rs_%d","summary":[{"type":"summary_text","text":%s}],"encrypted_content":"encrypted-%d"}`, x.n, q(s.reasoning), x.n)
@@ -258,7 +262,10 @@ func (s Step) playResponses(x *exchange) {
 		}
 	}
 	status, details := "completed", "null"
-	if s.cut {
+	switch {
+	case s.filtered:
+		status, details = "incomplete", `{"reason":"content_filter"}`
+	case s.cut:
 		status, details = "incomplete", `{"reason":"max_output_tokens"}`
 	}
 	response := fmt.Sprintf(`{"id":%s,"object":"response","model":%s,"status":%s,"incomplete_details":%s,"output":[%s],"usage":%s}`,
@@ -274,6 +281,7 @@ func (s Step) playResponses(x *exchange) {
 		x.event(typ, fmt.Sprintf(`{"type":%s,%s}`, q(typ), rest))
 	}
 	send("response.created", fmt.Sprintf(`"response":{"id":%s,"object":"response","model":%s,"status":"in_progress","output":[]}`, q(id), q(x.req.Model)))
+	s.garble(x)
 	index := 0
 	if s.reasoning != "" {
 		a, b := halves(s.reasoning)
@@ -287,22 +295,13 @@ func (s Step) playResponses(x *exchange) {
 		a, b := halves(s.text)
 		send("response.output_item.added", fmt.Sprintf(`"output_index":%d,"item":{"type":"message","id":"msg_%d","role":"assistant","status":"in_progress","content":[]}`, index, x.n))
 		send("response.output_text.delta", fmt.Sprintf(`"output_index":%d,"content_index":0,"delta":%s`, index, q(a)))
-		if s.kind == kindStall {
-			x.hold()
-			return
-		}
-		if s.kind == kindDrop {
-			x.drop()
+		if s.breakOff(x) {
 			return
 		}
 		send("response.output_text.delta", fmt.Sprintf(`"output_index":%d,"content_index":0,"delta":%s`, index, q(b)))
 		send("response.output_item.done", fmt.Sprintf(`"output_index":%d,"item":%s`, index, messageItem))
 		index++
-	} else if s.kind == kindStall {
-		x.hold()
-		return
-	} else if s.kind == kindDrop {
-		x.drop()
+	} else if s.breakOff(x) {
 		return
 	}
 	for i, c := range s.calls {
@@ -317,7 +316,7 @@ func (s Step) playResponses(x *exchange) {
 		send("response.output_item.done", fmt.Sprintf(`"output_index":%d,"item":%s`, index, callItem(i, c)))
 		index++
 	}
-	if s.cut {
+	if s.cut || s.filtered {
 		send("response.incomplete", `"response":`+response)
 		return
 	}
@@ -349,7 +348,10 @@ func geminiError(status int, message string) string {
 // a reply that stops at the output limit ends before the call.
 func (s Step) playGemini(x *exchange) {
 	finish := "STOP"
-	if s.cut {
+	switch {
+	case s.filtered:
+		finish = "SAFETY"
+	case s.cut:
 		finish = "MAX_TOKENS"
 	}
 	usage := fmt.Sprintf(`{"promptTokenCount":%d,"cachedContentTokenCount":%d,"candidatesTokenCount":%d,"thoughtsTokenCount":%d,"totalTokenCount":%d}`,
@@ -368,7 +370,7 @@ func (s Step) playGemini(x *exchange) {
 	if !s.cut {
 		for i, c := range s.calls {
 			id := ""
-			if c.ID != "" {
+			if c.ID != "" && !s.noCallIDs {
 				id = `"id":` + q(c.ID) + `,`
 			}
 			args := c.Arguments
@@ -394,20 +396,35 @@ func (s Step) playGemini(x *exchange) {
 	}
 
 	x.sse()
-	if s.kind == kindStall || s.kind == kindDrop {
-		// The first part arrives, and then nothing more.
+	s.garble(x)
+	if s.broken() {
+		// The first part arrives, and then nothing more of the reply.
 		if len(parts) > 0 {
 			x.event("", chunk(parts[0], ""))
 		}
-		if s.kind == kindStall {
-			x.hold()
-		} else {
-			x.drop()
-		}
+		s.breakOff(x)
 		return
 	}
 	for _, p := range parts {
 		x.event("", chunk(p, ""))
 	}
 	x.event("", fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[]},"index":0%s}],"usageMetadata":%s,"modelVersion":%s}`, last, usage, q(x.req.Model)))
+}
+
+// anthropicUsage is a reply's token count as the Anthropic API writes it.
+func (s Step) anthropicUsage() string {
+	return fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d}`,
+		s.usage.Input, s.usage.CacheWrite, s.usage.CacheRead, s.usage.Output)
+}
+
+// chatUsage is a reply's token count as Chat Completions writes it.
+func (s Step) chatUsage() string {
+	return fmt.Sprintf(`{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d},"completion_tokens_details":{"reasoning_tokens":%d}}`,
+		s.usage.Input+s.usage.CacheRead, s.usage.Output, s.usage.Input+s.usage.CacheRead+s.usage.Output, s.usage.CacheRead, s.usage.Reasoning)
+}
+
+// responsesUsage is a reply's token count as the Responses API writes it.
+func (s Step) responsesUsage() string {
+	return fmt.Sprintf(`{"input_tokens":%d,"input_tokens_details":{"cached_tokens":%d},"output_tokens":%d,"output_tokens_details":{"reasoning_tokens":%d},"total_tokens":%d}`,
+		s.usage.Input+s.usage.CacheRead, s.usage.CacheRead, s.usage.Output, s.usage.Reasoning, s.usage.Input+s.usage.CacheRead+s.usage.Output)
 }

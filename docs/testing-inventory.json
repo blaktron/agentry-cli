@@ -2327,6 +2327,18 @@
           ]
         },
         {
+          "path": "internal/harnesstest/replay_test.go",
+          "tests": [
+            "TestReplays"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "explicit skip"
+          ]
+        },
+        {
           "path": "internal/harnesstest/session_test.go",
           "tests": [
             "TestASessionRunsEachPromptAsATurnOfOneConversation",
@@ -2464,6 +2476,22 @@
       "behavior": "A model server for tests: it plays a script of replies and failures as the Anthropic Messages API and as OpenAI-style Chat Completions, and records every request it receives",
       "disposition": "retain",
       "files": [
+        {
+          "path": "internal/scriptedmodel/endings_test.go",
+          "tests": [
+            "TestARefusalAsEachAPISendsIt",
+            "TestAnAnswerTheContentFilterEnded",
+            "TestAnOverloadReportedInsideAStream",
+            "TestAnOverloadedServerRefusesARequestThatAsksForNoStream",
+            "TestAStreamThatHoldsWhatNoAPISends",
+            "TestCallsWithoutIDs",
+            "TestAStepThatPicksItsAnswerFromTheRequest"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
         {
           "path": "internal/scriptedmodel/scriptedmodel_test.go",
           "tests": [
@@ -13943,6 +13971,43 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        }
+      ]
+    },
+    {
+      "owner": "scripts/harness-bench",
+      "behavior": "The harness bench: task files and their graders, the rows kept of each trial, the ceiling a hosted run needs, and the table with a rerun's noise floor",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "scripts/harness-bench/main_test.go",
+          "tests": [
+            "TestARunKeepsARowForEveryTrialAndNeitherTheServersAddressNorItsKey",
+            "TestARunGoesOnFromTheRowsItHas",
+            "TestTasksAreTakenFromEveryPathNamed",
+            "TestAHostedModelIsNotRunWithoutACeiling",
+            "TestTheRunsStopAtTheCeiling",
+            "TestTheCeilingCoversEveryRowTheOutputFolderHolds",
+            "TestACeilingThatIsNoAmountIsRefused",
+            "TestAHostedRunWhoseCostIsNotKnownEndsTheRuns",
+            "TestWhatTheModelIsReadFrom",
+            "TestARowThatHoldsTheServersAddressIsNotWritten",
+            "TestTheGraderOnAKeptGoodResultAndAKeptBadOne",
+            "TestEachKeptTaskGradesItsKeptGoodAndBadResult",
+            "TestAReportOutsideTheOutputFolderIsNotRead",
+            "TestANameIsNamedOnlyWhereItStandsAlone",
+            "TestATaskFileThatCannotBeUsedIsRefused",
+            "TestTheTable",
+            "TestReplaysAreReadFromTheTestsEvents",
+            "TestACommandThatCannotBeReadIsRefused"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": true,
+          "dependencyHints": [
+            "source/file contract",
+            "explicit skip"
+          ]
         }
       ]
     },

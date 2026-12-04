@@ -1,0 +1,1 @@
+{"agentry":"run/v1","status":"ok","exitCode":0,"exitClass":"ok","runId":"7a1c04e2b9d35f60","ref":"example/advisory-audit@1.0.0","harness":{"adapter":"agentry-harness","model":"custom/local-test"},"usage":{"inputTokens":48000,"cachedInputTokens":36000,"outputTokens":2100,"costUsd":0,"wallMs":241000,"turns":2},"checklist":{"ending":"all steps done","steps":4}}
