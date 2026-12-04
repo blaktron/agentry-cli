@@ -77,6 +77,10 @@ type Step struct {
 	// model is the model the answer names, when it is not the one asked
 	// for.
 	model string
+	// held is how long a reply is held before it ends the turn, and
+	// heldEvery how often a streamed Chat Completions reply sends a
+	// keep-alive delta meanwhile.
+	held, heldEvery time.Duration
 
 	// choose picks the answer once the request is read.
 	choose func(Request) Step
@@ -212,6 +216,12 @@ func (s Step) play(x *exchange) {
 	}
 	if s.wait > 0 && !x.pause(s.wait) {
 		return
+	}
+	if s.held > 0 && (x.req.API != ChatCompletions || !x.req.Stream) {
+		if !x.pause(s.held) {
+			return
+		}
+		s.held = 0
 	}
 	if s.model != "" {
 		x.req.Model = s.model

@@ -195,6 +195,9 @@ func (s Step) playChat(x *exchange) {
 
 	x.sse()
 	chunk(`{"role":"assistant","content":""}`, "null")
+	if s.held > 0 && !s.keepAlive(x, func(t string) { chunk(`{"content":`+q(t)+`}`, "null") }) {
+		return
+	}
 	s.garble(x)
 	if s.reasoning != "" {
 		a, b := halves(s.reasoning)

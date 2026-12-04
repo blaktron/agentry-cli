@@ -2239,6 +2239,25 @@
       ]
     },
     {
+      "owner": "cmd/scripted-model",
+      "behavior": "The scripted model endpoint's command: its flags, the keys it reads from the environment, and the settings it refuses before it listens",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "cmd/scripted-model/main_test.go",
+          "tests": [
+            "TestBadSettingsStopTheServiceBeforeItListens"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        }
+      ]
+    },
+    {
       "owner": "internal/harnesstest",
       "behavior": "Runs the runner's own harness end to end against a scripted model and a scripted tool gateway: what the model is sent, what the gateway is sent, the events and the record",
       "disposition": "retain",
@@ -2592,6 +2611,36 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
+            "real-time wait"
+          ]
+        }
+      ]
+    },
+    {
+      "owner": "internal/scriptedservice",
+      "behavior": "A model endpoint for live checks: a request that names a script by a marker is answered from it turn by turn, any other is passed through to a real model server, and a record of requests that holds no header or conversation",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "internal/scriptedservice/service_test.go",
+          "tests": [
+            "TestAMarkedConversationIsAnsweredTurnByTurnWhateverElseIsInFlight",
+            "TestTheMarkerInTheSystemTextSelectsAScriptOnEveryAPI",
+            "TestARequestWithoutAMarkerIsPassedThroughEvenWhenItLooksLikeABuiltIn",
+            "TestAPassedThroughStreamArrivesChunkByChunk",
+            "TestAHeldStreamSendsKeepAlivesBeforeItsReply",
+            "TestTheRecordHoldsNoHeaderAndNoConversation",
+            "TestRefusals",
+            "TestScriptsLoadFromADirectoryAndBadOnesFailTheLoad",
+            "TestAHeldReplyThatIsNotStreamedHoldsItsFirstByte",
+            "TestATurnIsARunOfAssistantItems"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "source/file contract",
             "real-time wait"
           ]
         }
