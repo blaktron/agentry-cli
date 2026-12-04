@@ -11,6 +11,8 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
+	"github.com/blaktron/agentry-cli/runnerimage/applink"
+	"github.com/blaktron/agentry-cli/runnerimage/desktoplink"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 	"github.com/blaktron/agentry-cli/runnerimage/hostlink"
 	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
@@ -578,10 +580,16 @@ func agentryHarnessCommand(c proto.Command) []byte {
 
 // runnersAlone is every tool of the runner's own servers whose calls run
 // alone, in name order: the tools server's that change something or hold
-// one thing at a time, the browser server's (they share one page) and the
-// host link's (they share one shell). Their marks are not read.
+// one thing at a time, the browser server's (they share one page), the host
+// link's (they share one shell), and the app link's and the desktop
+// computer's, which act for the person. Their marks are not read. A name
+// the tools server classes to overlap keeps that class: the app link's
+// registry_search shares the tools server's name and, like it, only reads.
 func runnersAlone() []string {
-	names := slices.Concat(toolsrv.Alone(), browser.Tools(false), hostlink.Tools)
+	names := slices.Concat(toolsrv.Alone(), browser.Tools(false), hostlink.Tools,
+		applink.Tools(applink.Compose(applink.Parts()...)), desktoplink.ComputerToolNames())
+	overlap := toolsrv.Overlapping()
+	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(overlap, n) })
 	slices.Sort(names)
 	return slices.Compact(names)
 }

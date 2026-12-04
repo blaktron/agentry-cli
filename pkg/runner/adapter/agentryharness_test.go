@@ -794,7 +794,8 @@ func TestEveryWarningOfTheHarnessIsAnEventOfItsOwn(t *testing.T) {
 
 // The runner's own tools that run alone stay alone whatever the gateway's
 // list marks them: every tools server tool not classed to overlap, and
-// every tool of the browser and of the host link. A declared server's
+// every tool of the browser, the host link, the app link and the desktop
+// computer. A declared server's
 // marked tools may overlap.
 func TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked(t *testing.T) {
 	r, err := (&agentryHarnessAdapter{}).Compile(agentryHarnessInput())
@@ -812,8 +813,9 @@ func TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked(t *testing.T) {
 	for _, name := range cfg.Calls.Alone {
 		alone[name] = true
 	}
-	for _, name := range slices.Concat(toolsrv.Alone(), browser.Tools(false), hostlink.Tools) {
-		if !alone[name] {
+	for _, name := range slices.Concat(toolsrv.Alone(), browser.Tools(false), hostlink.Tools,
+		applink.Tools(applink.Compose(applink.Parts()...)), desktoplink.ComputerToolNames()) {
+		if !alone[name] && !slices.Contains(cfg.Calls.Overlap, name) {
 			t.Errorf("%s is not kept alone", name)
 		}
 	}

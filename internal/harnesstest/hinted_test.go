@@ -22,22 +22,33 @@ func hinted(alone ...string) func(map[string]any) {
 }
 
 // company is a gateway's record of how many calls were open as each began.
+// A call stays open until another is open beside it, or for a second when
+// none comes, so two calls sent together are seen together however late
+// either starts.
 type company struct {
 	mu    sync.Mutex
 	open  int
 	began map[string]int
 }
 
-func (k *company) call(id string) func() {
+func newCompany() *company { return &company{began: map[string]int{}} }
+
+func (k *company) call(id string) {
 	k.mu.Lock()
 	k.open++
 	k.began[id] = k.open
 	k.mu.Unlock()
-	return func() {
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		k.mu.Lock()
-		k.open--
+		beside := k.open > 1
 		k.mu.Unlock()
+		if beside {
+			break
+		}
 	}
+	k.mu.Lock()
+	k.open--
+	k.mu.Unlock()
 }
 
 // A tool of a declared server that the gateway lists as read-only may
@@ -56,11 +67,9 @@ func TestAToolMarkedReadOnlyOverlapsAndOthersRunAlone(t *testing.T) {
 	model := scriptedmodel.New(t, scriptedmodel.ToolCalls(calls...), scriptedmodel.Text("Done."))
 	g := newGateway(t, "browser_snapshot", "docs_search", "docs_write")
 	g.readOnly = map[string]bool{"docs_search": true, "browser_snapshot": true}
-	k := company{began: map[string]int{}}
+	k := newCompany()
 	g.call = func(_ context.Context, name string, args json.RawMessage) (string, string) {
-		done := k.call(name + ":" + pathOf(args))
-		defer done()
-		time.Sleep(50 * time.Millisecond)
+		k.call(name + ":" + pathOf(args))
 		return textResult("ok"), ""
 	}
 	code, _, stderr := run(t, model, g, runOpts{configEdit: hinted("browser_snapshot")})
@@ -94,11 +103,9 @@ func TestWithoutHintedAMarkedToolRunsAlone(t *testing.T) {
 	), scriptedmodel.Text("Done."))
 	g := newGateway(t, "docs_search")
 	g.readOnly = map[string]bool{"docs_search": true}
-	k := company{began: map[string]int{}}
+	k := newCompany()
 	g.call = func(_ context.Context, name string, args json.RawMessage) (string, string) {
-		done := k.call(fmt.Sprint(name, ":", pathOf(args)))
-		defer done()
-		time.Sleep(50 * time.Millisecond)
+		k.call(fmt.Sprint(name, ":", pathOf(args)))
 		return textResult("ok"), ""
 	}
 	code, _, stderr := run(t, model, g, runOpts{configEdit: overlapping(8)})
