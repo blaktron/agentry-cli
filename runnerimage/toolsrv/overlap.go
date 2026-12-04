@@ -3,9 +3,10 @@ package toolsrv
 import "sort"
 
 // overlapping names the tools whose calls only read what the run holds or
-// what is outside it, and keep nothing of one call for the next but counts.
-// A harness may send a call of one of them beside other such calls of the
-// same reply.
+// what is outside it, and keep nothing a later call of another tool depends
+// on; what they keep from one call to the next is kept under a lock. The
+// server answers their calls side by side, and a harness may send a call of
+// one of them beside other such calls of the same reply.
 var overlapping = map[string]bool{
 	ToolFSRead:           true,
 	ToolFSList:           true,

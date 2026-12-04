@@ -421,6 +421,8 @@ func (s *server) inputsScope(rel, view string, f inputsFilter, listBy time.Time)
 // a run). ripgrep is given the inputs by name and so applies no type
 // itself.
 func (s *server) typeMatcher(typ string) (func(string) bool, error) {
+	s.rgTypesMu.Lock()
+	defer s.rgTypesMu.Unlock()
 	if s.rgTypes == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), s.searchTimeout)
 		defer cancel()

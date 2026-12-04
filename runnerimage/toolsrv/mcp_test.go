@@ -7,13 +7,15 @@ package toolsrv
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 	"strings"
 	"testing"
 )
 
 // runServe feeds lines to Serve and returns the decoded response objects
-// in emission order. Input is a plain reader: handling is serial, so all
-// requests can be queued up front without deadlocking.
+// in the order of the requests they answer: calls may be answered side by
+// side, so their lines can leave in another order. A response that answers
+// no request of lines comes after those that do, in emission order.
 func runServe(t *testing.T, spec *Spec, lines ...string) []map[string]any {
 	t.Helper()
 	in := strings.NewReader(strings.Join(lines, "\n") + "\n")
@@ -32,7 +34,53 @@ func runServe(t *testing.T, spec *Spec, lines ...string) []map[string]any {
 		}
 		resps = append(resps, m)
 	}
-	return resps
+	return inRequestOrder(lines, resps)
+}
+
+// inRequestOrder orders resps by the request each answers, matched by id.
+func inRequestOrder(lines []string, resps []map[string]any) []map[string]any {
+	idOf := func(m map[string]any) string {
+		id, ok := m["id"]
+		if !ok || id == nil {
+			return ""
+		}
+		b, _ := json.Marshal(id)
+		return string(b)
+	}
+	var ids []string
+	for _, ln := range lines {
+		var m map[string]any
+		if json.Unmarshal([]byte(ln), &m) == nil {
+			ids = append(ids, idOf(m))
+		} else {
+			ids = append(ids, "")
+		}
+	}
+	taken := make([]bool, len(ids))
+	place := make([]int, len(resps))
+	for i, r := range resps {
+		place[i] = len(ids) + i
+		id := idOf(r)
+		if id == "" {
+			continue
+		}
+		for j := range ids {
+			if !taken[j] && ids[j] == id {
+				taken[j], place[i] = true, j
+				break
+			}
+		}
+	}
+	order := make([]int, len(resps))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return place[order[a]] < place[order[b]] })
+	sorted := make([]map[string]any, len(resps))
+	for i, k := range order {
+		sorted[i] = resps[k]
+	}
+	return sorted
 }
 
 func baseSpec(t *testing.T) *Spec {
