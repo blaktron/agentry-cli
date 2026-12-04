@@ -214,6 +214,7 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 	resp := &Response{}
 	ended := false
 	calls := 0
+	var refusal strings.Builder
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
 	for sc.Scan() && !ended {
@@ -266,10 +267,10 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 						text.WriteString(part.Text)
 					case "refusal":
 						// Words the model declines with: not its answer.
-						if resp.Refusal != "" && part.Refusal != "" {
-							resp.Refusal += "\n"
+						if refusal.Len() > 0 && part.Refusal != "" {
+							refusal.WriteString("\n")
 						}
-						resp.Refusal += part.Refusal
+						refusal.WriteString(part.Refusal)
 					}
 				}
 				if text.Len() > 0 {
@@ -297,7 +298,7 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 				resp.Usage.Input -= *d.Cached
 				resp.Usage.CacheRead, resp.Usage.CacheReported = *d.Cached, true
 			}
-			resp.Refusal = strings.TrimSpace(resp.Refusal)
+			resp.Refusal = strings.TrimSpace(refusal.String())
 			reason := ev.Response.IncompleteDetails.Reason
 			switch {
 			case ev.Type == "response.incomplete" && reason == "max_output_tokens":

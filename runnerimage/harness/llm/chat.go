@@ -491,7 +491,7 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 	}
 	resp.Refusal = strings.TrimSpace(refusal.String())
 	switch finish {
-	case "length", "model_length":
+	case "length":
 		resp.Finish = FinishLength
 	case "tool_calls", "function_call":
 		resp.Finish = FinishToolCalls

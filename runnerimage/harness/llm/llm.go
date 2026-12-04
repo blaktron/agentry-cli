@@ -126,10 +126,12 @@ type Response struct {
 	Parts  []Part
 	Finish Finish
 	// Stop is the server's own word for why the reply ended, set when
-	// Finish is FinishRefusal or FinishOther and the server gave one.
+	// Finish is FinishRefusal or FinishOther and the server gave one. A
+	// refusal told in words alone has none.
 	Stop string
-	// Refusal is what the server said with a reply it refused. It is not
-	// the reply's text and is in none of its parts.
+	// Refusal is what the server said with a reply it refused, empty when
+	// it said nothing. It is not the reply's text and is in none of its
+	// parts.
 	Refusal string
 	Usage   Usage
 	// Model is the model that answered, as its server named it: the id a

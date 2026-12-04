@@ -198,9 +198,10 @@ func TestARefusalAsEachAPISendsIt(t *testing.T) {
 	}
 }
 
-// stops is the word a stream gave for why its reply ended, and the word
-// a reply that was not streamed gave, whatever the API. The first is nil
-// when the stream gave none.
+// stops plays one streamed and one whole reply of s to the API at index a
+// of apis. streamText is the text the stream held, inStream the word the
+// stream gave for why the reply ended, nil when it gave none, and inWhole
+// the word the whole reply gave.
 func stops(t *testing.T, a int, s *Server) (streamText string, inStream, inWhole any) {
 	t.Helper()
 	_, evs := stream(t, s, apis[a].path, apis[a].streamBody)

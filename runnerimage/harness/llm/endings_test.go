@@ -6,14 +6,22 @@ import (
 	"testing"
 )
 
+// streamers makes, for each API, a client of a server that answers every
+// request with the stream it is given.
+func streamers(t *testing.T) (anthropic, chat, responses, gemini func(body string) Client) {
+	t.Helper()
+	anthropic = func(body string) Client { c, _ := server(t, http.StatusOK, body); return c }
+	chat = func(body string) Client { c, _, _ := chatServer(t, 200, "text/event-stream", body); return c }
+	responses = func(body string) Client { c, _, _ := responsesServer(t, 200, body); return c }
+	gemini = func(body string) Client { c, _, _ := geminiServer(t, 200, body); return c }
+	return anthropic, chat, responses, gemini
+}
+
 // A reply the model declined to give, or the server's filter stopped, is a
 // refusal on every API. The words a server gives with one are kept apart
 // from the reply's text.
 func TestARefusalIsReadOnEachAPI(t *testing.T) {
-	anthropic := func(body string) Client { c, _ := server(t, http.StatusOK, body); return c }
-	chat := func(body string) Client { c, _, _ := chatServer(t, 200, "text/event-stream", body); return c }
-	responses := func(body string) Client { c, _, _ := responsesServer(t, 200, body); return c }
-	gemini := func(body string) Client { c, _, _ := geminiServer(t, 200, body); return c }
+	anthropic, chat, responses, gemini := streamers(t)
 
 	for _, tc := range []struct {
 		name   string
@@ -88,10 +96,7 @@ func TestARefusalIsReadOnEachAPI(t *testing.T) {
 // A reason for ending a reply that a client does not know is kept in the
 // server's own word.
 func TestAStopReasonNoClientKnowsKeepsItsWord(t *testing.T) {
-	anthropic := func(body string) Client { c, _ := server(t, http.StatusOK, body); return c }
-	chat := func(body string) Client { c, _, _ := chatServer(t, 200, "text/event-stream", body); return c }
-	responses := func(body string) Client { c, _, _ := responsesServer(t, 200, body); return c }
-	gemini := func(body string) Client { c, _, _ := geminiServer(t, 200, body); return c }
+	anthropic, chat, responses, gemini := streamers(t)
 
 	for name, client := range map[string]Client{
 		"anthropic": anthropic(sse(
@@ -110,16 +115,37 @@ func TestAStopReasonNoClientKnowsKeepsItsWord(t *testing.T) {
 	}
 }
 
-// Servers of Chat Completions name the end of an answer, and of a reply at
-// its output limit, in more words than the API's own.
-func TestChatReadsOtherServersWordsForAnOrdinaryEnding(t *testing.T) {
-	for word, want := range map[string]Finish{
-		"stop": FinishStop, "eos": FinishStop, "eos_token": FinishStop, "stop_sequence": FinishStop, "end_turn": FinishStop,
-		"length": FinishLength, "model_length": FinishLength,
-	} {
-		c, _, _ := chatServer(t, 200, "text/event-stream", chunks(`{"choices":[{"delta":{"content":"ok"},"finish_reason":"`+word+`"}]}`, `[DONE]`))
-		if resp, err := c.Stream(context.Background(), Request{}, nil); err != nil || resp.Finish != want || resp.Stop != "" {
+// Servers of Chat Completions name the end of an answer in more words than
+// the API's own, and an answer says in each piece that it is no refusal.
+func TestChatReadsAnOrdinaryEndingHoweverItsServerNamesIt(t *testing.T) {
+	for _, word := range []string{"stop", "eos", "eos_token", "stop_sequence", "end_turn"} {
+		c, _, _ := chatServer(t, 200, "text/event-stream", chunks(
+			`{"choices":[{"delta":{"role":"assistant","content":"","refusal":null}}]}`,
+			`{"choices":[{"delta":{"content":"ok","refusal":null},"finish_reason":"`+word+`"}]}`, `[DONE]`))
+		if resp, err := c.Stream(context.Background(), Request{}, nil); err != nil || resp.Finish != FinishStop || resp.Stop != "" || resp.Refusal != "" {
 			t.Errorf("%s: %+v, %v", word, resp, err)
+		}
+	}
+}
+
+// A server of the Anthropic API that names no stop reason ended its reply
+// as an answer ends.
+func TestAnthropicReadsAReplyWithNoStopReasonAsAnAnswer(t *testing.T) {
+	for name, delta := range map[string]string{
+		"none":     `{"type":"message_delta","delta":{},"usage":{"output_tokens":2}}`,
+		"an empty": `{"type":"message_delta","delta":{"stop_reason":""},"usage":{"output_tokens":2}}`,
+		"a null":   `{"type":"message_delta","delta":{"stop_reason":null},"usage":{"output_tokens":2}}`,
+	} {
+		c, _ := server(t, http.StatusOK, sse(
+			`{"type":"message_start","message":{"usage":{"input_tokens":5}}}`,
+			`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+			`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done."}}`,
+			`{"type":"content_block_stop","index":0}`,
+			delta,
+			`{"type":"message_stop"}`,
+		))
+		if resp, err := c.Stream(context.Background(), Request{}, nil); err != nil || resp.Finish != FinishStop || resp.Stop != "" {
+			t.Errorf("%s stop reason: %+v, %v", name, resp, err)
 		}
 	}
 }

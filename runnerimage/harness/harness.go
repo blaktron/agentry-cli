@@ -621,11 +621,11 @@ func (h *Harness) refused(reply *llm.Response) error {
 		return err
 	}
 	text := "the model's provider refused the reply"
-	if word := stopWord(reply.Stop); word != "" {
+	if word := clip(reply.Stop, stopWordLimit); word != "" {
 		text += fmt.Sprintf(" (%q)", word)
 	}
-	if reply.Refusal != "" {
-		text += ": " + reply.Refusal
+	if words := clip(reply.Refusal, refusalLimit); words != "" {
+		text += ": " + words
 	}
 	h.fail(proto.ClassRefusal, text)
 	return nil
@@ -635,32 +635,32 @@ func (h *Harness) refused(reply *llm.Response) error {
 // the harness does not know. word is the server's word for it, and text
 // what the model had written.
 func (h *Harness) endUnknown(word, text string) string {
-	word = stopWord(word)
+	word = clip(word, stopWordLimit)
 	said := "a reason it did not name"
 	if word != "" {
 		said = fmt.Sprintf("a reason the harness does not know (%q)", word)
 	}
 	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: word,
 		Text: "The model's server ended a reply for " + said + ", so the reply was not taken for an answer and the turn ended there."})
-	if h.OnTurnEnd != nil {
-		h.OnTurnEnd()
-	}
-	h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: word, Text: text, Conversation: h.conv})
-	return proto.EndStopReason
+	return h.endWith(proto.Event{Reason: proto.EndStopReason, StopReason: word, Text: text})
 }
 
-// stopWordLimit is the most of a server's word for why a reply ended that
-// is passed on, in characters. The word is the server's and is not trusted
-// to be short.
-const stopWordLimit = 80
+// What is passed on of a server's word for why a reply ended, and of the
+// words it gave with a refusal, in characters at most. Both are the
+// server's, and neither is trusted to be short: each goes out in one event,
+// which its reader takes as one line.
+const (
+	stopWordLimit = 80
+	refusalLimit  = 4000
+)
 
-// stopWord is a server's word for why a reply ended, as it is passed on.
-func stopWord(word string) string {
-	word = strings.TrimSpace(word)
-	if r := []rune(word); len(r) > stopWordLimit {
-		word = string(r[:stopWordLimit])
+// clip is s without the space around it, cut to limit characters.
+func clip(s string, limit int) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit])
 	}
-	return word
+	return s
 }
 
 // nudge tells the model, after the results of a streak of repeated calls, to
@@ -927,11 +927,17 @@ func (h *Harness) resultEvent(c llm.Part, r llm.Part, unchanged bool, took time.
 }
 
 func (h *Harness) end(reason, text string) string {
+	return h.endWith(proto.Event{Reason: reason, Text: text})
+}
+
+// endWith closes the turn with ev as its turn_end, and returns ev's reason.
+func (h *Harness) endWith(ev proto.Event) string {
 	if h.OnTurnEnd != nil {
 		h.OnTurnEnd()
 	}
-	h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: reason, Text: text, Conversation: h.conv})
-	return reason
+	ev.Type, ev.Conversation = proto.TypeTurnEnd, h.conv
+	h.emit(ev)
+	return ev.Reason
 }
 
 func (h *Harness) fail(class, text string) {

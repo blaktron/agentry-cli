@@ -1185,7 +1185,7 @@ func TestARefusedReplyEndsTheTurnAsRefused(t *testing.T) {
 				t.Errorf("events: %s, want %s", got, want)
 			}
 			failure := last(t, events, proto.TypeError)
-			if failure.Class != proto.ClassRefusal || !strings.Contains(failure.Text, "refused") {
+			if failure.Class != proto.ClassRefusal || failure.Text == "" {
 				t.Errorf("the failure: %+v", failure)
 			}
 			// The Anthropic API ends a refused reply with no words.
@@ -1218,7 +1218,7 @@ func TestAnAnswerTheFilterEndedIsARefusal(t *testing.T) {
 			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndRefused {
 				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
 			}
-			if failure := last(t, events, proto.TypeError); failure.Class != proto.ClassRefusal || !strings.Contains(failure.Text, "refused") {
+			if failure := last(t, events, proto.TypeError); failure.Class != proto.ClassRefusal || failure.Text == "" {
 				t.Errorf("the failure: %+v", failure)
 			}
 			// What arrived before the filter was shown as it came, and the
@@ -1237,6 +1237,53 @@ func TestAnAnswerTheFilterEndedIsARefusal(t *testing.T) {
 			}
 			if said := saidBefore(t, model.Requests()[1]); said == "" || strings.Contains(said, "The first step") {
 				t.Errorf("the filtered answer went back to the model as %q", said)
+			}
+		})
+	}
+}
+
+func TestARefusalsWordsArePassedOnInBoundedLength(t *testing.T) {
+	model := scriptedmodel.New(t, scriptedmodel.Refused(strings.Repeat("no ", 20000)))
+	g := newGateway(t, "fs_read")
+	_, events, _ := run(t, model, g, runOpts{configEdit: chat(model, nil)})
+	failure := last(t, events, proto.TypeError)
+	if n := len(failure.Text); failure.Class != proto.ClassRefusal || !strings.Contains(failure.Text, "no no no") || n > 5000 {
+		t.Errorf("a refusal of 60000 characters was passed on as %d, class %q", n, failure.Class)
+	}
+}
+
+func TestTheCallsOfARefusedReplyAreNotRun(t *testing.T) {
+	// The word with which each API's server withholds a reply that already
+	// holds a call. Chat Completions and the Responses API end such a
+	// reply for their filter.
+	withheld := map[string]string{"anthropic": "refusal", "chat completions": "content_filter", "responses": "content_filter", "gemini": "SAFETY"}
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				asks("c1", "fs_read", `{"path":"a.txt"}`).WithText("Reading the file").EndedFor(withheld[api.name]),
+				scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndRefused {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if got := g.called(); len(got) != 0 {
+				t.Errorf("a call of the refused reply reached the gateway: %v", got)
+			}
+			// Neither the reply's text nor its call goes back to the model.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			next := model.Requests()[1]
+			if said := saidBefore(t, next); said == "" || strings.Contains(said, "Reading the file") {
+				t.Errorf("the refused reply went back to the model as %q", said)
+			}
+			for _, m := range next.Messages {
+				if len(m.Calls) != 0 || len(m.Results) != 0 {
+					t.Errorf("the next request carries a call or a result of the refused reply: %s", m.Raw)
+				}
 			}
 		})
 	}

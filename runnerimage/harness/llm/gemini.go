@@ -295,8 +295,8 @@ type gChunk struct {
 	Error        json.RawMessage `json:"error"`
 }
 
-// geminiWithheld is the finish reasons with which the server withholds a
-// reply, or the rest of one, for what it holds.
+// geminiWithheld is the set of finish reasons with which the server
+// withholds a reply, or the rest of one, for what it holds.
 var geminiWithheld = map[string]bool{
 	"SAFETY": true, "RECITATION": true, "BLOCKLIST": true, "PROHIBITED_CONTENT": true, "SPII": true,
 	"IMAGE_SAFETY": true, "IMAGE_PROHIBITED_CONTENT": true, "IMAGE_RECITATION": true,

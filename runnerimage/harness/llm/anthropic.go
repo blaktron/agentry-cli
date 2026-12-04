@@ -330,7 +330,9 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 	var (
 		blocks  []*block
 		byIndex = map[int]*block{}
-		resp    = &Response{Finish: FinishOther}
+		// A server that names no stop reason ended the reply as it ends
+		// an answer.
+		resp    = &Response{Finish: FinishStop}
 		stopped bool
 	)
 	sc := bufio.NewScanner(r)

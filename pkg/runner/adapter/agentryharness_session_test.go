@@ -395,6 +395,9 @@ func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
 		h.expect(proto.CmdPrompt)
 		h.write(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: "pause_turn", Text: "The model's server ended a reply"})
 		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: "pause_turn", Text: "Half an answer"})
+		// One that ends in a way this driver has no name for.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: "an ending of a later harness", Text: "Half an answer"})
 		// And one that answers.
 		h.expect(proto.CmdPrompt)
 		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndAnswered, Text: "Done."})
@@ -409,6 +412,9 @@ func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
 	}
 	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), `"pause_turn"`) {
 		t.Errorf("the turn the server ended: %v", err)
+	}
+	if turn, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), "an ending of a later harness") {
+		t.Errorf("the turn that ended in a way the driver does not know: %+v, %v", turn, err)
 	}
 	if turn, err := drv.Prompt(ctx, "go"); err != nil || turn.Text != "Done." || turn.StopReason != stopEndTurn {
 		t.Errorf("the answered turn: %+v, %v", turn, err)

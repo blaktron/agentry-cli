@@ -2267,6 +2267,8 @@
             "TestACallIDTheServerUsesAgainNamesANewCall",
             "TestARefusedReplyEndsTheTurnAsRefused",
             "TestAnAnswerTheFilterEndedIsARefusal",
+            "TestARefusalsWordsArePassedOnInBoundedLength",
+            "TestTheCallsOfARefusedReplyAreNotRun",
             "TestAReplyEndedForAReasonTheHarnessDoesNotKnow",
             "TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun"
           ],
@@ -12070,7 +12072,8 @@
           "tests": [
             "TestARefusalIsReadOnEachAPI",
             "TestAStopReasonNoClientKnowsKeepsItsWord",
-            "TestChatReadsOtherServersWordsForAnOrdinaryEnding"
+            "TestChatReadsAnOrdinaryEndingHoweverItsServerNamesIt",
+            "TestAnthropicReadsAReplyWithNoStopReasonAsAnAnswer"
           ],
           "fuzz": [],
           "benchmarks": [],
