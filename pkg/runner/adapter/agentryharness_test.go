@@ -24,6 +24,7 @@ import (
 	"github.com/blaktron/agentry-cli/runnerimage/desktoplink"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 	"github.com/blaktron/agentry-cli/runnerimage/hostlink"
+	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 )
 
 func agentryHarnessInput() Input {
@@ -61,6 +62,8 @@ func TestAgentryHarnessCompilesAConfigurationItsHarnessReads(t *testing.T) {
 		ColdClear:          &proto.ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, MinBytes: 4096},
 		Compaction:         &proto.Compaction{Threshold: 0.8, Checkpoint: checkpointText, Notes: spec.ChecklistForHarness},
 		Retry:              &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300},
+		// The tools server's reads are sent together, eight at most.
+		Calls: &proto.Calls{MaxInFlight: 8, Overlap: toolsrv.Overlapping()},
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("configuration %+v\nwant          %+v", cfg, want)

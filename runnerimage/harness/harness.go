@@ -125,8 +125,8 @@ type Harness struct {
 	// stopped in it.
 	turn context.Context
 	said strings.Builder
-	// lastResult is the newest call's result as the model was sent it.
-	lastResult string
+	// overlap are the tools whose calls may be sent beside others.
+	overlap map[string]bool
 }
 
 // New makes a harness that writes its events to out.
@@ -236,6 +236,12 @@ func (h *Harness) connect(ctx context.Context) error {
 	if h.cfg.Scrub != nil {
 		for _, t := range h.cfg.Scrub.Unchanged {
 			h.unchanged[t] = true
+		}
+	}
+	h.overlap = map[string]bool{}
+	if h.cfg.Calls != nil {
+		for _, t := range h.cfg.Calls.Overlap {
+			h.overlap[t] = true
 		}
 	}
 	return nil
@@ -428,8 +434,8 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			if reply.Finish == llm.FinishLength {
 				why = notRunCut
 			}
-			for _, c := range calls {
-				if err := h.result(c, llm.Part{Failed: true, Text: why}); err != nil {
+			for i, c := range calls {
+				if err := h.result(c, i+1, llm.Part{Failed: true, Text: why}); err != nil {
 					return h.endFailed(proto.ClassHarness, err)
 				}
 			}
@@ -496,19 +502,18 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			}
 			continue
 		}
-		var found streak
-		for _, c := range calls {
+		results, err := h.runCalls(ctx, calls)
+		if err != nil {
 			if ctx.Err() != nil {
-				// Stopped between two calls: the rest are not made.
 				return h.endFailed(proto.ClassHarness, ctx.Err())
 			}
-			if err := h.run(ctx, c); err != nil {
-				if ctx.Err() != nil {
-					return h.endFailed(proto.ClassHarness, ctx.Err())
-				}
-				return h.endFailed(proto.ClassHarness, err)
-			}
-			watch.add(h.cfg.Loop, h.display(c.Name), c.Arguments, h.lastResult)
+			return h.endFailed(proto.ClassHarness, err)
+		}
+		// The watch reads the calls in the order the model made them, whatever
+		// order they returned in.
+		var found streak
+		for i, c := range calls {
+			watch.add(h.cfg.Loop, h.display(c.Name), c.Arguments, results[i])
 			// Looked for after every call, so a streak inside one reply's
 			// calls is seen even when a later call of the reply ends it.
 			if s := watch.repeating(h.cfg.Loop); s.found() {
@@ -870,10 +875,12 @@ func (h *Harness) cost() float64 {
 	return total / 1e6
 }
 
-// run runs one call through the gateway. The call is recorded before it is
-// sent and its result after, so a call is never sent twice. The error is
-// non-nil only when the log could not be written or the turn was cancelled.
-func (h *Harness) run(ctx context.Context, c llm.Part) error {
+// prepare readies one call to be sent: it reports the call, answers it
+// without sending it when it cannot or may not be sent, and asks the
+// runner's permission. The error is non-nil only when the log could not be
+// written or the turn was cancelled.
+func (h *Harness) prepare(ctx context.Context, p *pending) error {
+	c := p.call
 	args := json.RawMessage(c.Arguments)
 	if strings.TrimSpace(c.Arguments) == "" {
 		args = json.RawMessage(`{}`)
@@ -883,14 +890,15 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 		// secret-shaped value. The model's own message keeps its words.
 		args = scrubArguments(args)
 	}
+	p.args = args
 	h.emit(proto.Event{Type: proto.TypeToolCall, CallID: c.CallID, Tool: c.Name, Arguments: validJSON(args)})
 
 	var obj map[string]json.RawMessage
 	switch {
 	case !h.known[c.Name]:
-		return h.resultEvent(c, llm.Part{Failed: true, Text: fmt.Sprintf("Not run: there is no tool named %q.", c.Name)}, false, untimed)
+		return h.answer(p, llm.Part{Failed: true, Text: fmt.Sprintf("Not run: there is no tool named %q.", c.Name)})
 	case json.Unmarshal(args, &obj) != nil || obj == nil:
-		return h.resultEvent(c, llm.Part{Failed: true, Text: notRunArguments}, false, untimed)
+		return h.answer(p, llm.Part{Failed: true, Text: notRunArguments})
 	}
 
 	if h.Permit != nil {
@@ -898,7 +906,7 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 		h.emit(proto.Event{Type: proto.TypePermission, CallID: c.CallID, Tool: c.Name})
 		switch ok, err := answer(ctx); {
 		case err != nil && h.stopped():
-			if rerr := h.resultEvent(c, llm.Part{Failed: true, Text: notRunStopped}, false, untimed); rerr != nil {
+			if rerr := h.answer(p, llm.Part{Failed: true, Text: notRunStopped}); rerr != nil {
 				return rerr
 			}
 			return err
@@ -907,11 +915,27 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 		case !ok:
 			// The denial is the call's result: the model reads it and the
 			// turn goes on.
-			return h.resultEvent(c, llm.Part{Failed: true, Text: notRunDenied}, false, untimed)
+			return h.answer(p, llm.Part{Failed: true, Text: notRunDenied})
 		}
 	}
+	return nil
+}
 
-	if err := h.log.Append(convo.Entry{Kind: convo.KindCall, CallID: c.CallID}); err != nil {
+// answer gives a call that is not sent its result.
+func (h *Harness) answer(p *pending, r llm.Part) error {
+	p.answered = true
+	text, err := h.resultEvent(p.call, p.place, r, false, untimed)
+	p.result = text
+	return err
+}
+
+// send runs one prepared call through the gateway. The call is recorded
+// before it is sent and its result after, so a call is never sent twice.
+// The error is non-nil only when the log could not be written or the turn
+// was cancelled.
+func (h *Harness) send(ctx context.Context, p *pending) error {
+	c := p.call
+	if err := h.log.Append(convo.Entry{Kind: convo.KindCall, CallID: c.CallID, Place: p.place}); err != nil {
 		return err
 	}
 	// The call's own limit ends the wait for its answer and nothing else:
@@ -922,30 +946,38 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 		waited, release = context.WithTimeoutCause(ctx, limit, errCallTimeout)
 	}
 	sent := h.Now()
-	res, err := h.src.CallTool(waited, c.Name, args)
+	res, err := h.src.CallTool(waited, c.Name, p.args)
 	// An answer the gateway gave as the limit passed is its answer still.
 	timedOut := errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(waited), errCallTimeout)
 	release()
 	took := max(h.Now().Sub(sent), 0)
-	if err != nil {
-		if ctx.Err() != nil {
-			if h.stopped() {
-				// The call was sent and its answer never read.
-				if rerr := h.resultEvent(c, llm.Part{Failed: true, Text: stoppedDuring}, false, untimed); rerr != nil {
-					return rerr
-				}
-			}
+	var r llm.Part
+	unchanged, ended := false, false
+	switch {
+	case err != nil && ctx.Err() != nil:
+		if !h.stopped() {
 			return ctx.Err()
 		}
-		if timedOut {
-			return h.resultEvent(c, llm.Part{Failed: true, Text: fmt.Sprintf(timedOutCall, spell(limit))}, false, took)
-		}
+		// The call was sent and its answer never read.
+		r, took, ended = llm.Part{Failed: true, Text: stoppedDuring}, untimed, true
+	case timedOut:
+		r = llm.Part{Failed: true, Text: fmt.Sprintf(timedOutCall, spell(limit))}
+	case err != nil:
 		// The gateway's refusal, or a failure to reach it, is the call's
 		// result: the model can read why and choose what to do.
-		return h.resultEvent(c, llm.Part{Failed: true, Text: err.Error()}, false, took)
+		r = llm.Part{Failed: true, Text: err.Error()}
+	default:
+		r, unchanged = resultPart(res)
 	}
-	part, unchanged := resultPart(res)
-	return h.resultEvent(c, part, unchanged, took)
+	text, rerr := h.resultEvent(c, p.place, r, unchanged, took)
+	p.result = text
+	if rerr != nil {
+		return rerr
+	}
+	if ended {
+		return ctx.Err()
+	}
+	return nil
 }
 
 // spell writes a time limit of whole seconds as a person says it.
@@ -1037,34 +1069,34 @@ func (h *Harness) shape(c llm.Part, r llm.Part) llm.Part {
 // result records a call's result without reporting it as an event: the
 // result of a call that was never offered to the gateway. The record holds
 // what the model is sent.
-func (h *Harness) result(c llm.Part, r llm.Part) error {
+func (h *Harness) result(c llm.Part, place int, r llm.Part) error {
 	r = h.shape(c, r)
-	return h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Result: &r})
+	return h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Place: place, Result: &r})
 }
 
 // untimed is the time taken by a call that has none: one the harness did
 // not send, or whose answer it did not wait for.
 const untimed = time.Duration(-1)
 
-// resultEvent records a call's result and reports it. took is how long the
-// tool took to answer, or untimed.
-func (h *Harness) resultEvent(c llm.Part, r llm.Part, unchanged bool, took time.Duration) error {
+// resultEvent records a call's result and reports it, and returns the
+// result as the model is sent it. place is the call's place in its reply,
+// and took how long the tool took to answer, or untimed.
+func (h *Harness) resultEvent(c llm.Part, place int, r llm.Part, unchanged bool, took time.Duration) (string, error) {
 	r = h.shape(c, r)
-	h.lastResult = r.Text
 	var ms *int64
 	if took >= 0 {
 		n := took.Milliseconds()
 		ms = &n
 	}
-	if err := h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Result: &r, DurationMS: ms}); err != nil {
-		return err
+	if err := h.log.Append(convo.Entry{Kind: convo.KindResult, CallID: c.CallID, Place: place, Result: &r, DurationMS: ms}); err != nil {
+		return r.Text, err
 	}
 	ev := proto.Event{Type: proto.TypeToolResult, CallID: c.CallID, Tool: c.Name, Failed: r.Failed, Unchanged: unchanged, DurationMS: ms}
 	if !unchanged {
 		ev.Text = r.Text
 	}
 	h.emit(ev)
-	return nil
+	return r.Text, nil
 }
 
 func (h *Harness) end(reason, text string) string {
@@ -1118,23 +1150,33 @@ func (h *Harness) endStopped() string {
 		}
 	}
 	if last >= 0 {
-		// answered counts the results recorded for each call id: a reply
-		// may use an id for more than one call.
-		answered := map[string]int{}
+		// The places of the calls that have a result, and, for results
+		// recorded without a place, how many each call id has: a reply may
+		// use an id for more than one call.
+		placed, answered := map[int]bool{}, map[string]int{}
 		for _, e := range entries[last+1:] {
-			if e.Kind == convo.KindResult {
+			switch {
+			case e.Kind != convo.KindResult:
+			case e.Place > 0:
+				placed[e.Place] = true
+			default:
 				answered[e.CallID]++
 			}
 		}
+		place := 0
 		for _, p := range entries[last].Parts {
 			if p.Kind != llm.Call {
 				continue
 			}
-			if answered[p.CallID] > 0 {
+			place++
+			switch {
+			case placed[place]:
+				continue
+			case answered[p.CallID] > 0:
 				answered[p.CallID]--
 				continue
 			}
-			_ = h.result(p, llm.Part{Failed: true, Text: notRunStopped})
+			_ = h.result(p, place, llm.Part{Failed: true, Text: notRunStopped})
 		}
 	}
 	_ = h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteStopped, Text: stoppedNote})
