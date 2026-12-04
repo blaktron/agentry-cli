@@ -699,10 +699,13 @@ func runRun(cmd *cobra.Command, ref string, opts runOpts) error {
 	// A model of the person's own with no window in the policy is asked for
 	// it now, for this run only.
 	windowSource := runContextWindow(cmd.Context(), cmd.ErrOrStderr(), pol)
+	// On the Agentry harness, what the server of the person's own does is
+	// learned once for its build, and the harness follows it.
+	endpoint := runEndpointCheck(cmd.Context(), cmd.ErrOrStderr(), pol, adapterName)
 	planIn := localrun.PlanInputs{
 		Home: home, Manifest: m, Meta: meta, InstallDir: installDir, WorkspaceDir: workspaceDir,
 		Policy: pol, PolicySHA: polSHA, Adapter: adapterName, Servers: serverSpecs, Mode: mode,
-		ContextWindowSource: windowSource, AllowScreen: opts.allowScreen,
+		ContextWindowSource: windowSource, Endpoint: endpoint, AllowScreen: opts.allowScreen,
 		CompiledBy: version.Build(), Log: cmd.ErrOrStderr(),
 	}
 	if opts.runhostManaged != "" {

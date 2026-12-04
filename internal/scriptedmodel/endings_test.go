@@ -470,3 +470,68 @@ func TestAStepThatPicksItsAnswerFromTheRequest(t *testing.T) {
 		t.Errorf("the step saw %d messages, want 2", seen)
 	}
 }
+
+func TestReasoningInANamedMember(t *testing.T) {
+	for _, field := range []string{"reasoning_content", "reasoning", "thinking"} {
+		t.Run(field, func(t *testing.T) {
+			s := New(t, Text("ok").WithReasoning("weighing it").ReasoningIn(field), Text("ok").WithReasoning("weighing it").ReasoningIn(field))
+			m := whole(t, s, chatPath, `{"model":"m","messages":[]}`)
+			if got := at(m, "choices", 0, "message", field); got != "weighing it" {
+				t.Errorf("the whole reply's %s: %v", field, got)
+			}
+			_, evs := stream(t, s, chatPath, `{"model":"m","stream":true,"messages":[]}`)
+			var joined strings.Builder
+			for _, e := range evs {
+				var o map[string]any
+				if json.Unmarshal([]byte(e.data), &o) == nil {
+					if v, ok := at(o, "choices", 0, "delta", field).(string); ok {
+						joined.WriteString(v)
+					}
+				}
+			}
+			if joined.String() != "weighing it" {
+				t.Errorf("the stream's %s: %q", field, joined.String())
+			}
+		})
+	}
+	t.Run("reasoning_details", func(t *testing.T) {
+		s := New(t, Text("ok").WithReasoning("weighing it").ReasoningIn("reasoning_details"))
+		m := whole(t, s, chatPath, `{"model":"m","messages":[]}`)
+		if got := at(m, "choices", 0, "message", "reasoning_details", 0, "text"); got != "weighing it" {
+			t.Errorf("the whole reply's reasoning_details: %v", at(m, "choices", 0, "message"))
+		}
+	})
+}
+
+func TestCallsWrittenAsText(t *testing.T) {
+	s := New(t, ToolCalls(Call{Name: "note", Arguments: `{"word":"red"}`}).CallsAsText())
+	m := whole(t, s, chatPath, `{"model":"m","messages":[]}`)
+	msg, _ := at(m, "choices", 0, "message").(map[string]any)
+	if _, has := msg["tool_calls"]; has {
+		t.Errorf("the reply carries tool_calls: %v", msg)
+	}
+	if msg["content"] != `<tool_call>{"name":"note","arguments":{"word":"red"}}</tool_call>` || at(m, "choices", 0, "finish_reason") != "stop" {
+		t.Errorf("the reply: %v, finish %v", msg, at(m, "choices", 0, "finish_reason"))
+	}
+}
+
+func TestRecallReadsReasoningFromOneMemberAlone(t *testing.T) {
+	conversation := func(member string) string {
+		return `{"model":"m","messages":[{"role":"user","content":"go"},{"role":"assistant","content":"",` + member + `,"tool_calls":[{"id":"c1","type":"function","function":{"name":"note","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"noted"}]}`
+	}
+	s := New(t, Recall("reasoning"), Recall("reasoning"), Recall("reasoning_details"))
+	if got := at(whole(t, s, chatPath, conversation(`"reasoning":"the word is plum"`)), "choices", 0, "message", "content"); got != "the word is plum" {
+		t.Errorf("reasoning sent in the member it reads: %v", got)
+	}
+	if got := at(whole(t, s, chatPath, conversation(`"reasoning_content":"the word is plum"`)), "choices", 0, "message", "content"); got != "I do not know." {
+		t.Errorf("reasoning sent in another member: %v", got)
+	}
+	if got := at(whole(t, s, chatPath, conversation(`"reasoning_details":[{"type":"reasoning.text","text":"the word is plum"}]`)), "choices", 0, "message", "content"); got != "the word is plum" {
+		t.Errorf("reasoning sent as reasoning_details: %v", got)
+	}
+	for i, r := range s.Requests() {
+		if m := r.Messages[1]; m.Reasoning != "the word is plum" {
+			t.Errorf("request %d: the assistant message's reasoning read as %q from %q", i, m.Reasoning, m.ReasoningField)
+		}
+	}
+}

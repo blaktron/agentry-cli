@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // q is s as a JSON string.
@@ -171,10 +172,17 @@ func (s Step) playChat(x *exchange) {
 		return `"id":` + q(callID("call", x, i, c)) + `,`
 	}
 
+	if s.callsAsText {
+		s.text += callsText(s.calls)
+		s.calls = nil
+		if finish == "tool_calls" {
+			finish = "stop"
+		}
+	}
 	if !x.req.Stream && s.kind == kindReply {
 		msg := `"role":"assistant","content":` + q(s.text)
 		if s.reasoning != "" {
-			msg += `,"reasoning_content":` + q(s.reasoning)
+			msg += `,` + s.reasoningMember(s.reasoning)
 		}
 		var calls []string
 		for i, c := range s.calls {
@@ -201,8 +209,8 @@ func (s Step) playChat(x *exchange) {
 	s.garble(x)
 	if s.reasoning != "" {
 		a, b := halves(s.reasoning)
-		chunk(`{"reasoning_content":`+q(a)+`}`, "null")
-		chunk(`{"reasoning_content":`+q(b)+`}`, "null")
+		chunk(`{`+s.reasoningMember(a)+`}`, "null")
+		chunk(`{`+s.reasoningMember(b)+`}`, "null")
 	}
 	if s.text != "" {
 		a, b := halves(s.text)
@@ -225,6 +233,32 @@ func (s Step) playChat(x *exchange) {
 		x.event("", fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":0,"model":%s,"choices":[],"usage":%s}`, q(id), q(x.req.Model), usage))
 	}
 	x.event("", "[DONE]")
+}
+
+// reasoningMember is a Chat Completions message member carrying text as
+// the step's reasoning, in the member the step names.
+func (s Step) reasoningMember(text string) string {
+	switch s.reasoningField {
+	case "", "reasoning_content":
+		return `"reasoning_content":` + q(text)
+	case "reasoning_details":
+		return `"reasoning_details":[{"type":"reasoning.text","text":` + q(text) + `}]`
+	}
+	return q(s.reasoningField) + `:` + q(text)
+}
+
+// callsText is calls written as text, the way a chat template asks a model
+// to write them.
+func callsText(calls []Call) string {
+	var b strings.Builder
+	for _, c := range calls {
+		args := c.Arguments
+		if args == "" {
+			args = "{}"
+		}
+		fmt.Fprintf(&b, "<tool_call>{\"name\":%s,\"arguments\":%s}</tool_call>", q(c.Name), args)
+	}
+	return b.String()
 }
 
 func join(parts []string) string {

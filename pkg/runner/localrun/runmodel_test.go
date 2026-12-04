@@ -3,14 +3,18 @@ package localrun
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blaktron/agentry-cli/pkg/managed"
 	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
+	"github.com/blaktron/agentry-cli/pkg/runner/endpointcheck"
 	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
+	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry/pkg/managedsettings"
 	"github.com/blaktron/agentry/pkg/manifest"
 )
@@ -216,5 +220,86 @@ func TestPresetModelChoosesConflictsAndMisses(t *testing.T) {
 	}
 	if got, _, err := PresetModel(pol, assignedPresetModel(t, "openai", "gpt-5.5", true), "acme/other", "", ""); err != nil || got != "" {
 		t.Fatalf("a release with no assignment = %q, %v", got, err)
+	}
+}
+
+// A plan compiled for what the endpoint check found a server does is reused
+// only while the findings are the same.
+func TestAPlanIsReusedOnlyWithTheEndpointFindingsItWasCompiledWith(t *testing.T) {
+	home := t.TempDir()
+	meta, dir, err := KnowledgeCreator().Materialize(home, "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := filepath.Join(dir, "workspace")
+	m, err := ManifestFrom(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := policy.Default()
+	pol.Images.Runner = "agentry-runner:test"
+	if err := pol.AddProvider("custom-lab", policy.Provider{APIKeyEnv: "LAB_API_KEY", BaseURL: "https://lab.example/v1", ProxyAllow: []string{"lab.example:443"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pol.AddModel(policy.SavedModel{Name: "Lab", Provider: "custom-lab", Model: "qwen3"}); err != nil {
+		t.Fatal(err)
+	}
+	rm, err := ChooseRunModel(pol, "Lab", adapter.AgentryHarnessAdapterName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	in := func(found *spec.EndpointSpec) PlanInputs {
+		return PlanInputs{Home: home, Manifest: m, Meta: meta, InstallDir: dir, WorkspaceDir: ws, Policy: rm.Policy,
+			PolicySHA: "sha", Adapter: rm.Adapter, Mode: manifest.ModeAutonomous, CompiledBy: "b1", Endpoint: found, Log: &log}
+	}
+	harnessFile := func(planDir string) string {
+		b, err := os.ReadFile(filepath.Join(planDir, "harness", "harness.json")) //nolint:gosec // the test's own plan
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	plain, plainDir, err := EnsurePlan(in(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Harness.Endpoint != nil || strings.Contains(harnessFile(plainDir), "parallel_tool_calls") {
+		t.Fatalf("a plan with nothing found: %+v", plain.Harness.Endpoint)
+	}
+	found := &spec.EndpointSpec{OneCallAReply: true}
+	one, oneDir, err := EnsurePlan(in(found))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.Harness.Endpoint == nil || !one.Harness.Endpoint.OneCallAReply || !strings.Contains(harnessFile(oneDir), `"parallel_tool_calls": false`) {
+		t.Fatalf("the plan for one call a reply: %+v", one.Harness.Endpoint)
+	}
+	if _, _, err := EnsurePlan(in(&spec.EndpointSpec{OneCallAReply: true})); err != nil {
+		t.Fatal(err)
+	}
+	if again, _, _ := EnsurePlan(in(nil)); again.Harness.Endpoint != nil {
+		t.Fatalf("the findings went and the plan kept them: %+v", again.Harness.Endpoint)
+	}
+}
+
+// A plan compiled without asking the server follows the findings last kept
+// for it, on the Agentry harness and a server of the person's own alone.
+func TestAPlanCompiledWithoutAskingFollowsTheKeptFindings(t *testing.T) {
+	home := t.TempDir()
+	own := &policy.Policy{Model: policy.Model{Provider: policy.ProviderCustom, Name: "qwen3", BaseURL: "http://lab:1234/v1"}}
+	if got := KeptEndpoint(home, own, adapter.AgentryHarnessAdapterName); got != nil {
+		t.Fatalf("nothing kept: %+v", got)
+	}
+	store := endpointcheck.StoreIn(home)
+	if err := store.Keep("http://lab:1234/v1", "qwen3", endpointcheck.Findings{ToolCalls: endpointcheck.CallsParsed, Checked: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := KeptEndpoint(home, own, adapter.AgentryHarnessAdapterName); got == nil || !got.OneCallAReply {
+		t.Fatalf("one call a reply kept: %+v", got)
+	}
+	hosted := &policy.Policy{Model: policy.Model{Provider: policy.ProviderOpenRouter, Name: "qwen3", BaseURL: "http://lab:1234/v1"}}
+	if KeptEndpoint(home, own, adapter.DefaultName) != nil || KeptEndpoint(home, hosted, adapter.AgentryHarnessAdapterName) != nil {
+		t.Error("another harness or a hosted model follows the findings")
 	}
 }

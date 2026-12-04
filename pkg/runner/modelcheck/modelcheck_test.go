@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/blaktron/agentry-cli/pkg/mcpauth"
+	"github.com/blaktron/agentry-cli/pkg/runner/endpointcheck"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelsignin"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/setup"
@@ -64,6 +65,42 @@ func TestAnEndpointOfYourOwnIsCheckedByItsListingAndFillsTheContextWindow(t *tes
 	r := refusal(t, err, NotOffered)
 	if !strings.Contains(r.Reason, `does not offer "not-a-model"`) || !strings.Contains(r.Reason, "qwen3, llama4") {
 		t.Fatalf("reason = %q", r.Reason)
+	}
+}
+
+// What the server does is told with a passing check, never a refusal, and is
+// asked only of a server of the person's own, with the key the check holds.
+func TestTheEndpointCheckIsToldAndNeverRefuses(t *testing.T) {
+	srv, _ := endpoint(t, "qwen3")
+	var asked []string
+	c := Checkers{
+		Key: func(policy.Model) (string, error) { return " sk-lab ", nil },
+		Endpoint: func(_ context.Context, m policy.Model, key string) (endpointcheck.Findings, error) {
+			asked = append(asked, m.Name+" "+key)
+			if m.Name == "broken" {
+				return endpointcheck.Findings{}, errors.New("the server answered 500")
+			}
+			return endpointcheck.Findings{ToolCalls: endpointcheck.CallsText}, nil
+		},
+	}
+	res, err := Check(context.Background(), c, custom(srv.URL, "qwen3"))
+	if err != nil || res.Endpoint == nil || res.Endpoint.ToolCalls != endpointcheck.CallsText || res.EndpointError != "" {
+		t.Fatalf("calls as text: %+v, %v", res, err)
+	}
+	srv2, _ := endpoint(t, "broken")
+	res, err = Check(context.Background(), c, custom(srv2.URL, "broken"))
+	if err != nil || res.Endpoint != nil || !strings.Contains(res.EndpointError, "500") {
+		t.Fatalf("a check that could not ask: %+v, %v", res, err)
+	}
+	hosted := policy.Model{Provider: policy.ProviderOpenRouter, Name: "qwen3", APIKeyEnv: "K"}
+	c.ListModels = func(context.Context, string, string, string) (*setup.Catalog, error) {
+		return &setup.Catalog{Models: []setup.Model{{ID: "qwen3"}}}, nil
+	}
+	if res, err := Check(context.Background(), c, hosted); err != nil || res.Endpoint != nil {
+		t.Fatalf("a hosted provider: %+v, %v", res, err)
+	}
+	if strings.Join(asked, ",") != "qwen3 sk-lab,broken sk-lab" {
+		t.Errorf("asked: %q", asked)
 	}
 }
 

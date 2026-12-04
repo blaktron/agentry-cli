@@ -636,6 +636,17 @@
           "dependencyHints": []
         },
         {
+          "path": "cmd/agentry/endpoint_check_test.go",
+          "tests": [
+            "TestTheModelsCommandShowsWhatTheServerDoes",
+            "TestARunWarnsOfWhatTheServerGetsWrongAndGoesOn"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "cmd/agentry/errors_test.go",
           "tests": [
             "TestRegistryCommandsOfflineSayCannotReach",
@@ -2598,7 +2609,10 @@
             "TestAnOverloadedServerRefusesARequestThatAsksForNoStream",
             "TestAStreamThatHoldsWhatNoAPISends",
             "TestCallsWithoutIDs",
-            "TestAStepThatPicksItsAnswerFromTheRequest"
+            "TestAStepThatPicksItsAnswerFromTheRequest",
+            "TestReasoningInANamedMember",
+            "TestCallsWrittenAsText",
+            "TestRecallReadsReasoningFromOneMemberAlone"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -4767,6 +4781,7 @@
             "TestAgentryHarnessFramesTheRunnersCommands",
             "TestAgentryHarnessLongRunSettings",
             "TestAgentryHarnessProviderGoldens",
+            "TestAServersFindingsChangeOnlyWhatTheyName",
             "TestTheHarnesssCallLimitIsPastEveryToolsOwn",
             "TestEveryWarningOfTheHarnessIsAnEventOfItsOwn",
             "TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked"
@@ -6446,6 +6461,44 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        }
+      ]
+    },
+    {
+      "owner": "pkg/runner/endpointcheck",
+      "behavior": "What a model server of the person's own does with tool calls, reasoning and output limits, asked with",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "pkg/runner/endpointcheck/endpointcheck_test.go",
+          "tests": [
+            "TestTheCheckReadsEachThingAServerDoes",
+            "TestTheCheckSendsOnlyItsOwnSmallRequests",
+            "TestAHarnessFollowsOnlyWhatChangesItsConfiguration",
+            "TestACheckThatCannotAskSaysSoWithoutTheKey",
+            "TestTheBuildIsWhatTheServerReports"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
+          "path": "pkg/runner/endpointcheck/store_test.go",
+          "tests": [
+            "TestKeptFindingsAreUsedAgainOnlyForTheSameServerModelAndBuild",
+            "TestAServerWithNoBuildIsAskedAgainAfterAWeek",
+            "TestKeepingReplacesAndBoundsTheFile",
+            "TestWarningsNameTheSettingAndNeverRefuse"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
         }
       ]
     },
@@ -9078,7 +9131,9 @@
             "TestAHarnessBlocksSavedModelRunsOnItsHarness",
             "TestAPlanIsReusedOnlyForTheSavedModelItWasCompiledOn",
             "TestSavedModelForFindsTheModelByProviderAndID",
-            "TestPresetModelChoosesConflictsAndMisses"
+            "TestPresetModelChoosesConflictsAndMisses",
+            "TestAPlanIsReusedOnlyWithTheEndpointFindingsItWasCompiledWith",
+            "TestAPlanCompiledWithoutAskingFollowsTheKeptFindings"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -9305,6 +9360,7 @@
           "path": "pkg/runner/modelcheck/modelcheck_test.go",
           "tests": [
             "TestAnEndpointOfYourOwnIsCheckedByItsListingAndFillsTheContextWindow",
+            "TestTheEndpointCheckIsToldAndNeverRefuses",
             "TestAnUnreachableEndpointRefusesTheSaveWithTheReason",
             "TestTheSaveCheckFollowsNoRedirectAndKeepsTheKeyOutOfItsErrors",
             "TestPlainHTTPIsWarnedAndNeverBlocked",
@@ -12200,6 +12256,7 @@
           "path": "runnerimage/harness/llm/chat_test.go",
           "tests": [
             "TestChatBuildsTheRequest",
+            "TestChatSendsReasoningBackInTheMemberTheServerReads",
             "TestChatReadsAReply",
             "TestChatReadsWhatServersDoDifferently",
             "TestChatFailures"

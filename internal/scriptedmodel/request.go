@@ -47,6 +47,9 @@ type Message struct {
 	Text string
 	// Reasoning is the reasoning an assistant message carries back.
 	Reasoning string
+	// ReasoningField is the Chat Completions member Reasoning came in:
+	// reasoning_content, reasoning, thinking or reasoning_details.
+	ReasoningField string
 	// Calls is the tool calls an assistant message made.
 	Calls []Call
 	// Results is the tool results the message carries: any number in an
@@ -180,8 +183,13 @@ func parseMessage(raw json.RawMessage) Message {
 		Role             string          `json:"role"`
 		Content          json.RawMessage `json:"content"`
 		ReasoningContent string          `json:"reasoning_content"`
-		ToolCallID       string          `json:"tool_call_id"`
-		ToolCalls        []struct {
+		Reasoning        string          `json:"reasoning"`
+		Thinking         string          `json:"thinking"`
+		ReasoningDetails []struct {
+			Text string `json:"text"`
+		} `json:"reasoning_details"`
+		ToolCallID string `json:"tool_call_id"`
+		ToolCalls  []struct {
 			ID       string `json:"id"`
 			Function struct {
 				Name      string `json:"name"`
@@ -193,7 +201,20 @@ func parseMessage(raw json.RawMessage) Message {
 	if json.Unmarshal(raw, &wire) != nil {
 		return m
 	}
-	m.Role, m.Reasoning = wire.Role, wire.ReasoningContent
+	m.Role = wire.Role
+	var details strings.Builder
+	for _, d := range wire.ReasoningDetails {
+		details.WriteString(d.Text)
+	}
+	for _, f := range []struct{ name, text string }{
+		{"reasoning_content", wire.ReasoningContent}, {"reasoning", wire.Reasoning},
+		{"thinking", wire.Thinking}, {"reasoning_details", details.String()},
+	} {
+		if f.text != "" {
+			m.Reasoning, m.ReasoningField = f.text, f.name
+			break
+		}
+	}
 	m.Text = blocksText(wire.Content)
 	for _, c := range wire.ToolCalls {
 		m.Calls = append(m.Calls, Call{ID: c.ID, Name: c.Function.Name, Arguments: c.Function.Arguments})

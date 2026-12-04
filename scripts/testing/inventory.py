@@ -84,6 +84,7 @@ PURPOSES = {
     "pkg/runner/localinstall": "Installs a QuickAgent from a folder on this machine that was never published, into the runner home, where",
     "pkg/runner/localrun": "What a run needs besides the registry: the plan's reuse or compile for any run, a release's or not",
     "pkg/runner/mcpinstall": "Resolves and installs the MCP servers a QuickAgent declares: resolution turns each manifest pin into the",
+    "pkg/runner/endpointcheck": "What a model server of the person's own does with tool calls, reasoning and output limits, asked with",
     "pkg/runner/modelcheck": "A saved model checked before it is saved: its provider reached with the credential it names, and the model",
     "pkg/runner/modelfacts": "What the runner knows about a hosted model without asking at run time: its window, its output limit and its prices, from a snapshot compiled in",
     "pkg/runner/modelkey": "A model provider's API key in the OS keychain — Keychain on macOS, Credential Manager on Windows, the",

@@ -34,6 +34,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/connection"
 	"github.com/blaktron/agentry-cli/pkg/runner/decode"
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
+	"github.com/blaktron/agentry-cli/pkg/runner/endpointcheck"
 	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/pkg/runner/gateway"
 	"github.com/blaktron/agentry-cli/pkg/runner/inference"
@@ -448,7 +449,27 @@ type PlanInputs struct {
 	// plan compiled for another window, or one from another source, is
 	// compiled again.
 	ContextWindowSource string
-	Log                 io.Writer
+	// Endpoint is what the endpoint check found the model's server does
+	// (compile.Inputs.Endpoint); a plan compiled with other findings is not
+	// reused.
+	Endpoint *spec.EndpointSpec
+	Log      io.Writer
+}
+
+// KeptEndpoint is what the endpoint check last found the model's server
+// does, as far as the harness follows it, for a plan compiled without
+// asking the server (a built-in's run, a persistent agent's segment): the
+// findings kept for the server and model, whatever its build. Nil off the
+// Agentry harness, for a hosted model, or when nothing is kept.
+func KeptEndpoint(home string, pol *policy.Policy, adapterName string) *spec.EndpointSpec {
+	if adapterName != adapter.AgentryHarnessAdapterName || pol == nil || !pol.Model.OwnEndpoint() {
+		return nil
+	}
+	f, ok := endpointcheck.StoreIn(home).Latest(pol.Model.BaseURL, pol.Model.Name)
+	if !ok {
+		return nil
+	}
+	return endpointcheck.ForHarness(f)
 }
 
 // sameServers says a plan's servers are the ones given, each seeing the
@@ -581,6 +602,7 @@ func EnsurePlan(in PlanInputs) (*spec.Plan, string, error) {
 			sameDesktop(plan, cin) &&
 			reflect.DeepEqual(plan.Managed, compile.CurrentManagedSpecs(in.Sender)) &&
 			reflect.DeepEqual(plan.Harness.ContextWindow, spec.ContextWindowOf(in.Policy.Model.ContextWindow, in.ContextWindowSource)) &&
+			reflect.DeepEqual(plan.Harness.Endpoint, in.Endpoint) &&
 			sameServers(plan.MCPServers, in.Servers, in.ShareServers) {
 			switch {
 			case plan.CompiledBy != in.CompiledBy:
@@ -630,6 +652,7 @@ func compileInputs(in PlanInputs, runnerImage string, key []byte) compile.Inputs
 		Policy:              in.Policy,
 		PolicySHA:           in.PolicySHA,
 		ContextWindowSource: in.ContextWindowSource,
+		Endpoint:            in.Endpoint,
 		AdapterName:         in.Adapter,
 		RunnerImage:         runnerImage,
 		CompiledBy:          in.CompiledBy,
@@ -877,6 +900,7 @@ func (r Run) Execute(ctx context.Context, d dockerx.Client) (*receipt.Envelope, 
 		Policy: r.Policy, PolicySHA: r.PolicySHA, Adapter: adapterName, Mode: manifest.ModeAutonomous,
 		CompiledBy: r.Build, Web: r.Builtin.web, RegistrySearch: r.Builtin.registry,
 		WebSearchedOnly: r.Builtin.searchedOnly, WebGivenOnly: r.Builtin.givenOnly, WebRender: r.Builtin.render, Review: r.Builtin.review, Design: r.Builtin.design, Log: logw,
+		Endpoint: KeptEndpoint(r.Home, r.Policy, adapterName),
 	})
 	if err != nil {
 		return nil, err
