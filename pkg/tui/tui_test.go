@@ -573,6 +573,24 @@ func TestTheTranscriptShowsWhatTheSessionDoes(t *testing.T) {
 		}
 	}
 
+	// Chunks of a reply that broke off and is asked for again leave what
+	// streams. The ones before them stay, and text that is not the end of
+	// what streams takes nothing away.
+	w := m
+	w.streaming.Reset()
+	w.apply(session.Event{Kind: session.KindAssistantText, Text: "Kept. "})
+	w.apply(session.Event{Kind: session.KindAssistantText, Text: "Half of "})
+	w.apply(session.Event{Kind: session.KindAssistantText, Text: "an ans"})
+	w.apply(session.Event{Kind: session.KindAssistantTextWithdrawn, Text: "Half of an ans"})
+	if w.streaming.String() != "Kept. " {
+		t.Errorf("after chunks were taken back, streaming %q", w.streaming.String())
+	}
+	w.apply(session.Event{Kind: session.KindAssistantTextWithdrawn, Text: "never sent"})
+	w.apply(session.Event{Kind: session.KindAssistantText, Text: "The whole answer."})
+	if w.streaming.String() != "Kept. The whole answer." {
+		t.Errorf("after the reply was sent again, streaming %q", w.streaming.String())
+	}
+
 	// The end of the session says why and ends the chat.
 	end := newModel(newFakeSession(), testOpts())
 	end.apply(session.Event{Kind: session.KindSessionEnd, Reason: session.EndWall})

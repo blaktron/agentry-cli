@@ -373,7 +373,10 @@ const (
 	// conversation was left as it was. Reason is why one was wanted.
 	WarnCompactionFailed = "compaction_failed"
 	// WarnRetry: a model request failed and is sent again. Class is the
-	// failure's, Count the attempt.
+	// failure's, Count the attempt. What the failed request streamed is
+	// part of no reply: the text and reasoning events written since the
+	// last usage event, or since the first event when there is none, are
+	// taken back, and the reply's own follow.
 	WarnRetry = "retry"
 	// WarnEmptyReply: a reply of the model held no text and no call. Count
 	// is how many such replies have now followed one another. After the

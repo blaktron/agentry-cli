@@ -415,6 +415,13 @@ func (m *model) apply(ev session.Event) {
 		}
 		m.streaming.WriteString(ev.Text)
 		m.refresh()
+	case session.KindAssistantTextWithdrawn:
+		// The reply those chunks began is being asked for again.
+		if kept, ok := strings.CutSuffix(m.streaming.String(), ev.Text); ok {
+			m.streaming.Reset()
+			m.streaming.WriteString(kept)
+			m.refresh()
+		}
 	case session.KindAssistantTurn:
 		m.streaming.Reset()
 		text := strings.TrimSpace(ev.Text)
