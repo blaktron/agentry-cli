@@ -828,8 +828,8 @@ func TestAgentryHarnessCompilesAPersistentAgentsSegment(t *testing.T) {
 	// A persistent agent's summary also keeps what its memory does not hold
 	// yet, so the save that follows a compaction has it to save; a
 	// session's has no memory to keep it for.
-	if !strings.HasPrefix(cfg.Compaction.Checkpoint, checkpointText) || !strings.Contains(cfg.Compaction.Checkpoint, "to save") ||
-		plain.Compaction.Checkpoint != checkpointText {
+	if !strings.HasPrefix(cfg.Compaction.Checkpoint, agentryHarnessCheckpointText) || !strings.Contains(cfg.Compaction.Checkpoint, "to save") ||
+		plain.Compaction.Checkpoint != agentryHarnessCheckpointText {
 		t.Errorf("the checkpoint: a persistent agent's %q, a session's %q", cfg.Compaction.Checkpoint, plain.Compaction.Checkpoint)
 	}
 	if cfg.ColdClear == nil || cfg.ColdClear.KeepTurns != 2 {

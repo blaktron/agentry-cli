@@ -484,13 +484,15 @@ func TestRepeatingGoesFromAMessageToASummaryToTheEndOfTheTurn(t *testing.T) {
 	}
 
 	// The second streak is answered with a summary request: the
-	// conversation as it stands, the reason why, and what to say of it.
-	if err := scriptedmodel.PrefixOf(reqs[3], reqs[4]); err != nil {
-		t.Errorf("the summary request does not continue the conversation: %v", err)
+	// conversation with each repeat folded to a line, the reason why, and
+	// what to say of it.
+	folded := "[The same result as an earlier call to fs_read with the same arguments; left out of this request.]"
+	if body := string(reqs[4].Body); strings.Count(body, folded) != 3 || len(reqs[4].Messages) != len(reqs[3].Messages)+2 {
+		t.Errorf("the summary request folds %d repeats in %d messages: %s", strings.Count(body, folded), len(reqs[4].Messages), body)
 	}
 	ask := lastMessage(t, reqs[4])
 	if !strings.Contains(ask.Text, "because you have kept repeating calls that return nothing new") ||
-		!strings.Contains(ask.Text, "Say in the summary which calls you were repeating") || !strings.Contains(ask.Text, "call no tool") {
+		!strings.Contains(ask.Text, "Say in the summary which calls you were repeating") || !strings.Contains(ask.Text, "calling no tool") {
 		t.Errorf("the summary request ends with: %s", ask.Text)
 	}
 
@@ -905,7 +907,7 @@ func TestAConversationNearTheWindowIsReplacedByASummary(t *testing.T) {
 	}
 	ask := lastMessage(t, reqs[1])
 	if len(ask.Results) != 1 || !strings.HasPrefix(ask.Text, runtimeNote+"this conversation is about to be replaced by a summary of it") ||
-		!strings.HasSuffix(ask.Text, "Keep the task, in the words the person used.") || !strings.Contains(ask.Text, "call no tool") {
+		!strings.HasSuffix(ask.Text, "Keep the task, in the words the person used.") || !strings.Contains(ask.Text, "calling no tool") {
 		t.Errorf("the summary request ends with: %+v", ask)
 	}
 
@@ -1221,7 +1223,7 @@ func TestASummaryRequestAsksOnlyForTheRoomTheWindowLeaves(t *testing.T) {
 			t.Errorf("the turn's requests ask for %d and %d tokens", reqs[0].MaxTokens, reqs[2].MaxTokens)
 		}
 		ask := lastMessage(t, reqs[1]).Text
-		for _, want := range []string{"end with the next step to take", "at most about 175 words"} {
+		for _, want := range []string{"last, the next step, said exactly", "at most about 175 words"} {
 			if !strings.Contains(ask, want) {
 				t.Errorf("the summary request lacks %q: %s", want, ask)
 			}
