@@ -12227,6 +12227,8 @@
           "path": "runnerimage/harness/retrywait_test.go",
           "tests": [
             "TestTheComputedWaitIsBetweenHalfOfItAndTheWhole",
+            "TestAChanceOutsideItsRangeIsTakenAsTheNearestEnd",
+            "TestAWaitEndsWhenTheTurnDoes",
             "TestARetrysWarningCarriesTheWaitThatWasMade",
             "TestAWaitTheServerAsksForIsMadeWhole",
             "TestAWaitLongerThanThePolicysLongestEndsTheRetries"

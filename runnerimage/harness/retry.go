@@ -47,15 +47,18 @@ func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.
 			return nil, err
 		}
 		longest := time.Duration(policy.MaxSeconds) * time.Second
-		wait, asked := backoff(policy, attempt, h.chance()), 0
-		if me.RetryAfter > 0 {
-			if me.RetryAfter > longest {
-				// Longer than the harness waits: the runner decides
-				// what to do with a server that asks for this much.
-				return nil, err
-			}
+		var wait time.Duration
+		asked := 0
+		switch {
+		case me.RetryAfter > longest:
+			// Longer than the harness waits: the runner decides what
+			// to do with a server that asks for this much.
+			return nil, err
+		case me.RetryAfter > 0:
 			// The server's own wait is made whole, never shortened.
 			wait, asked = upTo(me.RetryAfter, time.Millisecond), wholeSeconds(me.RetryAfter)
+		default:
+			wait = backoff(policy, attempt, h.chance())
 		}
 		h.emit(proto.Event{
 			Type: proto.TypeWarning, Code: proto.WarnRetry, Class: string(me.Class), Status: me.Status, Count: attempt,
@@ -72,8 +75,13 @@ func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.
 // for none: the policy's first wait doubled for each attempt before this
 // one and never past its longest, then shortened by chance to no less than
 // half of itself, so that requests which failed together are not sent again
-// together. chance is from 0 up to 1, and the wait is in whole milliseconds.
+// together. chance is from 0 up to 1, and one outside that, or no number,
+// is taken as the nearest end. The wait is in whole milliseconds.
 func backoff(policy *proto.Retry, attempt int, chance float64) time.Duration {
+	if !(chance >= 0) {
+		chance = 0
+	}
+	chance = min(chance, 1)
 	longest := time.Duration(policy.MaxSeconds) * time.Second
 	whole := time.Duration(policy.BaseSeconds) * time.Second
 	for i := 1; i < attempt && whole < longest; i++ {

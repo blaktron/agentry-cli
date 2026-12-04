@@ -42,6 +42,40 @@ func TestTheComputedWaitIsBetweenHalfOfItAndTheWhole(t *testing.T) {
 	}
 }
 
+func TestAChanceOutsideItsRangeIsTakenAsTheNearestEnd(t *testing.T) {
+	policy := &proto.Retry{Attempts: 1, BaseSeconds: 2, MaxSeconds: 60}
+	for _, tc := range []struct {
+		chance float64
+		want   time.Duration
+	}{
+		{math.NaN(), time.Second},
+		{-1, time.Second},
+		{math.Inf(-1), time.Second},
+		{1, 2 * time.Second},
+		{2, 2 * time.Second},
+		{math.Inf(1), 2 * time.Second},
+	} {
+		if got := backoff(policy, 1, tc.chance); got != tc.want {
+			t.Errorf("a chance of %v waits %s, want %s", tc.chance, got, tc.want)
+		}
+	}
+}
+
+// A wait is over as soon as the turn is.
+func TestAWaitEndsWhenTheTurnDoes(t *testing.T) {
+	busy := &llm.Error{Class: llm.Capacity, Status: 529, Message: "overloaded"}
+	model := &failing{fails: []*llm.Error{busy}}
+	var out bytes.Buffer
+	h := New(proto.Config{Retry: &proto.Retry{Attempts: 1, BaseSeconds: 60, MaxSeconds: 60}}, model, nil, &out)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := h.stream(ctx, llm.Request{}, func(llm.Delta) {})
+	if !errors.Is(err, context.DeadlineExceeded) || model.asked != 1 || time.Since(start) > 10*time.Second {
+		t.Errorf("asked %d times, ended after %s with %v", model.asked, time.Since(start), err)
+	}
+}
+
 // failing is a model whose first requests fail as it is told, and whose
 // next one answers.
 type failing struct {
@@ -113,7 +147,8 @@ func TestARetrysWarningCarriesTheWaitThatWasMade(t *testing.T) {
 
 func TestAWaitTheServerAsksForIsMadeWhole(t *testing.T) {
 	limited := &llm.Error{Class: llm.RateLimit, Status: 429, Message: "slow down", RetryAfter: 2500 * time.Millisecond}
-	waits, warnings, err := retrying(t, proto.Retry{Attempts: 1, BaseSeconds: 2, MaxSeconds: 60}, &failing{fails: []*llm.Error{limited}}, 0)
+	// No chance is given: none is drawn for a wait that is the server's.
+	waits, warnings, err := retrying(t, proto.Retry{Attempts: 1, BaseSeconds: 2, MaxSeconds: 60}, &failing{fails: []*llm.Error{limited}})
 	if err != nil || len(waits) != 1 || len(warnings) != 1 {
 		t.Fatalf("waits %v, %d warnings, %v", waits, len(warnings), err)
 	}
@@ -125,7 +160,7 @@ func TestAWaitTheServerAsksForIsMadeWhole(t *testing.T) {
 func TestAWaitLongerThanThePolicysLongestEndsTheRetries(t *testing.T) {
 	limited := &llm.Error{Class: llm.RateLimit, Status: 429, Message: "slow down", RetryAfter: 60*time.Second + time.Millisecond}
 	model := &failing{fails: []*llm.Error{limited}}
-	waits, warnings, err := retrying(t, proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60}, model, 0)
+	waits, warnings, err := retrying(t, proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60}, model)
 	var me *llm.Error
 	if !errors.As(err, &me) || me.RetryAfter != limited.RetryAfter || model.asked != 1 || len(waits) != 0 || len(warnings) != 0 {
 		t.Errorf("asked %d times, waits %v, %d warnings, %v", model.asked, waits, len(warnings), err)

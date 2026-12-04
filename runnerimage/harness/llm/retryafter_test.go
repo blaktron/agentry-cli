@@ -80,7 +80,7 @@ func TestTheWaitAServerAsksForIsReadInBothItsForms(t *testing.T) {
 func TestAWaitTooLongToHoldIsStillAWait(t *testing.T) {
 	for _, secs := range []string{"10000000000", "99999999999999999999999"} {
 		for api, client := range limited(t, "", secs) {
-			if got := asked(t, client); got < 24*time.Hour {
+			if got := asked(t, client); got != longestAsked {
 				t.Errorf("%s: Retry-After %s was read as %s", api, secs, got)
 			}
 		}

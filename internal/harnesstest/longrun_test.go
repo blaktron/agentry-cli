@@ -1567,10 +1567,12 @@ func TestAFailureThatMayPassIsSentAgain(t *testing.T) {
 		}
 	})
 	t.Run("nor when it asks for one as a date", func(t *testing.T) {
-		at := time.Now().Add(90 * time.Second).UTC().Format(http.TimeFormat)
-		model := scriptedmodel.New(t, scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").WithHeader("Retry-After", at))
+		sent := time.Date(2026, time.December, 7, 10, 0, 0, 0, time.UTC)
+		model := scriptedmodel.New(t, scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").
+			WithHeader("Date", sent.Format(http.TimeFormat)).
+			WithHeader("Retry-After", sent.Add(90*time.Second).Format(http.TimeFormat)))
 		code, events, _ := run(t, model, g, runOpts{configEdit: retry(2, 0, 5, 0)})
-		if e := last(t, events, proto.TypeError); code != harness.ExitFailed || e.Class != proto.ClassRateLimit || e.RetryAfterSeconds < 88 || e.RetryAfterSeconds > 90 || len(model.Requests()) != 1 {
+		if e := last(t, events, proto.TypeError); code != harness.ExitFailed || e.Class != proto.ClassRateLimit || e.RetryAfterSeconds != 90 || len(model.Requests()) != 1 {
 			t.Errorf("exit %d, error %+v", code, e)
 		}
 	})
