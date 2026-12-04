@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // protocolVersion is the MCP revision the client asks for. The server may
@@ -111,7 +112,7 @@ func (c *Client) Initialize(ctx context.Context) error {
 	var res struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
-	if err := c.call(ctx, "initialize", params, &res); err != nil {
+	if _, err := c.call(ctx, "initialize", params, &res); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -120,7 +121,7 @@ func (c *Client) Initialize(ctx context.Context) error {
 		c.protocol = protocolVersion
 	}
 	c.mu.Unlock()
-	return c.notify(ctx, "notifications/initialized")
+	return c.notify(ctx, "notifications/initialized", nil)
 }
 
 // ListTools returns every tool the server offers, following its pages.
@@ -136,7 +137,7 @@ func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
 			Tools      []Tool `json:"tools"`
 			NextCursor string `json:"nextCursor"`
 		}
-		if err := c.call(ctx, "tools/list", params, &res); err != nil {
+		if _, err := c.call(ctx, "tools/list", params, &res); err != nil {
 			return nil, err
 		}
 		all = append(all, res.Tools...)
@@ -151,19 +152,45 @@ func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
 // CallTool runs one tool. arguments is the JSON object of its arguments. A
 // tool that reports an error is a Result with IsError set; an *Error means
 // the call did not reach the tool or the server refused it.
+//
+// When ctx ends before the answer arrives, the server is told the call is
+// cancelled, with ctx's cause as the reason: closing the connection does
+// not say so by itself. The error is then ctx's.
 func (c *Client) CallTool(ctx context.Context, name string, arguments json.RawMessage) (*Result, error) {
 	if len(bytes.TrimSpace(arguments)) == 0 {
 		arguments = json.RawMessage(`{}`)
 	}
 	params := map[string]any{"name": name, "arguments": arguments}
 	var res Result
-	if err := c.call(ctx, "tools/call", params, &res); err != nil {
+	id, err := c.call(ctx, "tools/call", params, &res)
+	if err != nil {
+		if ctx.Err() != nil {
+			c.cancel(ctx, id)
+		}
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *Client) call(ctx context.Context, method string, params, out any) error {
+// cancelWait bounds the notice that a call is cancelled: the call's own
+// context has ended by then, and its caller is waiting.
+const cancelWait = 3 * time.Second
+
+// cancel tells the server that request id is cancelled. Nothing can be
+// done about a notice that does not arrive, so its failure is not reported.
+func (c *Client) cancel(ended context.Context, id int64) {
+	ctx, done := context.WithTimeout(context.WithoutCancel(ended), cancelWait)
+	defer done()
+	params := map[string]any{"requestId": id}
+	if cause := context.Cause(ended); cause != nil {
+		params["reason"] = cause.Error()
+	}
+	_ = c.notify(ctx, "notifications/cancelled", params)
+}
+
+// call sends one request and reads its answer into out. It returns the
+// request's id with any error.
+func (c *Client) call(ctx context.Context, method string, params, out any) (int64, error) {
 	c.mu.Lock()
 	c.nextID++
 	id := c.nextID
@@ -171,31 +198,31 @@ func (c *Client) call(ctx context.Context, method string, params, out any) error
 
 	res, err := c.post(ctx, rpcRequest{JSONRPC: "2.0", ID: &id, Method: method, Params: params})
 	if err != nil {
-		return err
+		return id, err
 	}
 	defer func() { _ = res.Body.Close() }()
 
 	answer, err := readAnswer(res, id)
 	if err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return id, ctx.Err()
 		}
-		return err
+		return id, err
 	}
 	if answer.Error != nil {
-		return &Error{Code: answer.Error.Code, Message: answer.Error.Message}
+		return id, &Error{Code: answer.Error.Code, Message: answer.Error.Message}
 	}
 	if out == nil {
-		return nil
+		return id, nil
 	}
 	if err := json.Unmarshal(answer.Result, out); err != nil {
-		return &Error{Message: "the answer to " + method + " is not what the protocol describes: " + err.Error()}
+		return id, &Error{Message: "the answer to " + method + " is not what the protocol describes: " + err.Error()}
 	}
-	return nil
+	return id, nil
 }
 
-func (c *Client) notify(ctx context.Context, method string) error {
-	res, err := c.post(ctx, rpcRequest{JSONRPC: "2.0", Method: method})
+func (c *Client) notify(ctx context.Context, method string, params any) error {
+	res, err := c.post(ctx, rpcRequest{JSONRPC: "2.0", Method: method, Params: params})
 	if err != nil {
 		return err
 	}

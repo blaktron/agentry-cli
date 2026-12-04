@@ -76,6 +76,7 @@ func TestAConfigurationForALongRunGoesThroughUnchanged(t *testing.T) {
 	want.Scrub = &Scrub{Unchanged: []string{"read_input", "search_inputs"}}
 	want.Loop = &Loop{Repeats: 3, CycleRepeats: 3, MaxPeriod: 4, Window: 20, Stale: 12, EscalateAfter: 2, Summaries: 1}
 	want.LengthRecoveries = 2
+	want.CallTimeoutSeconds = 1800
 	want.ColdClear = &ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, BrowserTools: []string{"browser_snapshot"}, MinBytes: 4096}
 	want.Compaction = &Compaction{Threshold: 0.8, Checkpoint: "Keep the task.", Notes: "checklist.md in your scratch folder"}
 	want.Retry = &Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300}
@@ -92,7 +93,7 @@ func TestAConfigurationForALongRunGoesThroughUnchanged(t *testing.T) {
 	}
 	// A block left out is a thing the harness does not do, never a default.
 	bare, _ := valid().Encode()
-	if got, _ := DecodeConfig(bytes.NewReader(bare)); got.Results != nil || got.Scrub != nil || got.Loop != nil || got.ColdClear != nil || got.Compaction != nil || got.Retry != nil || got.LengthRecoveries != 0 {
+	if got, _ := DecodeConfig(bytes.NewReader(bare)); got.Results != nil || got.Scrub != nil || got.Loop != nil || got.ColdClear != nil || got.Compaction != nil || got.Retry != nil || got.LengthRecoveries != 0 || got.CallTimeoutSeconds != 0 {
 		t.Errorf("a configuration with no block decoded with one: %+v", got)
 	}
 }
@@ -136,6 +137,7 @@ func TestDecodeConfigRefuses(t *testing.T) {
 		"a streak of one call":                       edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 1} }),
 		"sequences with no length":                   edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 5, "cycleRepeats": 3} }),
 		"negative recoveries":                        edit(func(m map[string]any) { m["lengthRecoveries"] = -1 }),
+		"a negative limit for a call":                edit(func(m map[string]any) { m["callTimeoutSeconds"] = -1 }),
 		"a clear with no lifetime": edit(func(m map[string]any) {
 			m["coldClear"] = map[string]any{"afterSeconds": 0, "keepTurns": 2, "keepBrowser": 2}
 		}),

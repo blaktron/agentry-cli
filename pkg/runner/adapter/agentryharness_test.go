@@ -16,7 +16,10 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
+	"github.com/blaktron/agentry-cli/runnerimage/applink"
+	"github.com/blaktron/agentry-cli/runnerimage/desktoplink"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
+	"github.com/blaktron/agentry-cli/runnerimage/hostlink"
 )
 
 func agentryHarnessInput() Input {
@@ -49,9 +52,11 @@ func TestAgentryHarnessCompilesAConfigurationItsHarnessReads(t *testing.T) {
 		Scrub:            &proto.Scrub{Unchanged: []string{"read_input", "search_inputs"}},
 		Loop:             &proto.Loop{Repeats: 3, CycleRepeats: 3, MaxPeriod: 4, Window: 20, Stale: 12, EscalateAfter: 2, Summaries: 1},
 		LengthRecoveries: 2,
-		ColdClear:        &proto.ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, MinBytes: 4096},
-		Compaction:       &proto.Compaction{Threshold: 0.8, Checkpoint: checkpointText, Notes: spec.ChecklistForHarness},
-		Retry:            &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300},
+		// Past the half hour the longest tool gives itself.
+		CallTimeoutSeconds: 2100,
+		ColdClear:          &proto.ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, MinBytes: 4096},
+		Compaction:         &proto.Compaction{Threshold: 0.8, Checkpoint: checkpointText, Notes: spec.ChecklistForHarness},
+		Retry:              &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300},
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("configuration %+v\nwant          %+v", cfg, want)
@@ -683,5 +688,21 @@ func TestAgentryHarnessProviderGoldens(t *testing.T) {
 				t.Errorf("%s differs from what the adapter renders (run with -update and read the diff):\n%s", path, got)
 			}
 		})
+	}
+}
+
+// The harness's limit for one tool call is past the longest limit a tool of
+// the runner's own sets for itself, with room to spare, so no such tool is
+// cut short by it.
+func TestTheHarnesssCallLimitIsPastEveryToolsOwn(t *testing.T) {
+	limit := agentryHarnessCallTimeout * time.Second
+	for name, own := range map[string]time.Duration{
+		"a call the application answers": applink.CallTimeout,
+		"a call the desktop answers":     desktoplink.CallTimeout,
+		"a command on a target host":     hostlink.MaxRunTimeout * time.Second,
+	} {
+		if limit < own+time.Minute {
+			t.Errorf("%s may take %s, and the harness waits %s for a call", name, own, limit)
+		}
 	}
 }

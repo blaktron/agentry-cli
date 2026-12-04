@@ -50,9 +50,15 @@ const (
 	notRunStopped = "Not run: the turn was stopped before this call was made."
 	// stoppedDuring answers a call the turn was stopped in the middle of.
 	stoppedDuring = "The turn was stopped before this call returned. It may have run in part. It was not run again."
+	// timedOutCall answers a call that gave no result within the limit for
+	// one call, which it names.
+	timedOutCall = "Timed out: the tool gave no result within %s, and the call was cancelled. It may have run in part. Check what it did before you make it again."
 	// stoppedNote tells the model, after a stopped turn, what happened.
 	stoppedNote = runtimeNote + "the turn was stopped at this point, before it was finished."
 )
+
+// errCallTimeout is the cause a tool call's wait ends with at its limit.
+var errCallTimeout = errors.New("the call reached its time limit")
 
 // ErrStopped is the cause a turn's context is cancelled with to stop the
 // turn: the turn then ends as interrupted, with every open call given a
@@ -901,8 +907,17 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 	if err := h.log.Append(convo.Entry{Kind: convo.KindCall, CallID: c.CallID}); err != nil {
 		return err
 	}
+	// The call's own limit ends the wait for its answer and nothing else:
+	// the model reads that the call timed out, and the turn goes on.
+	waited, release := ctx, context.CancelFunc(func() {})
+	limit := time.Duration(h.cfg.CallTimeoutSeconds) * time.Second
+	if limit > 0 {
+		waited, release = context.WithTimeoutCause(ctx, limit, errCallTimeout)
+	}
 	sent := h.Now()
-	res, err := h.src.CallTool(ctx, c.Name, args)
+	res, err := h.src.CallTool(waited, c.Name, args)
+	timedOut := waited.Err() != nil
+	release()
 	took := max(h.Now().Sub(sent), 0)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -914,12 +929,27 @@ func (h *Harness) run(ctx context.Context, c llm.Part) error {
 			}
 			return ctx.Err()
 		}
+		if timedOut {
+			return h.resultEvent(c, llm.Part{Failed: true, Text: fmt.Sprintf(timedOutCall, spell(limit))}, false, took)
+		}
 		// The gateway's refusal, or a failure to reach it, is the call's
 		// result: the model can read why and choose what to do.
 		return h.resultEvent(c, llm.Part{Failed: true, Text: err.Error()}, false, took)
 	}
 	part, unchanged := resultPart(res)
 	return h.resultEvent(c, part, unchanged, took)
+}
+
+// spell writes a time limit of whole seconds as a person says it.
+func spell(d time.Duration) string {
+	unit, n := "second", int(d/time.Second)
+	if d >= time.Minute && d%time.Minute == 0 {
+		unit, n = "minute", int(d/time.Minute)
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 // resultPart turns a tool's result into what the model is sent. Text items

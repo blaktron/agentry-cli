@@ -32,6 +32,11 @@ type Config struct {
 	// limit of the harness's own; the runner's budgets still apply.
 	MaxSteps int `json:"maxSteps,omitempty"`
 
+	// CallTimeoutSeconds is how long the harness waits for one tool call's
+	// result. A call past it is cancelled at the gateway and answered to
+	// the model as timed out, and the turn goes on. Zero sets no limit.
+	CallTimeoutSeconds int `json:"callTimeoutSeconds,omitempty"`
+
 	// Each block below switches on one thing the harness does on a long
 	// run. A block left out is a thing it does not do.
 
@@ -277,8 +282,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("harness configuration: gateway.tokenEnv is empty")
 	case c.SessionDir == "":
 		return Config{}, fmt.Errorf("harness configuration: sessionDir is empty")
-	case c.MaxSteps < 0 || c.LengthRecoveries < 0:
-		return Config{}, fmt.Errorf("harness configuration: maxSteps and lengthRecoveries must not be negative")
+	case c.MaxSteps < 0 || c.LengthRecoveries < 0 || c.CallTimeoutSeconds < 0:
+		return Config{}, fmt.Errorf("harness configuration: maxSteps, lengthRecoveries and callTimeoutSeconds must not be negative")
 	case c.Results != nil && c.Results.MaxBytes < MinResultBytes:
 		return Config{}, fmt.Errorf("harness configuration: results.maxBytes must be at least %d", MinResultBytes)
 	case c.Loop != nil && (c.Loop.Repeats < 2 || c.Loop.CycleRepeats < 0 || c.Loop.CycleRepeats == 1 || c.Loop.MaxPeriod < 0 || c.Loop.CycleRepeats > 0 && c.Loop.MaxPeriod < 2):

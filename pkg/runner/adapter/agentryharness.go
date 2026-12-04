@@ -80,6 +80,14 @@ const (
 	// agentryHarnessLengthRecoveries is how many replies cut off at the
 	// output limit one turn goes on from.
 	agentryHarnessLengthRecoveries = 2
+	// agentryHarnessCallTimeout is how many seconds the harness waits for
+	// one tool call. It is longer than the longest limit a tool of the
+	// runner's own sets for itself, half an hour (a command on a target
+	// host, a file transfer to one, a call the person answers in the
+	// application), with room for the layers such a call passes through:
+	// no tool with a limit of its own is cut short by this one. It ends
+	// the wait for a tool that has none, or that hangs.
+	agentryHarnessCallTimeout = 35 * 60
 	// A failed model request is sent again agentryHarnessRetries times,
 	// after 2, 4 and 8 seconds, or after the wait the server asks for when
 	// that is no longer than agentryHarnessRetryMax seconds.
@@ -119,6 +127,7 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 		EscalateAfter: agentryHarnessEscalateAfter, Summaries: agentryHarnessLoopSummaries,
 	}
 	cfg.LengthRecoveries = agentryHarnessLengthRecoveries
+	cfg.CallTimeoutSeconds = agentryHarnessCallTimeout
 	cfg.ColdClear = &proto.ColdClear{
 		AfterSeconds: int(ColdAfter(AgentryHarnessAdapterName, in.Model.Provider).Seconds()),
 		KeepTurns:    coldKeepTurns,

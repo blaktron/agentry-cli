@@ -45,6 +45,10 @@ type gateway struct {
 	mu      sync.Mutex
 	calls   []string
 	headers []http.Header
+	// ids are the request ids of the calls, in the order they arrived, and
+	// cancels the request ids the gateway was told are cancelled.
+	ids     []int64
+	cancels []int64
 }
 
 func newGateway(t *testing.T, tools ...string) *gateway {
@@ -66,6 +70,14 @@ func (g *gateway) called() []string {
 	return append([]string(nil), g.calls...)
 }
 
+// cancelled is the request ids of the calls made and of those the gateway
+// was told are cancelled.
+func (g *gateway) cancelled() (calls, cancels []int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]int64(nil), g.ids...), append([]int64(nil), g.cancels...)
+}
+
 func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 	var msg struct {
 		ID     *int64 `json:"id"`
@@ -74,6 +86,7 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 			Cursor    string          `json:"cursor"`
+			RequestID *int64          `json:"requestId"`
 		} `json:"params"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
@@ -114,6 +127,15 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 		answer(`{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"gateway","version":"test"}}`, "")
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
+	case "notifications/cancelled":
+		if msg.ID != nil || msg.Params.RequestID == nil {
+			http.Error(w, "a cancel notice has no id of its own and names a request", http.StatusBadRequest)
+			return
+		}
+		g.mu.Lock()
+		g.cancels = append(g.cancels, *msg.Params.RequestID)
+		g.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
 	case "tools/list":
 		start := 0
 		if msg.Params.Cursor != "" {
@@ -133,6 +155,7 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 	case "tools/call":
 		g.mu.Lock()
 		g.calls = append(g.calls, msg.Params.Name+" "+string(msg.Params.Arguments))
+		g.ids = append(g.ids, *msg.ID)
 		g.mu.Unlock()
 		answer(g.call(r.Context(), msg.Params.Name, msg.Params.Arguments))
 	default:

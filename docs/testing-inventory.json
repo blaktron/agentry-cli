@@ -2244,6 +2244,18 @@
       "disposition": "retain",
       "files": [
         {
+          "path": "internal/harnesstest/calltimeout_test.go",
+          "tests": [
+            "TestACallThatNeverReturnsIsGivenUpAtItsLimit",
+            "TestACallInsideItsLimitIsNotCancelled",
+            "TestAStopDuringACallWithALimitSettlesItOnce"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/harness_test.go",
           "tests": [
             "TestOneRunEndToEnd",
@@ -4636,7 +4648,8 @@
             "TestAgentryHarnessLongRunEvents",
             "TestAgentryHarnessFramesTheRunnersCommands",
             "TestAgentryHarnessLongRunSettings",
-            "TestAgentryHarnessProviderGoldens"
+            "TestAgentryHarnessProviderGoldens",
+            "TestTheHarnesssCallLimitIsPastEveryToolsOwn"
           ],
           "fuzz": [],
           "benchmarks": [],
