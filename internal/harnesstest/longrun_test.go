@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1560,6 +1561,16 @@ func TestAFailureThatMayPassIsSentAgain(t *testing.T) {
 	})
 	t.Run("not when the server asks for a longer wait than the policy allows", func(t *testing.T) {
 		model := scriptedmodel.New(t, scriptedmodel.RateLimited(90*time.Second))
+		code, events, _ := run(t, model, g, runOpts{configEdit: retry(2, 0, 5, 0)})
+		if e := last(t, events, proto.TypeError); code != harness.ExitFailed || e.Class != proto.ClassRateLimit || e.RetryAfterSeconds != 90 || len(model.Requests()) != 1 {
+			t.Errorf("exit %d, error %+v", code, e)
+		}
+	})
+	t.Run("nor when it asks for one as a date", func(t *testing.T) {
+		sent := time.Date(2026, time.December, 7, 10, 0, 0, 0, time.UTC)
+		model := scriptedmodel.New(t, scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").
+			WithHeader("Date", sent.Format(http.TimeFormat)).
+			WithHeader("Retry-After", sent.Add(90*time.Second).Format(http.TimeFormat)))
 		code, events, _ := run(t, model, g, runOpts{configEdit: retry(2, 0, 5, 0)})
 		if e := last(t, events, proto.TypeError); code != harness.ExitFailed || e.Class != proto.ClassRateLimit || e.RetryAfterSeconds != 90 || len(model.Requests()) != 1 {
 			t.Errorf("exit %d, error %+v", code, e)

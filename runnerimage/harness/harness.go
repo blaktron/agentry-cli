@@ -99,6 +99,12 @@ type Harness struct {
 	OnTurnEnd func()
 	// Now is the clock; time.Now unless a test sets another.
 	Now func() time.Time
+	// Rand is the source of chance, from 0 up to 1, that spreads the waits
+	// between retries; the standard one unless a test sets another.
+	Rand func() float64
+	// pause lets a wait between retries pass; a timer unless a test sets
+	// another.
+	pause func(context.Context, time.Duration) error
 
 	// bytesPerToken is what the counted requests have run at, zero before
 	// the first. learnedWindow is the model's window as a server's refusal
@@ -1106,7 +1112,7 @@ func (h *Harness) endModelError(err error) (string, error) {
 	}
 	h.emit(proto.Event{
 		Type: proto.TypeError, Class: string(me.Class), Status: me.Status, Text: me.Message,
-		RetryAfterSeconds: int(me.RetryAfter.Seconds()),
+		RetryAfterSeconds: wholeSeconds(me.RetryAfter),
 	})
 	return h.end(proto.EndError, ""), err
 }

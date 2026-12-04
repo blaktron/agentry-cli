@@ -51,8 +51,7 @@ var replays = []replay{
 	{name: "a reply cut at its output limit", play: cutReplies},
 	{name: "a stream that holds what no API sends", play: garbledStreams},
 	{name: "a tool call that never returns", play: hungCall},
-	{name: "a wait the server asks for as a date", play: retryAfterADate,
-		defect: "Retry-After given as a date is not read, and the request is sent again at once"},
+	{name: "a wait the server asks for as a date", play: retryAfterADate},
 }
 
 func TestReplays(t *testing.T) {
@@ -491,19 +490,22 @@ func hungCall(t *testing.T) []string {
 	return wrong
 }
 
-// retryAfterADate is a rate limit whose Retry-After names a moment three
-// seconds on, as an HTTP date, where the harness's own wait would be none.
+// retryAfterADate is a rate limit whose Retry-After names, as an HTTP date,
+// the moment one second after the answer's own date, where the harness's
+// own wait would be none.
 func retryAfterADate(t *testing.T) []string {
 	return onEachAPI(t, retry(1, 0, 10, 0), func() []scriptedmodel.Step {
-		at := time.Now().Add(3 * time.Second).UTC().Format(http.TimeFormat)
+		sent := time.Date(2026, time.December, 7, 10, 0, 0, 0, time.UTC)
 		return []scriptedmodel.Step{
-			scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").WithHeader("Retry-After", at),
+			scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").
+				WithHeader("Date", sent.Format(http.TimeFormat)).
+				WithHeader("Retry-After", sent.Add(time.Second).Format(http.TimeFormat)),
 			scriptedmodel.Text("Here."),
 		}
 	}, func(o outcome, wrong func(string, ...any)) {
 		w := warnings(o.events, proto.WarnRetry)
 		o.played(o.code == harness.ExitAnswered && len(o.model.Requests()) == 2 && len(w) == 1, "the request was to be sent again once and answered")
-		if w[0].RetryAfterSeconds < 1 {
+		if w[0].RetryAfterSeconds != 1 || w[0].WaitMs != 1000 {
 			wrong("the wait the server asked for was not read: %s", w[0].Text)
 		}
 	})

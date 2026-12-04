@@ -12129,6 +12129,20 @@
           ]
         },
         {
+          "path": "runnerimage/harness/llm/retryafter_test.go",
+          "tests": [
+            "TestTheWaitAServerAsksForIsReadInBothItsForms",
+            "TestAWaitTooLongToHoldIsStillAWait",
+            "TestADateIsMeasuredFromTheClockWhenTheAnswerHasNone"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
           "path": "runnerimage/harness/llm/usage_test.go",
           "tests": [
             "TestACacheCountIsReportedOnlyWhenTheServerGaveOne"
@@ -12203,6 +12217,21 @@
             "TestACompactionKeepsWhatTheModelHasNotAnswered",
             "TestASummaryRequestIsMadeSmallerLevelByLevel",
             "TestWhatStandsForACutOffReplyNeverRepeatsIt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/retrywait_test.go",
+          "tests": [
+            "TestTheComputedWaitIsBetweenHalfOfItAndTheWhole",
+            "TestAChanceOutsideItsRangeIsTakenAsTheNearestEnd",
+            "TestAWaitEndsWhenTheTurnDoes",
+            "TestARetrysWarningCarriesTheWaitThatWasMade",
+            "TestAWaitTheServerAsksForIsMadeWhole",
+            "TestAWaitLongerThanThePolicysLongestEndsTheRetries"
           ],
           "fuzz": [],
           "benchmarks": [],

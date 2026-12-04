@@ -8,9 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // GeminiBaseURL is the Gemini API's own address.
@@ -208,11 +206,7 @@ func (g *Gemini) Stream(ctx context.Context, req Request, onDelta func(Delta)) (
 	if res.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 		e := geminiFailure(res.StatusCode, raw)
-		if s := res.Header.Get("Retry-After"); s != "" {
-			if secs, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && secs >= 0 {
-				e.RetryAfter = time.Duration(secs) * time.Second
-			}
-		}
+		e.RetryAfter = retryAfter(res.Header)
 		return nil, e
 	}
 	return g.read(ctx, res.Body, onDelta)

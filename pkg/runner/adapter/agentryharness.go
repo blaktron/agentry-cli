@@ -89,8 +89,9 @@ const (
 	// the wait for a tool that has none, or that hangs.
 	agentryHarnessCallTimeout = 35 * 60
 	// A failed model request is sent again agentryHarnessRetries times,
-	// after 2, 4 and 8 seconds, or after the wait the server asks for when
-	// that is no longer than agentryHarnessRetryMax seconds.
+	// after at most 2, 4 and 8 seconds and at least half of each, or after
+	// the wait the server asks for when that is no longer than
+	// agentryHarnessRetryMax seconds.
 	agentryHarnessRetries   = 3
 	agentryHarnessRetryBase = 2
 	agentryHarnessRetryMax  = 60
