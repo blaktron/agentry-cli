@@ -282,7 +282,7 @@ func (failWriter) Write([]byte) (int, error) { return 0, errors.New("pipe closed
 func TestWriteMsgFailuresAreLoggedNotFatal(t *testing.T) {
 	t.Run("write failure", func(t *testing.T) {
 		var logs strings.Builder
-		s := &server{out: failWriter{}, logw: &logs, tools: map[string]toolDef{}}
+		s := &server{serverState: &serverState{out: failWriter{}, logw: &logs, tools: map[string]toolDef{}}, callState: &callState{}}
 		s.writeResult(json.RawMessage("1"), map[string]any{})
 		if !strings.Contains(logs.String(), "write response") {
 			t.Errorf("logs = %q", logs.String())
@@ -290,7 +290,7 @@ func TestWriteMsgFailuresAreLoggedNotFatal(t *testing.T) {
 	})
 	t.Run("unmarshalable result", func(t *testing.T) {
 		var logs strings.Builder
-		s := &server{out: io.Discard, logw: &logs, tools: map[string]toolDef{}}
+		s := &server{serverState: &serverState{out: io.Discard, logw: &logs, tools: map[string]toolDef{}}, callState: &callState{}}
 		s.writeMsg(rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("1"), Result: make(chan int)})
 		if !strings.Contains(logs.String(), "marshal response") {
 			t.Errorf("logs = %q", logs.String())
@@ -378,11 +378,11 @@ func TestAReportNeverHoldsARunSecret(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s not granted", tool)
 		}
-		got, isErr := d.call(rawArgs(t, map[string]any{"path": "found.md", "content": "found " + value + " in Dockerfile:2"}))
+		got, isErr := d.call(s, rawArgs(t, map[string]any{"path": "found.md", "content": "found " + value + " in Dockerfile:2"}))
 		if !isErr || !strings.Contains(got, env) || strings.Contains(got, value) {
 			t.Errorf("%s with a run secret's value = (%q, %v)", tool, got, isErr)
 		}
-		got, isErr = d.call(rawArgs(t, map[string]any{"path": "found.md", "content": "a token at Dockerfile:2"}))
+		got, isErr = d.call(s, rawArgs(t, map[string]any{"path": "found.md", "content": "a token at Dockerfile:2"}))
 		if isErr {
 			t.Errorf("%s without one = (%q, %v)", tool, got, isErr)
 		}

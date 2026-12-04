@@ -473,8 +473,8 @@ func TestServeLoopFailureLines(t *testing.T) {
 func TestToolPanicIsOneErroredCall(t *testing.T) {
 	var out strings.Builder
 	var logs strings.Builder
-	s := &server{spec: baseSpec(t), out: &out, logw: &logs, tools: map[string]toolDef{}, shims: map[string]string{}}
-	s.tools["boom"] = toolDef{name: "boom", call: func(json.RawMessage) (string, bool) { panic("kaboom") }}
+	s := &server{serverState: &serverState{spec: baseSpec(t), out: &out, logw: &logs, tools: map[string]toolDef{}, shims: map[string]string{}}, callState: &callState{}}
+	s.tools["boom"] = toolDef{name: "boom", call: func(*server, json.RawMessage) (string, bool) { panic("kaboom") }}
 	s.order = append(s.order, "boom")
 
 	s.handleLine([]byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"boom","arguments":{}}}`))

@@ -4,11 +4,12 @@
 // Only the method subset a one-shot tool server needs is implemented:
 // initialize, the initialized notification, ping, tools/list, tools/call.
 //
-// Requests are handled serially on the read goroutine: a one-shot agent's
-// tool calls arrive one at a time anyway, and serial handling is what
-// lets the path checks in paths.go ignore check-to-use races. Response
-// writes still take a mutex so future parallelism cannot interleave two
-// half-written lines.
+// Every message but a tools/call is answered on the read goroutine. A
+// tools/call is admitted in the order it arrived and answered on a
+// goroutine of its own: calls of the tools that only read (overlap.go) run
+// side by side, at most maxSharedCalls at once, and a call of any other
+// tool runs alone, so no path is checked while a call that can change the
+// tree runs. Responses take a mutex so two calls' lines never interleave.
 
 package toolsrv
 
@@ -75,10 +76,41 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-// server is one configured tool server: the granted tool table plus the
-// exec shim state, built once so tools/list and tools/call cannot drift
-// from each other mid-run.
+// server is one configured tool server as one call of a tool sees it: what
+// the server keeps for the whole run, which every call shares, and what the
+// call being answered sets for its own answer. Calls run side by side
+// (calls.go), each with a callState of its own.
 type server struct {
+	*serverState
+	*callState
+}
+
+// callState is what a tool sets, while it answers one call, for the
+// server to shape that call's answer and its line in the calls ledger.
+type callState struct {
+	// callStubbed says the call was answered with its re-read stub.
+	callStubbed bool
+	// callNote is a notice the tool asked to have appended to its answer
+	// (repeat.go); a repeat's own notice comes before it.
+	callNote string
+	// callFault says the call failed on the run's own machinery (calls.go):
+	// set by failed, read and cleared by recordCall.
+	callFault bool
+	// callPersonsInput says the call's answer is the person's own input,
+	// served unchanged as a person's-input tool's is: set by grep for a
+	// search of the inputs (search.go).
+	callPersonsInput bool
+	// callImage, when a tool sets it, is an image the call's answer carries
+	// beside its text, of callImageType (image/png when empty).
+	callImage     []byte
+	callImageType string
+}
+
+// serverState is the tool server's state for the run: the granted tool
+// table plus the exec shim state, built once so tools/list and tools/call
+// cannot drift from each other mid-run, and what the tools keep from one
+// call to the next.
+type serverState struct {
 	spec *Spec
 	// workOwner owns the workspace and HOME, and what the server writes
 	// there, where file ownership holds a command's writes in Landlock's
@@ -106,32 +138,21 @@ type server struct {
 	// (review.go); a test may set it first.
 	reviewOnce  sync.Once
 	reviewState *reviewState
-	// reads is the current turn's re-read log (reread.go), and callStubbed
-	// says the call being handled was answered with its stub.
-	reads       rereadLog
-	callStubbed bool
+	// reads is the current turn's re-read log (reread.go).
+	reads rereadLog
 	// repeats is the run's tally of repeated calls and failures
 	// (repeat.go).
 	repeats repeatLog
-	// callNote is a notice the tool in flight asked to have appended to
-	// its answer (repeat.go); a repeat's own notice comes before it.
-	callNote string
-	// callFault says the call being handled failed on the run's own
-	// machinery (calls.go): set by failed, read and cleared by recordCall.
-	callFault bool
-	// callPersonsInput says the answer of the call being handled is the
-	// person's own input, served unchanged as a person's-input tool's is:
-	// set by grep for a search of the inputs (search.go), cleared before
-	// every call.
-	callPersonsInput bool
 	// search and rgBin are grep and glob's ripgrep and how it is held
 	// (search.go), set when they are granted, and by a test;
 	// searchTimeout is how long one call of grep, glob or search_inputs
 	// may take: SearchTimeout, which a test shortens.
 	search searchConfinement
 	rgBin  string
-	// rgTypes is ripgrep's file types and the names each is, once asked.
+	// rgTypes is ripgrep's file types and the names each is, once asked,
+	// under rgTypesMu.
 	rgTypes       map[string][]string
+	rgTypesMu     sync.Mutex
 	searchTimeout time.Duration
 	// fsCalls are the calls the search tools check their inputs with
 	// (paths.go), osResolverCalls but in a test.
@@ -157,10 +178,6 @@ type server struct {
 	docLogo                                reportdesign.Logo
 	docCoverImage                          reportdesign.Image
 	docCoverPictures                       []reportdesign.Image
-	// callImage, when a tool sets it, is an image the call's answer carries
-	// beside its text, of callImageType (image/png when empty).
-	callImage     []byte
-	callImageType string
 	// fetchSeq numbers the bodies fetch saves in the scratch folder
 	// unasked, and partSeq the files a saveTo is written to before it is
 	// renamed into place.
@@ -172,6 +189,17 @@ type server struct {
 	// bg is the programs run_command started in the background
 	// (background.go).
 	bg background
+	// gate is held shared by a call of a tool that only reads and alone by
+	// any other call; shared bounds the calls holding it shared.
+	gate   sync.RWMutex
+	shared chan struct{}
+	// queue takes each tools/call, in the order it arrived, to the
+	// goroutine that admits it (Serve); nil when calls are answered on the
+	// caller's goroutine.
+	queue chan rpcRequest
+	// book guards what every call records: the re-read log, the repeat
+	// tally and the calls ledger.
+	book sync.Mutex
 	// afterCheck, when a test sets it, is called with the name of a root
 	// ("workspace", "scratch", "reports", "inputs" or "render") between
 	// the check of a name and its use: what a declared command could do to
@@ -191,13 +219,14 @@ func newServer(spec *Spec, out, logw io.Writer) (*server, error) {
 	if logw == nil {
 		logw = io.Discard
 	}
-	s := &server{
-		spec:  spec,
-		out:   out,
-		logw:  logw,
-		tools: map[string]toolDef{},
-		shims: map[string]string{},
-	}
+	s := &server{serverState: &serverState{
+		spec:   spec,
+		out:    out,
+		logw:   logw,
+		tools:  map[string]toolDef{},
+		shims:  map[string]string{},
+		shared: make(chan struct{}, maxSharedCalls),
+	}, callState: &callState{}}
 	if len(spec.Exec.Commands) > 0 || spec.Exec.Any {
 		s.confine = newConfinement(spec)
 		_, _ = fmt.Fprintln(logw, "agentry-runner tools: run_command: "+s.confine.describe())
@@ -254,6 +283,13 @@ func Serve(in io.Reader, out io.Writer, logw io.Writer, spec *Spec) error {
 	s.startCalls()
 	// A program left running in the background ends with the server.
 	defer s.stopAllBackground()
+	return s.serve(in)
+}
+
+// serve reads messages from in until it closes and answers them; every call
+// admitted is answered before it returns.
+func (s *server) serve(in io.Reader) error {
+	defer s.admitCalls()()
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 64*1024), maxLineBytes)
 	for sc.Scan() {
@@ -267,6 +303,55 @@ func Serve(in io.Reader, out io.Writer, logw io.Writer, spec *Spec) error {
 		return fmt.Errorf("read mcp stream: %w", err)
 	}
 	return nil
+}
+
+// maxSharedCalls is the most calls of tools that only read answered at
+// once: a search may hold its whole memory limit.
+const maxSharedCalls = 8
+
+// maxQueuedCalls is the most calls read and not yet admitted; past it the
+// read loop waits.
+const maxQueuedCalls = 256
+
+// admitCalls starts admitting the calls handleLine queues, in the order
+// they arrived, each answered on a goroutine of its own once it holds the
+// gate. The function it returns ends the queue and waits until every call
+// admitted has been answered.
+func (s *server) admitCalls() (drain func()) {
+	s.queue = make(chan rpcRequest, maxQueuedCalls)
+	var answering sync.WaitGroup
+	admitted := make(chan struct{})
+	go func() {
+		defer close(admitted)
+		for req := range s.queue {
+			if answer := s.takeCall(req); answer != nil {
+				answering.Go(answer)
+			}
+		}
+	}()
+	return func() {
+		close(s.queue)
+		<-admitted
+		answering.Wait()
+	}
+}
+
+// hold waits until a call of tool may run and returns what lets the next
+// call in. A tool that only reads holds the gate shared, beside other such
+// calls but never beside a call of another tool, which holds it alone. The
+// gate is taken in the order calls are admitted, and a call waiting to
+// hold it alone keeps every later call waiting behind it.
+func (s *server) hold(tool string) (release func()) {
+	if !overlapping[tool] {
+		s.gate.Lock()
+		return s.gate.Unlock
+	}
+	s.shared <- struct{}{}
+	s.gate.RLock()
+	return func() {
+		s.gate.RUnlock()
+		<-s.shared
+	}
 }
 
 // validatePorts refuses published ports but under Any, and ports that are
@@ -410,6 +495,10 @@ func (s *server) handleLine(line []byte) {
 	case "tools/list":
 		s.writeResult(req.ID, s.toolsListResult())
 	case "tools/call":
+		if s.queue != nil {
+			s.queue <- req
+			return
+		}
 		s.handleToolsCall(req)
 	default:
 		s.writeError(req.ID, codeMethodNotFound, "method not found: "+req.Method)
@@ -449,14 +538,24 @@ func (s *server) toolsListResult() map[string]any {
 	return map[string]any{"tools": tools}
 }
 
+// handleToolsCall answers one tools/call on the caller's goroutine.
 func (s *server) handleToolsCall(req rpcRequest) {
+	if answer := s.takeCall(req); answer != nil {
+		answer()
+	}
+}
+
+// takeCall reads a tools/call and waits until it may run (hold). It answers
+// a call that names no tool of the server at once and returns nil;
+// otherwise it returns what answers the call and lets the next one in.
+func (s *server) takeCall(req rpcRequest) (answer func()) {
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
 		s.writeError(req.ID, codeInvalidParams, "tools/call params must include a tool name")
-		return
+		return nil
 	}
 	d, ok := s.tools[p.Name]
 	if !ok {
@@ -464,20 +563,29 @@ func (s *server) handleToolsCall(req rpcRequest) {
 		// nonexistent one, on purpose: refusal would confirm the tool
 		// exists behind the grant.
 		s.writeError(req.ID, codeInvalidParams, "unknown tool: "+p.Name)
-		return
+		return nil
 	}
+	release := s.hold(d.name)
+	return func() {
+		defer release()
+		c := &server{serverState: s.serverState, callState: &callState{}}
+		c.answerCall(req.ID, d, p.Arguments)
+	}
+}
+
+// answerCall runs one granted tool as the call c and writes its answer.
+func (c *server) answerCall(id json.RawMessage, d toolDef, args json.RawMessage) {
 	// A panicking tool must cost one errored call, not the server — the
 	// gateway treats a dead server as a dead run (exit 13).
 	defer func() {
 		if r := recover(); r != nil {
-			s.logf("tool %s panicked: %v", p.Name, r)
-			s.recordCall(p.Name, false)
-			s.writeError(req.ID, codeInternal, fmt.Sprintf("tool %s failed internally", p.Name))
+			c.logf("tool %s panicked: %v", d.name, r)
+			c.recordCall(d.name, false)
+			c.writeError(id, codeInternal, fmt.Sprintf("tool %s failed internally", d.name))
 		}
 	}()
-	s.callPersonsInput = false
-	s.callImage, s.callImageType = nil, ""
-	text, isErr := s.callTool(d, p.Arguments)
+	s := c
+	text, isErr := s.callTool(d, args)
 	content := map[string]any{"type": "text", "text": text}
 	if (d.personsInput || s.callPersonsInput) && !isErr && !s.callStubbed {
 		content = inputResult(text)
@@ -488,7 +596,7 @@ func (s *server) handleToolsCall(req rpcRequest) {
 	if s.callImage != nil && !isErr {
 		items = append(items, imageResult(s.callImage, s.callImageType))
 	}
-	s.writeResult(req.ID, map[string]any{
+	s.writeResult(id, map[string]any{
 		"content": items,
 		"isError": isErr,
 	})
@@ -501,11 +609,15 @@ func (s *server) handleToolsCall(req rpcRequest) {
 // one in a file another tool reads.
 func (s *server) callTool(d toolDef, args json.RawMessage) (string, bool) {
 	s.callFault, s.callStubbed, s.callNote = false, false, ""
-	text, isErr := d.call(args)
+	text, isErr := d.call(s, args)
 	s.recordCall(d.name, !isErr)
 	text = s.spec.Limits.budget().fitResult(d.name, s.scrubStoredSecrets(text))
+	s.book.Lock()
+	defer s.book.Unlock()
 	// The tally reads the tool's own answer, before a stub replaces it; the
-	// notice goes after whatever the call answers.
+	// notice goes after whatever the call answers. Of two calls that read
+	// the same page side by side, the one that gets here first is answered
+	// with the page and the other with the stub.
 	notice := s.noteRepeat(d.name, args, text, isErr)
 	if notice == "" && !isErr {
 		notice = s.callNote
@@ -561,10 +673,9 @@ func (s *server) writeError(id json.RawMessage, code int, msg string) {
 	s.writeMsg(rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: msg}})
 }
 
-// writeMsg emits one response as one line. The mutex is insurance for a
-// future that handles calls concurrently: two interleaved half-lines
-// would corrupt the whole stream, so the invariant is enforced where the
-// bytes leave, not where the calls are scheduled.
+// writeMsg emits one response as one line. Calls are answered side by
+// side, and two interleaved half-lines would corrupt the whole stream, so
+// the mutex is taken where the bytes leave.
 func (s *server) writeMsg(resp rpcResponse) {
 	b, err := json.Marshal(resp)
 	if err != nil {

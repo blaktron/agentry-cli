@@ -13858,6 +13858,23 @@
           ]
         },
         {
+          "path": "runnerimage/toolsrv/sidebyside_test.go",
+          "tests": [
+            "TestReadsSentTogetherAreAnsweredSideBySide",
+            "TestAtMostEightReadsRunAtOnce",
+            "TestNoNameIsCheckedWhileAWriteRuns",
+            "TestWhatCallsRecordHoldsWhenTheyRunTogether",
+            "TestTwoReadsOfAnInputAtOnceScanItOnce"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
           "path": "runnerimage/toolsrv/skills_test.go",
           "tests": [
             "TestSkillReadFollowsItsGrant",

@@ -19,6 +19,22 @@ func callsSpec(t *testing.T) *Spec {
 	return spec
 }
 
+// sameEntries says got holds the entries want, in any order.
+func sameEntries(got []CallEntry, want ...CallEntry) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	left := slices.Clone(got)
+	for _, w := range want {
+		i := slices.Index(left, w)
+		if i < 0 {
+			return false
+		}
+		left = slices.Delete(left, i, i+1)
+	}
+	return true
+}
+
 func readCalls(t *testing.T, file string) []CallEntry {
 	t.Helper()
 	b, err := os.ReadFile(file)
@@ -83,9 +99,9 @@ func TestTheLedgerRecordsEachCallsOutcome(t *testing.T) {
 	}
 	got := readCalls(t, spec.Calls.Ledger)
 	// A name that is not there is the agent's mistake, never a fault.
+	// The two reads run side by side, so either may be recorded first.
 	if len(got) != 5 || !got[0].Start ||
-		got[1] != (CallEntry{Tool: ToolReadInput, OK: true}) ||
-		got[2] != (CallEntry{Tool: ToolReadInput}) ||
+		!sameEntries(got[1:3], CallEntry{Tool: ToolReadInput, OK: true}, CallEntry{Tool: ToolReadInput}) ||
 		got[3] != (CallEntry{Tool: ToolWriteReport, OK: true}) {
 		t.Fatalf("ledger %+v", got)
 	}
@@ -165,7 +181,7 @@ func TestAnUnreadableChannelIsRecordedAsAFault(t *testing.T) {
 		callLine(2, ToolReadInput, map[string]any{"path": "missing.txt"}),
 	)
 	got := readCalls(t, spec.Calls.Ledger)
-	if len(got) != 3 || got[1] != (CallEntry{Tool: ToolReadInput, Fault: true}) || got[2] != (CallEntry{Tool: ToolReadInput}) {
+	if len(got) != 3 || !sameEntries(got[1:], CallEntry{Tool: ToolReadInput, Fault: true}, CallEntry{Tool: ToolReadInput}) {
 		t.Fatalf("ledger %+v", got)
 	}
 }

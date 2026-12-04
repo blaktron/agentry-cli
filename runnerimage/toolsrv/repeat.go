@@ -79,6 +79,8 @@ func (s *server) noteFileSearch(f searchedFile) {
 	if reads > fileSearchReads {
 		return
 	}
+	s.book.Lock()
+	defer s.book.Unlock()
 	if s.repeats.searches == nil {
 		s.repeats.searches = map[string]int{}
 	}
@@ -99,6 +101,8 @@ func (s *server) noteFileSearch(f searchedFile) {
 // noteFileRead starts the tally of a file's searches again: the model has
 // the file's text.
 func (s *server) noteFileRead(tool, rel string) {
+	s.book.Lock()
+	defer s.book.Unlock()
 	delete(s.repeats.searches, tool+"\x00"+rel)
 }
 
