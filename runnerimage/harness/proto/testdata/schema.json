@@ -2,6 +2,7 @@
   "command": {
     "callId": "string, optional",
     "conversation": "string, optional",
+    "noCalls": "bool, optional",
     "text": "string, optional",
     "type": "string"
   },

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/blaktron/agentry-cli/runnerimage/harness/llm"
@@ -48,7 +49,10 @@ type Env func(name string) string
 // Stdin carries the runner's commands, one JSON object a line: first the
 // prompt, then an accept or a continue for each turn_ending event the
 // harness writes. A stdin that ends is an accept: with no one to ask, a turn
-// ends on the model's answer.
+// ends on the model's answer. A steer may come at any time, and an
+// interrupt stops the turn under way; after a turn it stopped, the runner
+// may send one more prompt, which with noCalls is its last ask, answered in
+// words only.
 //
 // A conversation that already exists is carried on: the prompt is added to
 // what was recorded.
@@ -86,28 +90,38 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		say(stderr, "harness: the prompt is empty")
 		return ExitUsage
 	}
-	h.Gate = func() func(context.Context) (string, error) {
-		return func(ctx context.Context) (string, error) {
-			cmd, err := cmds.next(ctx)
-			switch {
-			case errors.Is(err, io.EOF):
-				return "", nil
-			case err != nil:
-				return "", err
-			case cmd.Type == proto.CmdContinue && strings.TrimSpace(cmd.Text) != "":
-				return cmd.Text, nil
-			case cmd.Type == proto.CmdAccept || cmd.Type == proto.CmdContinue:
-				return "", nil
-			}
-			return "", fmt.Errorf("the runner answered a turn's ending with the command %q", cmd.Type)
-		}
-	}
+	r := newRouter(h)
+	h.Gate = r.gate
+	turn, stop := r.newTurn(ctx)
+	go r.route(ctx, cmds)
 
 	if err := h.Start(ctx, *conversation); err != nil {
+		stop(nil)
 		say(stderr, "harness:", err)
 		return ExitFailed
 	}
-	reason, err := h.Prompt(ctx, task)
+	reason, err := h.Prompt(turn, task)
+	stop(nil)
+	// A turn the runner stopped may be followed by its last ask.
+	for err == nil && reason == proto.EndInterrupted {
+		var next proto.Command
+		var ok bool
+		select {
+		case <-ctx.Done():
+			return ExitFailed
+		case next, ok = <-r.prompts:
+		}
+		if !ok {
+			break
+		}
+		turn, stop = r.newTurn(ctx)
+		if next.NoCalls {
+			reason, err = h.Finish(turn, next.Text)
+		} else {
+			reason, err = h.Prompt(turn, next.Text)
+		}
+		stop(nil)
+	}
 	if err != nil {
 		say(stderr, "harness:", err)
 		return ExitFailed
@@ -116,6 +130,115 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return ExitIncomplete
 	}
 	return ExitAnswered
+}
+
+// router reads the runner's commands while the one-shot mode's turns run,
+// and hands each where it belongs: a steer to the harness, an interrupt to
+// the turn under way, an answer to a turn's ending to the turn that waits
+// for one, a prompt to the loop that runs the next turn.
+type router struct {
+	h *Harness
+	// endings carries the answers to turn_ending events, and a failure to
+	// read a command, which the waiting turn ends on. It is closed when
+	// stdin ends.
+	endings chan commandOrError
+	// prompts carries the prompts after the first. It is closed when stdin
+	// ends.
+	prompts chan proto.Command
+
+	mu   sync.Mutex
+	stop context.CancelCauseFunc
+}
+
+func newRouter(h *Harness) *router {
+	return &router{h: h, endings: make(chan commandOrError, 16), prompts: make(chan proto.Command, 1)}
+}
+
+// newTurn is the context of the next turn, which an interrupt stops.
+func (r *router) newTurn(ctx context.Context) (context.Context, context.CancelCauseFunc) {
+	turn, stop := context.WithCancelCause(ctx)
+	r.mu.Lock()
+	r.stop = stop
+	r.mu.Unlock()
+	return turn, stop
+}
+
+func (r *router) route(ctx context.Context, cmds *commands) {
+	defer close(r.prompts)
+	defer close(r.endings)
+	// stopped says the runner has stopped a turn and not yet sent the
+	// prompt that follows it: a prompt is taken only then.
+	stopped := false
+	for {
+		cmd, err := cmds.next(ctx)
+		switch {
+		case errors.Is(err, io.EOF):
+			return
+		case err != nil:
+			r.ending(commandOrError{err: err})
+			return
+		}
+		switch cmd.Type {
+		case proto.CmdSteer:
+			r.h.Steer(cmd.Text)
+		case proto.CmdInterrupt:
+			stopped = true
+			r.mu.Lock()
+			r.stop(ErrStopped)
+			r.mu.Unlock()
+		case proto.CmdAccept, proto.CmdContinue:
+			r.ending(commandOrError{cmd: cmd})
+		case proto.CmdPrompt:
+			switch {
+			case !stopped:
+				r.ending(commandOrError{err: errors.New("the runner sent a prompt to a turn it had not stopped")})
+				return
+			case strings.TrimSpace(cmd.Text) == "":
+				r.ending(commandOrError{err: errors.New("the runner sent an empty prompt")})
+				return
+			}
+			stopped = false
+			select {
+			case r.prompts <- cmd:
+			default:
+				r.ending(commandOrError{err: errors.New("the runner sent a prompt while another was waiting")})
+				return
+			}
+		default:
+			r.ending(commandOrError{err: fmt.Errorf("the runner sent the command %q, which a one-shot run does not take", cmd.Type)})
+			return
+		}
+	}
+}
+
+// ending queues an answer for the turn that waits on one. Answers beyond
+// what a run can wait on are dropped.
+func (r *router) ending(c commandOrError) {
+	select {
+	case r.endings <- c:
+	default:
+	}
+}
+
+// gate is the harness's Gate: the turn waits for the runner's accept or
+// continue. A stdin that has ended is an accept.
+func (r *router) gate() func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case l, ok := <-r.endings:
+			switch {
+			case !ok:
+				return "", nil
+			case l.err != nil:
+				return "", l.err
+			case l.cmd.Type == proto.CmdContinue && strings.TrimSpace(l.cmd.Text) != "":
+				return l.cmd.Text, nil
+			}
+			return "", nil
+		}
+	}
 }
 
 // build reads the configuration at path and makes the harness it describes,

@@ -51,6 +51,24 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 // serve starts the harness's session mode on the session folder dir.
 func serve(t *testing.T, model *scriptedmodel.Server, g *gateway, dir string, configEdit func(map[string]any)) *session {
 	t.Helper()
+	return start(t, model, g, dir, configEdit, func(path string, in io.Reader, out, errw io.Writer, env harness.Env) int {
+		return harness.Serve(context.Background(), []string{"--config", path}, in, out, errw, env)
+	})
+}
+
+// oneShot starts the harness's one-shot mode on the conversation id in the
+// session folder dir. Its first command is the prompt.
+func oneShot(t *testing.T, model *scriptedmodel.Server, g *gateway, dir, id string, configEdit func(map[string]any)) *session {
+	t.Helper()
+	return start(t, model, g, dir, configEdit, func(path string, in io.Reader, out, errw io.Writer, env harness.Env) int {
+		return harness.Run(context.Background(), []string{"--config", path, "--conversation", id}, in, out, errw, env)
+	})
+}
+
+// start runs one of the harness's modes with a scripted model and a fake
+// gateway, its stdin a pipe the test writes the runner's commands to.
+func start(t *testing.T, model *scriptedmodel.Server, g *gateway, dir string, configEdit func(map[string]any), mode func(path string, in io.Reader, out, errw io.Writer, env harness.Env) int) *session {
+	t.Helper()
 	cfg := map[string]any{
 		"version": proto.Version,
 		"model": map[string]any{
@@ -79,7 +97,7 @@ func serve(t *testing.T, model *scriptedmodel.Server, g *gateway, dir string, co
 	outR, outW := io.Pipe()
 	s := &session{t: t, stdin: inW, events: make(chan proto.Event, 1024), exit: make(chan int, 1)}
 	go func() {
-		code := harness.Serve(context.Background(), []string{"--config", path}, inR, outW, lockedWriter{&s.mu, &s.stderr}, env)
+		code := mode(path, inR, outW, lockedWriter{&s.mu, &s.stderr}, env)
 		_ = outW.Close()
 		s.exit <- code
 	}()

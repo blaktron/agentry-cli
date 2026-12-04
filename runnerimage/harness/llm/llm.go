@@ -85,6 +85,9 @@ type Request struct {
 	Messages  []Message
 	Tools     []Tool
 	MaxTokens int
+	// NoCalls asks for an answer in words only: the tools stay declared,
+	// so the conversation's earlier calls still read, but none may be made.
+	NoCalls bool
 }
 
 // Finish is why a reply ended.

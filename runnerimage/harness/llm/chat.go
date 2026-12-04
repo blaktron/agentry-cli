@@ -148,6 +148,9 @@ func (c *Chat) body(req Request) ([]byte, error) {
 		if _, named := extra[parallelToolCalls]; !named {
 			out[parallelToolCalls] = true
 		}
+		if req.NoCalls {
+			out["tool_choice"] = "none"
+		}
 	}
 	// A null in the extra body leaves the member out.
 	if v, named := extra[parallelToolCalls]; named && bytes.Equal(bytes.TrimSpace(v), []byte("null")) {

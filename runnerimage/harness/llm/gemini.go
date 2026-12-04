@@ -66,6 +66,11 @@ type (
 	gTools struct {
 		FunctionDeclarations []gDecl `json:"functionDeclarations"`
 	}
+	gToolConf struct {
+		FunctionCallingConfig struct {
+			Mode string `json:"mode"`
+		} `json:"functionCallingConfig"`
+	}
 	gConfig struct {
 		MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
 	}
@@ -73,6 +78,7 @@ type (
 		SystemInstruction *gContent  `json:"systemInstruction,omitempty"`
 		Contents          []gContent `json:"contents"`
 		Tools             []gTools   `json:"tools,omitempty"`
+		ToolConfig        *gToolConf `json:"toolConfig,omitempty"`
 		GenerationConfig  *gConfig   `json:"generationConfig,omitempty"`
 	}
 )
@@ -104,6 +110,10 @@ func (g *Gemini) body(req Request) ([]byte, error) {
 			decls = append(decls, gDecl{Name: t.Name, Description: t.Description, ParametersJSONSchema: schema})
 		}
 		out.Tools = []gTools{{FunctionDeclarations: decls}}
+		if req.NoCalls {
+			out.ToolConfig = &gToolConf{}
+			out.ToolConfig.FunctionCallingConfig.Mode = "NONE"
+		}
 	}
 	// ownID says, for each call the conversation holds, whether its id is
 	// the server's, so its result is sent with the id or without.

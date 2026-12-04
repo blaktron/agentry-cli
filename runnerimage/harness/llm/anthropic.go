@@ -83,7 +83,11 @@ type (
 		Stream    bool       `json:"stream"`
 		System    []aBlock   `json:"system,omitempty"`
 		Tools     []aTool    `json:"tools,omitempty"`
+		Choice    *aChoice   `json:"tool_choice,omitempty"`
 		Messages  []aMessage `json:"messages"`
+	}
+	aChoice struct {
+		Type string `json:"type"`
 	}
 )
 
@@ -110,6 +114,9 @@ func (a *Anthropic) body(req Request) ([]byte, error) {
 	}
 	if n := len(out.Tools); n > 0 {
 		out.Tools[n-1].CacheControl = ephemeral
+		if req.NoCalls {
+			out.Choice = &aChoice{Type: "none"}
+		}
 	}
 	for _, m := range req.Messages {
 		msg := aMessage{Role: string(m.Role)}
