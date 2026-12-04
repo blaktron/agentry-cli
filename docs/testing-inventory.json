@@ -2423,6 +2423,16 @@
           "dependencyHints": []
         },
         {
+          "path": "internal/harnesstest/stopcancel_test.go",
+          "tests": [
+            "TestAStopTellsTheGatewayEachCallInFlightIsCancelled"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/timing_test.go",
           "tests": [
             "TestARunRecordsWhenEachRequestAndEachCallHappened",
@@ -13167,6 +13177,30 @@
             "source/file contract",
             "explicit skip"
           ]
+        },
+        {
+          "path": "runnerimage/toolsrv/cancel_linux_test.go",
+          "tests": [
+            "TestACancelledCommandIsEndedWithWhatItStarted",
+            "TestACallCancelledBeforeItStartsIsNotRun"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/toolsrv/cancel_test.go",
+          "tests": [
+            "TestACancelNoticeFindsItsCallByID"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/toolsrv/checklist_test.go",

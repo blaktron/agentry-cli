@@ -543,7 +543,7 @@ func TestAnInputsSearchReachesTheAgentUnchanged(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		params, _ := json.Marshal(map[string]any{"name": ToolGrep, "arguments": args})
-		s.handleToolsCall(rpcRequest{JSONRPC: "2.0", ID: json.RawMessage(strconv.Itoa(id)), Method: "tools/call", Params: params})
+		s.handleToolsCall(queuedCall{req: rpcRequest{JSONRPC: "2.0", ID: json.RawMessage(strconv.Itoa(id)), Method: "tools/call", Params: params}})
 		var m map[string]any
 		if err := json.Unmarshal(out.Bytes(), &m); err != nil {
 			t.Fatalf("response %q: %v", out.String(), err)

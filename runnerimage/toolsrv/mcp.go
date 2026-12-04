@@ -16,6 +16,7 @@ package toolsrv
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -106,6 +107,9 @@ type callState struct {
 	// beside its text, of callImageType (image/png when empty).
 	callImage     []byte
 	callImageType string
+	// ctx is the context the call runs under, which a cancel notice for it
+	// ends (cancel.go); nil for a call answered outside the read loop.
+	ctx context.Context
 }
 
 // serverState is the tool server's state for the run: the granted tool
@@ -198,7 +202,10 @@ type serverState struct {
 	// queue takes each tools/call, in the order it arrived, to the
 	// goroutine that admits it (Serve); nil when calls are answered on the
 	// caller's goroutine.
-	queue chan rpcRequest
+	queue chan queuedCall
+	// open is every call read and not yet answered, by request id, for the
+	// cancel notices that name them (cancel.go).
+	open openCalls
 	// book guards what every call records: the re-read log, the repeat
 	// tally and the calls ledger.
 	book sync.Mutex
@@ -320,14 +327,14 @@ const maxQueuedCalls = 256
 // gate. The function it returns ends the queue and waits until every call
 // admitted has been answered.
 func (s *server) admitCalls() (drain func()) {
-	queue := make(chan rpcRequest, maxQueuedCalls)
+	queue := make(chan queuedCall, maxQueuedCalls)
 	s.queue = queue
 	var answering sync.WaitGroup
 	admitted := make(chan struct{})
 	go func() {
 		defer close(admitted)
-		for req := range queue {
-			if answer := s.takeCall(req); answer != nil {
+		for call := range queue {
+			if answer := s.takeCall(call); answer != nil {
 				answering.Go(answer)
 			}
 		}
@@ -483,10 +490,15 @@ func (s *server) handleLine(line []byte) {
 		return
 	}
 	if len(req.ID) == 0 {
-		// A notification never gets a response (JSON-RPC 2.0); it also
-		// never triggers side effects here — the known one is a no-op and
-		// an unknown one is not silently executed work.
-		if req.Method != "notifications/initialized" {
+		// A notification never gets a response (JSON-RPC 2.0). A cancel
+		// notice ends the call it names; any other notification triggers
+		// nothing here: the known one is a no-op and an unknown one is not
+		// silently executed work.
+		switch req.Method {
+		case "notifications/initialized":
+		case "notifications/cancelled":
+			s.cancelCall(req.Params)
+		default:
 			s.logf("ignoring notification %q", req.Method)
 		}
 		return
@@ -499,11 +511,12 @@ func (s *server) handleLine(line []byte) {
 	case "tools/list":
 		s.writeResult(req.ID, s.toolsListResult())
 	case "tools/call":
+		call := queuedCall{req: req, ctx: s.openCall(req.ID)}
 		if s.queue != nil {
-			s.queue <- req
+			s.queue <- call
 			return
 		}
-		s.handleToolsCall(req)
+		s.handleToolsCall(call)
 	default:
 		s.writeError(req.ID, codeMethodNotFound, "method not found: "+req.Method)
 	}
@@ -542,9 +555,16 @@ func (s *server) toolsListResult() map[string]any {
 	return map[string]any{"tools": tools}
 }
 
+// queuedCall is a tools/call read and not yet answered, with the context
+// its cancel notice ends.
+type queuedCall struct {
+	req rpcRequest
+	ctx context.Context
+}
+
 // handleToolsCall answers one tools/call on the caller's goroutine.
-func (s *server) handleToolsCall(req rpcRequest) {
-	if answer := s.takeCall(req); answer != nil {
+func (s *server) handleToolsCall(call queuedCall) {
+	if answer := s.takeCall(call); answer != nil {
 		answer()
 	}
 }
@@ -552,13 +572,15 @@ func (s *server) handleToolsCall(req rpcRequest) {
 // takeCall reads a tools/call and waits until it may run (hold). It answers
 // a call that names no tool of the server at once and returns nil;
 // otherwise it returns what answers the call and lets the next one in.
-func (s *server) takeCall(req rpcRequest) (answer func()) {
+func (s *server) takeCall(call queuedCall) (answer func()) {
+	req := call.req
 	var p struct {
 		Name      string          `json:"name"`
 		Arguments json.RawMessage `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &p); err != nil || p.Name == "" {
 		s.writeError(req.ID, codeInvalidParams, "tools/call params must include a tool name")
+		s.closeCall(req.ID)
 		return nil
 	}
 	d, ok := s.tools[p.Name]
@@ -567,12 +589,24 @@ func (s *server) takeCall(req rpcRequest) (answer func()) {
 		// nonexistent one, on purpose: refusal would confirm the tool
 		// exists behind the grant.
 		s.writeError(req.ID, codeInvalidParams, "unknown tool: "+p.Name)
+		s.closeCall(req.ID)
 		return nil
 	}
 	release := s.hold(d.name)
 	return func() {
 		defer release()
-		c := &server{serverState: s.serverState, callState: &callState{}}
+		defer s.closeCall(req.ID)
+		c := &server{serverState: s.serverState, callState: &callState{ctx: call.ctx}}
+		// A call cancelled while it waited for its turn is not run: the
+		// turn that asked for it is over. It is answered once it has its
+		// turn, which a stopped turn's running calls give up as they end.
+		if why := c.stoppedReason(); why != "" {
+			c.writeResult(req.ID, map[string]any{
+				"content": []map[string]any{{"type": "text", "text": d.name + ": not run: it was cancelled before it started (" + why + ")"}},
+				"isError": true,
+			})
+			return
+		}
 		c.answerCall(req.ID, d, p.Arguments)
 	}
 }
