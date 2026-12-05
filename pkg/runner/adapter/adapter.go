@@ -448,6 +448,10 @@ type Gated interface {
 	// EndingAnswer frames the answer to EventTurnEnding: message is what
 	// the model is told to go on with, and "" lets the turn end.
 	EndingAnswer(message string) []byte
+	// WordsAnswer frames an answer to EventTurnEnding that has the model
+	// answer message in words only, with no tool call, and ends the turn on
+	// that answer.
+	WordsAnswer(message string) []byte
 }
 
 // WindsDown is a Gated adapter whose harness takes a message while a turn

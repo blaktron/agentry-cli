@@ -617,6 +617,12 @@ func (a *agentryHarnessAdapter) EndingAnswer(message string) []byte {
 	return agentryHarnessCommand(proto.Command{Type: proto.CmdContinue, Text: message})
 }
 
+// WordsAnswer frames an answer to a turn about to end that the model
+// answers in words only, the turn ending on that answer.
+func (a *agentryHarnessAdapter) WordsAnswer(message string) []byte {
+	return agentryHarnessCommand(proto.Command{Type: proto.CmdContinue, Text: message, NoCalls: true})
+}
+
 // SteerCommand frames a message the harness adds while its turn goes on.
 func (a *agentryHarnessAdapter) SteerCommand(message string) []byte {
 	return agentryHarnessCommand(proto.Command{Type: proto.CmdSteer, Text: message})

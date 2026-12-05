@@ -1433,11 +1433,11 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	}
 	if rd.finishCheck != "" {
 		what := "for a finish check"
-		n := len(rd.finishChecks)
 		if rd.restartReason != receipt.RestartFinishCheck {
-			what, n = "after "+restartWhat(rd.restartReason), len(rd.restarts)
+			what = "after " + restartWhat(rd.restartReason)
 		}
-		_, _ = fmt.Fprintf(stderrFile, "agentry: the harness is started again on its conversation (%s) %s (%d of %d): %s\n", conversationID(rd), what, n, finishChecks, strings.ReplaceAll(rd.redact.String(rd.finishCheck), "\n", " "))
+		n, of := rd.askNumber(p, rd.restartReason)
+		_, _ = fmt.Fprintf(stderrFile, "agentry: the harness is started again on its conversation (%s) %s (%d of %d): %s\n", conversationID(rd), what, n, of, strings.ReplaceAll(rd.redact.String(rd.finishCheck), "\n", " "))
 		rd.finishCheck = ""
 	}
 
@@ -1470,7 +1470,13 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 				}
 				defer gate.close()
 				stdin = gate.stdin()
-				collector.onTurnEnding = func() { gate.answer(rd.endingAnswer(agentCtx, p, collector)) }
+				collector.onTurnEnding = func() {
+					if message, words := rd.endingAnswer(agentCtx, p, collector); words {
+						gate.write(gated.WordsAnswer(message))
+					} else {
+						gate.answer(message)
+					}
+				}
 			}
 		}
 		stopWind := func() {}

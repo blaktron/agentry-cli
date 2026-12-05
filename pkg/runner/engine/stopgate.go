@@ -6,9 +6,11 @@ package engine
 // no reply, or with reasoning only, after a tool call, and when it answers
 // with steps of its checklist still open, the engine tells it to go on with
 // the same message a restart would carry (restart.go, finishcheck.go). The
-// rules are the restarts' own: at most finishChecks asks a run, none with
-// less than finishCheckMargin of the harness's time left, none of a run
-// that ended blocked. Each ask is recorded in the receipt as a restart is.
+// counts are asks.go's, each reason apart; none is asked with less than
+// finishCheckMargin of the harness's time left, or of a run that ended
+// blocked. A run that returns JSON and answers with output its schema
+// refuses is sent the validator's words once, to answer in words only. Each
+// ask is recorded in the receipt as a restart is.
 //
 // The harness's stdin is an OS pipe, not one of the process's own: the
 // engine client hands a file straight to the container's process, so a
@@ -89,45 +91,71 @@ func (g *stopGate) close() {
 }
 
 // endingAnswer is the engine's answer to a harness about to end its turn on
-// the model's answer: the message to go on with, or "" to let it end. c is
-// the running start's collector, read and reset on the goroutine that
-// records its events.
-func (rd *runDirs) endingAnswer(ctx context.Context, p Params, c *eventCollector) string {
+// the model's answer: the message to go on with, or "" to let it end, and
+// whether the model is to answer it in words only. c is the running start's
+// collector, read and reset on the goroutine that records its events.
+func (rd *runDirs) endingAnswer(ctx context.Context, p Params, c *eventCollector) (message string, words bool) {
 	// A run told its time is running out is asked nothing more: it has
 	// been told to finish.
-	if rd.wind.noticed() || len(rd.restarts) >= finishChecks || !rd.canRestartAfter(ctx, finishCheckMargin) ||
+	if rd.wind.noticed() || !rd.canRestartAfter(ctx, finishCheckMargin) ||
 		(rd.callsLedger != "" && blockedOf(rd.callsLedger) != nil) {
-		return ""
+		return "", false
 	}
 	c.flushLiveText()
-	reason, message, what := c.emptyEnd(), emptyAnswerMessage, ""
-	if reason != "" {
-		what = "ended its turn with " + restartWhat(reason)
-	} else {
+	reason, what := c.emptyEnd(), ""
+	switch {
+	case reason != "":
+		if !rd.mayAsk(p, reason) {
+			return "", false
+		}
+		message, what = emptyAnswerMessage, "ended its turn with "+restartWhat(reason)
+	default:
 		var open []toolsrv.Step
 		if rd.checklistCopy != "" {
 			steps, _ := readChecklistCopy(rd.checklistCopy)
 			open = toolsrv.OpenSteps(steps)
 		}
-		if len(open) == 0 {
-			return ""
+		if len(open) > 0 && rd.mayAsk(p, receipt.RestartFinishCheck) {
+			reason = receipt.RestartFinishCheck
+			message = finishCheckMessage(open, rd.lastAsk(p, reason))
+			what = fmt.Sprintf("finished with %d checklist step(s) open", len(open))
+			rd.finishChecks = append(rd.finishChecks, receipt.FinishCheck{Open: len(open), Message: rd.redact.String(message)})
+			break
 		}
-		reason = receipt.RestartFinishCheck
-		message = finishCheckMessage(open, len(rd.restarts)+1 == finishChecks)
-		what = fmt.Sprintf("finished with %d checklist step(s) open", len(open))
-		rd.finishChecks = append(rd.finishChecks, receipt.FinishCheck{Open: len(open), Message: rd.redact.String(message)})
+		if message = rd.schemaRepair(p, c.lastText); message == "" {
+			return "", false
+		}
+		reason, words, what = receipt.RestartSchemaRepair, true, "answered with output that does not match the output schema"
 	}
 	rd.restarts = append(rd.restarts, receipt.Restart{Reason: reason, Message: rd.redact.String(message)})
-	noteAsked(p.Stderr, what, len(rd.restarts))
+	n, of := rd.askNumber(p, reason)
+	noteAsked(p.Stderr, what, n, of)
 	// The turn goes on: what the model wrote so far is not its answer.
 	c.discardText()
-	return message
+	return message, words
+}
+
+// schemaRepair is the message an answer is sent back with when the run
+// returns JSON and text does not match its output schema, or "" when it
+// matches, the run has no schema to read, or its repair is spent.
+func (rd *runDirs) schemaRepair(p Params, text string) string {
+	if !countsApart(p) || !rd.mayAsk(p, receipt.RestartSchemaRepair) {
+		return ""
+	}
+	schema, err := outputSchema(p)
+	if err != nil {
+		return ""
+	}
+	if _, err := finalResult(p.Plan.Harness.ResultKind, text, schema); err != nil {
+		return schemaRepairMessage(err)
+	}
+	return ""
 }
 
 // noteAsked tells an autonomous run's stderr that its harness was told to
-// go on, for the nth time.
-func noteAsked(w io.Writer, what string, n int) {
+// go on, for the nth time of the most there can be.
+func noteAsked(w io.Writer, what string, n, of int) {
 	if w != nil {
-		_, _ = fmt.Fprintf(w, "note: the agent %s; it was told to go on (%d of %d)\n", what, n, finishChecks)
+		_, _ = fmt.Fprintf(w, "note: the agent %s; it was told to go on (%d of %d)\n", what, n, of)
 	}
 }

@@ -149,7 +149,8 @@ func restartHarness(ctx context.Context, p Params, rd *runDirs, task []byte, run
 		default:
 			if reason, msg := rd.earlyEndAsk(ctx, p, out); reason != "" {
 				rd.restarts = append(rd.restarts, receipt.Restart{Reason: reason, Message: msg})
-				noteEarlyEnd(p.Stderr, reason, len(rd.restarts))
+				n, of := rd.askNumber(p, reason)
+				noteEarlyEnd(p.Stderr, reason, n, of)
 				rd.harnessUsage = out.usage
 				rd.carriedCost = out.conversationCost
 				rd.finishCheck, rd.restartReason = msg, reason
@@ -160,10 +161,11 @@ func restartHarness(ctx context.Context, p Params, rd *runDirs, task []byte, run
 			if len(open) == 0 {
 				return out
 			}
-			msg := finishCheckMessage(open, len(rd.restarts)+1 == finishChecks)
+			msg := finishCheckMessage(open, rd.lastAsk(p, receipt.RestartFinishCheck))
 			rd.finishChecks = append(rd.finishChecks, receipt.FinishCheck{Open: len(open), Message: rd.redact.String(msg)})
 			rd.restarts = append(rd.restarts, receipt.Restart{Reason: receipt.RestartFinishCheck, Message: rd.redact.String(msg)})
-			noteFinishCheck(p.Stderr, len(open), len(rd.finishChecks))
+			n, of := rd.askNumber(p, receipt.RestartFinishCheck)
+			noteFinishCheck(p.Stderr, len(open), n, of)
 			rd.harnessUsage = out.usage
 			rd.carriedCost = out.conversationCost
 			rd.finishCheck, rd.restartReason = msg, receipt.RestartFinishCheck

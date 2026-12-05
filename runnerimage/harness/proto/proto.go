@@ -546,10 +546,11 @@ type Command struct {
 	Conversation string `json:"conversation,omitempty"`
 	// CallID names the call a permit or a deny answers.
 	CallID string `json:"callId,omitempty"`
-	// NoCalls makes a prompt the runner's last ask: the model answers in
-	// words only, Text is the runtime's and not the person's, and the turn
-	// ends on that answer. The one-shot mode takes it after a turn it
-	// stopped.
+	// NoCalls asks for an answer in words only. On a prompt it makes the
+	// prompt the runner's last ask: Text is the runtime's and not the
+	// person's, and the turn ends on that answer (the one-shot mode takes
+	// it after a turn it stopped). On a continue, the model answers Text
+	// with no tool call, and the turn ends on that answer.
 	NoCalls bool `json:"noCalls,omitempty"`
 }
 
