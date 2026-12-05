@@ -6061,8 +6061,8 @@
           "tests": [
             "TestEachGoldenPlansSystemPromptStaysUnderItsCeiling",
             "TestTheKnowledgeStepsFollowOneBlankLine",
-            "TestOnlyTheRunnersOwnHarnessHasTheFinishingPassage",
-            "TestTheDenserWordingKeepsItsFacts"
+            "TestEveryPromptHasTheFinishingPassage",
+            "TestThePromptKeepsItsFacts"
           ],
           "fuzz": [],
           "benchmarks": [],

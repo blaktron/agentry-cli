@@ -20,16 +20,16 @@ import (
 // made in the same change.
 var systemPromptCeilings = map[string]map[string]int{
 	adapter.DefaultName: {
-		"puretext":             13768,
-		"fullcaps":             14475,
-		"fullcaps-interactive": 14475,
-		"fullcaps-runsc":       14475,
+		"puretext":             13549,
+		"fullcaps":             14256,
+		"fullcaps-interactive": 14256,
+		"fullcaps-runsc":       14256,
 	},
 	adapter.AgentryHarnessAdapterName: {
-		"puretext":             13766,
-		"fullcaps":             14473,
-		"fullcaps-interactive": 14473,
-		"fullcaps-runsc":       14473,
+		"puretext":             13548,
+		"fullcaps":             14255,
+		"fullcaps-interactive": 14255,
+		"fullcaps-runsc":       14255,
 	},
 }
 
@@ -115,24 +115,21 @@ func TestTheKnowledgeStepsFollowOneBlankLine(t *testing.T) {
 	}
 }
 
-// The runner's own harness is told what finishing means, in a prompt no
-// longer than every other harness's; every other harness keeps its words.
-func TestOnlyTheRunnersOwnHarnessHasTheFinishingPassage(t *testing.T) {
-	for _, c := range []struct{ scratch, persistent bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
-		scratch := c.scratch
-		f := promptFacts{caps: capsNone(true), persistent: c.persistent}
-		f.caps.Scratch = scratch
-		other := systemPrompt(f)
-		f.own, f.together = true, true
-		own := systemPrompt(f)
-		if strings.Contains(other, "## Finishing") || !strings.Contains(own, "## Finishing") {
-			t.Fatalf("scratch %t: the finishing passage is in the runner's own harness's prompt only", scratch)
+// Every harness's prompt says what finishing means, and a plan with no
+// checklist hears of none.
+func TestEveryPromptHasTheFinishingPassage(t *testing.T) {
+	for _, c := range []struct{ scratch, persistent, together bool }{
+		{false, false, false}, {true, false, false}, {false, true, false}, {true, true, false},
+		{false, false, true}, {true, false, true}, {false, true, true}, {true, true, true},
+	} {
+		f := promptFacts{caps: capsNone(true), persistent: c.persistent, together: c.together}
+		f.caps.Scratch = c.scratch
+		p := systemPrompt(f)
+		if strings.Count(p, "## Finishing") != 1 {
+			t.Fatalf("%+v: the finishing passage is not there once", c)
 		}
-		if len(own) > len(other) {
-			t.Errorf("%+v: the runner's own harness's prompt is %d bytes longer", c, len(own)-len(other))
-		}
-		if strings.Contains(own, "checklist") != scratch {
-			t.Errorf("scratch %t: the prompt speaks of a checklist: %t", scratch, strings.Contains(own, "checklist"))
+		if strings.Contains(p, "checklist") != c.scratch {
+			t.Errorf("%+v: the prompt speaks of a checklist: %t", c, strings.Contains(p, "checklist"))
 		}
 		for _, words := range []string{
 			"The task is done when what it asked for exists",
@@ -141,21 +138,21 @@ func TestOnlyTheRunnersOwnHarnessHasTheFinishingPassage(t *testing.T) {
 			"If part cannot be done, finish the rest and say what is missing and why",
 			"Your last message is the run's answer (in an interactive session, each reply is)",
 		} {
-			if !strings.Contains(own, words) {
-				t.Errorf("scratch %t: the passage lacks %q", scratch, words)
+			if !strings.Contains(p, words) {
+				t.Errorf("%+v: the passage lacks %q", c, words)
 			}
 		}
-		if scratch && !strings.Contains(own, "every checklist step done or dropped with its reason (read the list again before you answer)") {
-			t.Error("the passage does not ask for the checklist's last reading")
+		if c.scratch && !strings.Contains(p, "every checklist step done or dropped with its reason (read the list again before you answer)") {
+			t.Errorf("%+v: the passage does not ask for the checklist's last reading", c)
 		}
 	}
 }
 
-// The denser wording keeps the facts the sections it replaces state.
-func TestTheDenserWordingKeepsItsFacts(t *testing.T) {
-	f := promptFacts{caps: capsNone(true), own: true, together: true}
+// The prompt's wording keeps the facts each section has to state.
+func TestThePromptKeepsItsFacts(t *testing.T) {
+	f := promptFacts{caps: capsNone(true), together: true}
 	f.caps.Scratch = true
-	own := systemPrompt(f)
+	p := systemPrompt(f)
 	for _, fact := range []string{
 		// The mode.
 		"Nobody answers while the run works.", "the QuickAgent's instruction when the person gave none", "deciding sensibly what they leave open and saying what you assumed",
@@ -177,8 +174,8 @@ func TestTheDenserWordingKeepsItsFacts(t *testing.T) {
 		// The output.
 		"the only file that survives the run", "writing as you go so a run stopped at its limits keeps its work",
 	} {
-		if !strings.Contains(own, fact) {
-			t.Errorf("the denser prompt lacks %q", fact)
+		if !strings.Contains(p, fact) {
+			t.Errorf("the prompt lacks %q", fact)
 		}
 	}
 }

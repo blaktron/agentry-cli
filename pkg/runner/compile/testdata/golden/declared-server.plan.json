@@ -11,7 +11,7 @@
   "policySha256": "policysha",
   "instruction": {
     "sourcePath": "SKILL.md",
-    "sha256": "b69da658b2cb5b2fa2e666246e7b248889033e8894c126f547432c7354b2f74c",
+    "sha256": "cd68eda9d92e05fe2fea221a52b06aa98ea998c294992415b3ea814fb423cc27",
     "bodySha256": "ab7eeb2d198a6e44757e77befdfde811a705e2556b46ea2398e5e13e0c4c95a1"
   },
   "capabilities": {
@@ -230,6 +230,6 @@
     "gateway/registry.yaml": "cc21e4caab49d9b939989a497d4e1bf65dfcb9251550d5d95fd925fa82296a20",
     "gateway/tools.yaml": "e288c9f675710935a44b5d578fa0f724fd3f3e7f638b839598d39ee8c8540a70",
     "gateway/toolspec.json": "9acd2489e22f11b81bb8bb9ae4f624c7250331c99d079a8e6d955121a9515352",
-    "harness/agent.yaml": "8629895efe38d733765923b09c629d41f0ba13287faaf6ad1a9e74fd64eaa89c"
+    "harness/agent.yaml": "e8eb9fa26bf3190b9e91081c531256946c7827e709b8c12411fd95e4ad4b1e66"
   }
 }
