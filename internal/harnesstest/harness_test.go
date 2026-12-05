@@ -39,6 +39,9 @@ type gateway struct {
 	pageSize int
 	// readOnly are the tools the listing marks read-only.
 	readOnly map[string]bool
+	// definitions, when set, is what tools/list answers in place of tools:
+	// the tools as a real server lists them.
+	definitions json.RawMessage
 	// call answers tools/call: a result object, or a JSON-RPC error.
 	call func(ctx context.Context, name string, args json.RawMessage) (result string, rpcError string)
 	// stream answers tools/call as an event stream.
@@ -139,6 +142,10 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 		g.mu.Unlock()
 		w.WriteHeader(http.StatusAccepted)
 	case "tools/list":
+		if g.definitions != nil {
+			answer(`{"tools":`+string(g.definitions)+`}`, "")
+			return
+		}
 		start := 0
 		if msg.Params.Cursor != "" {
 			_, _ = fmt.Sscanf(msg.Params.Cursor, "%d", &start)
