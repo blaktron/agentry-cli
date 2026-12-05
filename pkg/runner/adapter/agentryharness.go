@@ -421,6 +421,13 @@ func agentryHarnessModelSettings(out *proto.Model, m policy.Model, found *spec.E
 			out.MaxOutputTokens = int(limit)
 		}
 	}
+	// OpenRouter passes Anthropic's cache markers through to a Claude
+	// model, whichever provider the policy names it under; without them it
+	// caches nothing for one. Another address may not pass them.
+	if out.BaseURL == agentryHarnessBaseURLs[policy.ProviderOpenRouter] &&
+		(strings.HasPrefix(m.Name, "anthropic/") || strings.HasPrefix(m.Name, "~anthropic/")) {
+		out.CacheControl = true
+	}
 	if len(extra) > 0 {
 		// Map keys are written in order, so the bytes are the same for the
 		// same settings.

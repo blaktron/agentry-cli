@@ -2402,6 +2402,16 @@
           ]
         },
         {
+          "path": "internal/harnesstest/prefix_test.go",
+          "tests": [
+            "TestConsecutiveRequestsOfATurnShareTheirBeginning"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/recorded_test.go",
           "tests": [
             "TestARunWithRepeatsAFailedCallACutReplyAndASummary"
@@ -4824,6 +4834,7 @@
             "TestAgentryHarnessRefusesWhatItCannotRun",
             "TestAgentryHarnessReachesAServerOfThePersonsOwn",
             "TestAgentryHarnessRoutersAndCredits",
+            "TestAgentryHarnessMarksForCachingOnlyAClaudeModelBehindOpenRouter",
             "TestAgentryHarnessReachesOpenAIsOwnAPI",
             "TestAgentryHarnessReachesGemini",
             "TestAgentryHarnessFillsWhatTheCatalogueKnows",
@@ -12358,6 +12369,21 @@
             "TestAnthropicReadsAReply",
             "TestAnthropicFailures",
             "TestAnthropicSendsBackAThinkingBlockWithNoText"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
+          "path": "runnerimage/harness/llm/cache_test.go",
+          "tests": [
+            "TestResponsesMarksTheSystemPromptOnlyForAModelThatTakesBreakpoints",
+            "TestResponsesBreakpointKeepsEachRequestsBeginning",
+            "TestChatMarksTheRequestOnlyWhenSetTo",
+            "TestCacheWritesAreCountedApart"
           ],
           "fuzz": [],
           "benchmarks": [],

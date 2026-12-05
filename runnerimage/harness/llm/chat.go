@@ -41,6 +41,13 @@ type Chat struct {
 	// thinking, reasoning_details (a list of reasoning.text items), or
 	// reasoning_content when it is empty.
 	ReasoningField string
+	// CacheControl marks each request for Anthropic's prompt caching, for
+	// a router that passes the markers through to a Claude model: a
+	// breakpoint at the system prompt's end, which also holds the tools,
+	// and the request's own cache_control, with which the router moves a
+	// second breakpoint to the conversation's latest block. A server that
+	// does not pass them through must not be sent them.
+	CacheControl bool
 }
 
 type (
@@ -57,9 +64,10 @@ type (
 		URL string `json:"url"`
 	}
 	cPart struct {
-		Type     string     `json:"type"`
-		Text     string     `json:"text,omitempty"`
-		ImageURL *cImageURL `json:"image_url,omitempty"`
+		Type         string     `json:"type"`
+		Text         string     `json:"text,omitempty"`
+		ImageURL     *cImageURL `json:"image_url,omitempty"`
+		CacheControl *aCache    `json:"cache_control,omitempty"`
 	}
 	cMessage struct {
 		Role string `json:"role"`
@@ -123,9 +131,20 @@ func (c *Chat) body(req Request) ([]byte, error) {
 		out["top_k"] = *c.TopK
 	}
 
+	// An extra body that names its own cache_control decides the request's
+	// caching alone: a marker of the client's beside it could set a
+	// shorter lifetime ahead of a longer one, which Anthropic refuses.
+	_, ownCache := extra["cache_control"]
+	mark := c.CacheControl && !ownCache
 	var msgs []cMessage
-	if req.System != "" {
+	switch {
+	case req.System != "" && mark:
+		msgs = append(msgs, cMessage{Role: "system", Content: []cPart{{Type: "text", Text: req.System, CacheControl: ephemeral}}})
+	case req.System != "":
 		msgs = append(msgs, cMessage{Role: "system", Content: req.System})
+	}
+	if mark {
+		out["cache_control"] = ephemeral
 	}
 	for _, m := range req.Messages {
 		msgs = append(msgs, c.messages(m)...)
@@ -381,7 +400,8 @@ type cChunk struct {
 		// Details, and its count, are nil on a server that says nothing
 		// of its cache.
 		Details *struct {
-			Cached *int64 `json:"cached_tokens"`
+			Cached  *int64 `json:"cached_tokens"`
+			Written int64  `json:"cache_write_tokens"`
 		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 	Error json.RawMessage `json:"error"`
@@ -458,6 +478,12 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 			if d := ch.Usage.Details; d != nil && d.Cached != nil {
 				resp.Usage.Input -= *d.Cached
 				resp.Usage.CacheRead, resp.Usage.CacheReported = *d.Cached, true
+			}
+			// Input written to the cache is counted in the prompt, as
+			// what is read from it is, and priced apart.
+			if d := ch.Usage.Details; d != nil && d.Written > 0 {
+				resp.Usage.Input -= d.Written
+				resp.Usage.CacheWrite = d.Written
 			}
 		}
 		for _, choice := range ch.Choices {

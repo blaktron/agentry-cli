@@ -245,6 +245,11 @@ type Model struct {
 	// server that reads it from another than reasoning_content: one of
 	// ReasoningFields. Empty is reasoning_content. Chat Completions only.
 	ReasoningField string `json:"reasoningField,omitempty"`
+	// CacheControl marks each request for Anthropic's prompt caching, for
+	// a router that passes the markers through to a Claude model: the
+	// system prompt's end, and the conversation's latest block by the
+	// router's automatic caching. Chat Completions only.
+	CacheControl bool `json:"cacheControl,omitempty"`
 	// Prices is what the model's provider charges, when the runner knows.
 	// With it the harness reports what the conversation has cost.
 	Prices *Prices `json:"prices,omitempty"`
@@ -302,8 +307,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		switch {
 		case c.Model.KeyEnv == "":
 			return Config{}, fmt.Errorf("harness configuration: model.keyEnv is empty")
-		case c.Model.Sampling != nil || len(c.Model.ExtraBody) > 0 || c.Model.ReplayReasoning || c.Model.ReasoningField != "":
-			return Config{}, fmt.Errorf("harness configuration: model.sampling, model.extraBody, model.replayReasoning and model.reasoningField are for model.api %q", APIChat)
+		case c.Model.Sampling != nil || len(c.Model.ExtraBody) > 0 || c.Model.ReplayReasoning || c.Model.ReasoningField != "" || c.Model.CacheControl:
+			return Config{}, fmt.Errorf("harness configuration: model.sampling, model.extraBody, model.replayReasoning, model.reasoningField and model.cacheControl are for model.api %q", APIChat)
 		}
 	case APIChat:
 		if c.Model.BaseURL == "" {

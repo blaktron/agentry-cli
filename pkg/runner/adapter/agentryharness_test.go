@@ -218,7 +218,7 @@ func TestAgentryHarnessRoutersAndCredits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", provider, err)
 		}
-		if cfg.Model.API != proto.APIChat || cfg.Model.BaseURL != want || cfg.Model.Sampling != nil || cfg.Model.MaxOutputTokens != 0 {
+		if cfg.Model.API != proto.APIChat || cfg.Model.BaseURL != want || cfg.Model.Sampling != nil || cfg.Model.MaxOutputTokens != 0 || cfg.Model.CacheControl {
 			t.Errorf("%s: %+v", provider, cfg.Model)
 		}
 		if r.Model != provider+"/some/model" {
@@ -240,6 +240,44 @@ func TestAgentryHarnessRoutersAndCredits(t *testing.T) {
 		}
 		if v.Name == "AGENTRY_MODEL_KEY" && !v.FromInference {
 			t.Errorf("the key is not the run's credits session: %+v", v)
+		}
+	}
+}
+
+// A Claude model reached at OpenRouter's address is sent the cache markers
+// OpenRouter passes through to Anthropic; any other model there, a Claude
+// model behind another router or server, and OpenRouter named at another
+// address are not.
+func TestAgentryHarnessMarksForCachingOnlyAClaudeModelBehindOpenRouter(t *testing.T) {
+	for _, tc := range []struct {
+		model  policy.Model
+		marked bool
+	}{
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "anthropic/claude-sonnet-5.5"}, true},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "~anthropic/claude-sonnet-latest"}, true},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "anthropic/claude-sonnet-5.5", BaseURL: "https://openrouter.ai/api/v1/"}, true},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "anthropic/claude-sonnet-5.5", BaseURL: "https://proxy.example/v1"}, false},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "openai/gpt-6-sol"}, false},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "google/anthropic/x"}, false},
+		{policy.Model{Provider: policy.ProviderVultr, Name: "anthropic/claude-sonnet-5.5"}, false},
+		{policy.Model{Provider: policy.ProviderHuggingFace, Name: "anthropic/claude-sonnet-5.5"}, false},
+		{policy.Model{Provider: "custom", Name: "anthropic/claude-sonnet-5.5", BaseURL: "http://localhost:8080/v1"}, false},
+		{policy.Model{Provider: "custom", Name: "anthropic/claude-sonnet-5.5", BaseURL: "https://openrouter.ai/api/v1"}, true},
+		{policy.Model{Provider: "custom", Name: "qwen/qwen3.6-35b-a3b", BaseURL: "https://openrouter.ai/api/v1"}, false},
+	} {
+		in := agentryHarnessInput()
+		tc.model.APIKeyEnv = "ROUTER_KEY"
+		in.Model = tc.model
+		r, err := (&agentryHarnessAdapter{}).Compile(in)
+		if err != nil {
+			t.Fatalf("%+v: %v", tc.model, err)
+		}
+		cfg, err := proto.DecodeConfig(bytes.NewReader(r.Files["harness.json"]))
+		if err != nil {
+			t.Fatalf("%+v: the harness would refuse what the adapter wrote: %v", tc.model, err)
+		}
+		if cfg.Model.CacheControl != tc.marked {
+			t.Errorf("%+v: cacheControl %v", tc.model, cfg.Model.CacheControl)
 		}
 	}
 }
