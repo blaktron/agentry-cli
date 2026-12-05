@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // server is a small scripted MCP server over streamable HTTP. Each method
@@ -37,7 +38,16 @@ type server struct {
 	// callsLost answers every tools/call 404, as a server that forgets
 	// each session before a call reaches it.
 	callsLost bool
-	handle    map[string]func(request) (string, *rpcErr)
+	// quiet says nothing of telling its clients of a changed tool list.
+	quiet bool
+	// cut ends a streamed answer before the answer, after writing cut.
+	cut string
+	// notices answers a GET, which opens a stream of the server's own
+	// messages or takes up a stream that ended after lastEvent; with none,
+	// a GET is answered 405. gets is the Last-Event-ID of each GET.
+	notices func(w http.ResponseWriter, r *http.Request, lastEvent string)
+	gets    []string
+	handle  map[string]func(request) (string, *rpcErr)
 }
 
 type request struct {
@@ -101,7 +111,31 @@ func (s *server) forget() {
 	s.mu.Unlock()
 }
 
+// getsMade is how many GETs the server was sent.
+func (s *server) getsMade() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.gets...)
+}
+
 func (s *server) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		s.mu.Lock()
+		last := r.Header.Get("Last-Event-ID")
+		s.gets = append(s.gets, last)
+		notices, live := s.notices, s.live
+		s.mu.Unlock()
+		switch {
+		case r.Header.Get("Mcp-Session-Id") != live:
+			http.Error(w, "no such session", http.StatusNotFound)
+		case notices == nil:
+			http.Error(w, "no stream", http.StatusMethodNotAllowed)
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			notices(w, r, last)
+		}
+		return
+	}
 	var req request
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -127,9 +161,9 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no such session", http.StatusNotFound)
 		return
 	}
-	stream, before, bare := s.stream, s.before, s.noTrailingBlank
+	stream, before, bare, cut := s.stream, s.before, s.noTrailingBlank, s.cut
 	handle := s.handle[req.Method]
-	version := s.version
+	version, quiet := s.version, s.quiet
 	s.mu.Unlock()
 
 	if req.ID == nil {
@@ -140,7 +174,11 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 	var fail *rpcErr
 	switch {
 	case req.Method == "initialize":
-		result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"scripted","version":"1"}}`, version)
+		caps := `{"tools":{"listChanged":true}}`
+		if quiet {
+			caps = `{"tools":{}}`
+		}
+		result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":%s,"serverInfo":{"name":"scripted","version":"1"}}`, version, caps)
 	case handle != nil:
 		result, fail = handle(req)
 	default:
@@ -158,6 +196,10 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	for _, ev := range before {
 		_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", ev)
+	}
+	if cut != "" && req.Method != "initialize" {
+		_, _ = io.WriteString(w, cut)
+		return
 	}
 	end := "\n\n"
 	if bare {
@@ -261,19 +303,21 @@ func TestCallsThatMeetAForgottenSessionTogetherOpenOne(t *testing.T) {
 	}
 }
 
-func TestAServerOnAnOlderRevisionIsSpokenToInIt(t *testing.T) {
-	s := newServer(t)
-	s.version = "2025-03-26"
-	c := open(t, s)
-	if _, err := c.ListTools(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if r := s.requests()[0]; !strings.Contains(string(r.Params), `"protocolVersion":"`+protocolVersion+`"`) {
-		t.Errorf("initialize asked for %s", r.Params)
-	}
-	for _, r := range s.requests()[1:] {
-		if r.Version != "2025-03-26" {
-			t.Errorf("%s was sent as revision %q", r.Method, r.Version)
+func TestTheNewestRevisionIsOfferedAndAnOlderOneSpokenWhenTheServerAnswersIt(t *testing.T) {
+	for _, version := range []string{"2025-11-25", "2025-06-18", "2025-03-26"} {
+		s := newServer(t)
+		s.version = version
+		c := open(t, s)
+		if _, err := c.ListTools(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if r := s.requests()[0]; !strings.Contains(string(r.Params), `"protocolVersion":"2025-11-25"`) {
+			t.Errorf("initialize asked for %s", r.Params)
+		}
+		for _, r := range s.requests()[1:] {
+			if r.Version != version {
+				t.Errorf("answered in %s, %s was sent as revision %q", version, r.Method, r.Version)
+			}
 		}
 	}
 }
@@ -376,7 +420,9 @@ func TestAStreamedAnswerIsFoundAmongOtherMessages(t *testing.T) {
 }
 
 func TestAStreamThatEndsWithNoAnswerIsAnError(t *testing.T) {
-	c := open(t, newServer(t))
+	s := newServer(t)
+	s.quiet = true
+	c := open(t, s)
 	// A stream of a notification and an answer to no request of the
 	// client's.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -550,5 +596,139 @@ func TestACallGivenUpIsCancelledAtTheServer(t *testing.T) {
 	before := len(s.requests())
 	if _, err := c.CallTool(ctx, "fs_read", nil); !errors.Is(err, context.Canceled) || len(s.requests()) != before {
 		t.Errorf("a call over before it was sent: %v, %d requests sent", err, len(s.requests())-before)
+	}
+}
+
+// eventually waits up to two seconds for ok.
+func eventually(t *testing.T, ok func() bool) bool {
+	t.Helper()
+	for range 200 {
+		if ok() {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return ok()
+}
+
+func TestAChangedToolListIsNoticedOnACallsStream(t *testing.T) {
+	s := newServer(t)
+	s.stream = true
+	s.handle["tools/call"] = func(request) (string, *rpcErr) { return `{"content":[]}`, nil }
+	c := open(t, s)
+	s.mu.Lock()
+	s.before = []string{`{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}`}
+	s.mu.Unlock()
+	if c.ToolsChanged() {
+		t.Fatal("a change was noticed before any was sent")
+	}
+	if _, err := c.CallTool(t.Context(), "fs_read", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !c.ToolsChanged() {
+		t.Error("the change sent among a call's messages was not noticed")
+	}
+	if c.ToolsChanged() {
+		t.Error("a change was reported twice")
+	}
+}
+
+func TestAChangedToolListIsNoticedOnTheServersOwnStream(t *testing.T) {
+	s := newServer(t)
+	s.notices = func(w http.ResponseWriter, r *http.Request, _ string) {
+		_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	c := s.client()
+	if err := c.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !eventually(t, c.ToolsChanged) {
+		t.Errorf("the change the server sent of its own accord was not noticed (GETs %q)", s.getsMade())
+	}
+}
+
+func TestNoStreamIsOpenedWhenTheServerSaysNothingOfChanges(t *testing.T) {
+	s := newServer(t)
+	s.quiet = true
+	c := open(t, s)
+	if _, err := c.ListTools(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := len(s.getsMade()); n != 0 {
+		t.Errorf("%d streams were opened", n)
+	}
+}
+
+func TestAServerWithNoStreamOfItsOwnIsNotAskedAgainAndAFailingOneIs(t *testing.T) {
+	was := listenWait
+	listenWait = 5 * time.Millisecond
+	t.Cleanup(func() { listenWait = was })
+
+	s := newServer(t)
+	open(t, s)
+	time.Sleep(150 * time.Millisecond)
+	if n := len(s.getsMade()); n != 1 {
+		t.Errorf("a server that answered 405 was asked %d times", n)
+	}
+
+	s = newServer(t)
+	s.notices = func(w http.ResponseWriter, _ *http.Request, _ string) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}
+	open(t, s)
+	if !eventually(t, func() bool { return len(s.getsMade()) >= 3 }) {
+		t.Errorf("a server that failed was asked %d times", len(s.getsMade()))
+	}
+}
+
+// A stream that ends after an event with an id and before the answer is
+// taken up where it ended, after the wait the server asked for.
+func TestAStreamThatEndsBeforeItsAnswerIsTakenUpWhereItEnded(t *testing.T) {
+	s := newServer(t)
+	s.stream = true
+	s.cut = "id: 7\nretry: 10\ndata: \n\n"
+	s.quiet = true
+	s.handle["tools/call"] = func(request) (string, *rpcErr) { return `{"content":[]}`, nil }
+	c := open(t, s)
+	var callID int64
+	s.notices = func(w http.ResponseWriter, _ *http.Request, last string) {
+		if last != "7" {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "id: 8\ndata: {\"jsonrpc\":\"2.0\",\"id\":%d,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"taken up\"}]}}\n\n", callID)
+	}
+	callID = 2 // initialize is 1
+	res, err := c.CallTool(t.Context(), "fs_read", nil)
+	if err != nil {
+		t.Fatalf("%v (GETs %q)", err, s.getsMade())
+	}
+	if len(res.Content) != 1 || res.Content[0].Text != "taken up" {
+		t.Errorf("the answer read: %+v", res)
+	}
+	if got := s.getsMade(); len(got) != 1 || got[0] != "7" {
+		t.Errorf("the stream was taken up with %q", got)
+	}
+}
+
+func TestAStreamThatNeverAnswersIsTakenUpAFewTimesThenGivenUp(t *testing.T) {
+	s := newServer(t)
+	s.stream = true
+	s.cut = "id: 1\nretry: 1\ndata: \n\n"
+	s.notices = func(w http.ResponseWriter, _ *http.Request, last string) {
+		_, _ = fmt.Fprintf(w, "id: %s0\nretry: 1\ndata: \n\n", last)
+	}
+	s.handle["tools/call"] = func(request) (string, *rpcErr) { return `{"content":[]}`, nil }
+	s.quiet = true
+	_, err := open(t, s).CallTool(t.Context(), "fs_read", nil)
+	if err == nil || !strings.Contains(err.Error(), "ended with no answer") {
+		t.Errorf("a stream that never answers: %v", err)
+	}
+	if got := s.getsMade(); strings.Join(got, ",") != "1,10,100" {
+		t.Errorf("the stream was taken up with %q", got)
 	}
 }

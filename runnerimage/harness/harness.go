@@ -36,6 +36,12 @@ type ToolSource interface {
 	CallTool(ctx context.Context, name string, arguments json.RawMessage) (*mcp.Result, error)
 }
 
+// toolsChanger is a ToolSource that says when its tool list changed since
+// it was last asked. *mcp.Client is one.
+type toolsChanger interface {
+	ToolsChanged() bool
+}
+
 // Texts the model is shown for a call the harness did not run.
 const (
 	// notRunCut answers a call in a reply that stopped at the output limit.
@@ -152,6 +158,9 @@ type Harness struct {
 	said strings.Builder
 	// overlap are the tools whose calls may be sent beside others.
 	overlap map[string]bool
+	// relist says the source's tool list changed and was not read again
+	// yet.
+	relist bool
 }
 
 // New makes a harness that writes its events to out.
@@ -223,11 +232,7 @@ func (h *Harness) Start(ctx context.Context, conversation string) error {
 			return err
 		}
 	}
-	names := make([]string, 0, len(h.tools))
-	for _, t := range h.tools {
-		names = append(names, t.Name)
-	}
-	ready := proto.Event{Type: proto.TypeReady, Conversation: conversation, Tools: names, Continued: existed}
+	ready := proto.Event{Type: proto.TypeReady, Conversation: conversation, Tools: names(h.tools), Continued: existed}
 	if existed {
 		// What a process that carries the conversation on starts from.
 		ready.Usage = &proto.Usage{ContextTokens: h.contextTokens(), ContextLimit: h.window(), CostUSD: h.cost()}
@@ -275,11 +280,24 @@ func (h *Harness) connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	h.unchanged = map[string]bool{}
+	if h.cfg.Scrub != nil {
+		for _, t := range h.cfg.Scrub.Unchanged {
+			h.unchanged[t] = true
+		}
+	}
+	h.setTools(listed)
+	return nil
+}
+
+// setTools makes listed the tools every request carries from here on.
+func (h *Harness) setTools(listed []mcp.Tool) {
 	// The same tools in the same order on every request, whatever order
 	// the gateway lists them in, so the model's server can reuse what it
 	// has read.
-	sort.Slice(listed, func(i, j int) bool { return listed[i].Name < listed[j].Name })
+	sort.SliceStable(listed, func(i, j int) bool { return listed[i].Name < listed[j].Name })
 	h.known = map[string]bool{}
+	h.tools, h.toolBytes = nil, 0
 	for _, t := range listed {
 		if h.known[t.Name] {
 			continue
@@ -287,12 +305,6 @@ func (h *Harness) connect(ctx context.Context) error {
 		h.known[t.Name] = true
 		h.tools = append(h.tools, llm.Tool{Name: t.Name, Description: t.Description, Schema: t.InputSchema})
 		h.toolBytes += len(t.Name) + len(t.Description) + len(t.InputSchema)
-	}
-	h.unchanged = map[string]bool{}
-	if h.cfg.Scrub != nil {
-		for _, t := range h.cfg.Scrub.Unchanged {
-			h.unchanged[t] = true
-		}
 	}
 	h.overlap = map[string]bool{}
 	if c := h.cfg.Calls; c != nil {
@@ -319,7 +331,71 @@ func (h *Harness) connect(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// refreshTools reads the source's tools again when it said they changed,
+// so that the next request carries them. It is called only between
+// requests: a request already made keeps the tools it was made with. A
+// list that cannot be read now is read again before the next request, and
+// the tools stay as they were meanwhile; a call to one the gateway no
+// longer has is answered by the gateway.
+func (h *Harness) refreshTools(ctx context.Context) error {
+	if c, ok := h.src.(toolsChanger); ok && c.ToolsChanged() {
+		h.relist = true
+	}
+	if !h.relist {
+		return nil
+	}
+	listed, err := h.src.ListTools(ctx)
+	if h.relist = err != nil; h.relist {
+		return nil
+	}
+	before := h.known
+	h.setTools(listed)
+	frame := h.frame()
+	if h.log.Frame() == frame {
+		return nil
+	}
+	// The replies made before the change go back without their reasoning,
+	// as across any other change of what the requests are sent with.
+	if err := h.log.Append(convo.Entry{Kind: convo.KindFrame, Frame: frame}); err != nil {
+		return err
+	}
+	var added, removed []string
+	for _, t := range h.tools {
+		if !before[t.Name] {
+			added = append(added, t.Name)
+		}
+	}
+	for name := range before {
+		if !h.known[name] {
+			removed = append(removed, name)
+		}
+	}
+	sort.Strings(removed)
+	text := "The gateway's tools changed"
+	switch {
+	case len(added) > 0 && len(removed) > 0:
+		text += fmt.Sprintf(": %s added, %s removed", strings.Join(added, ", "), strings.Join(removed, ", "))
+	case len(added) > 0:
+		text += ": " + strings.Join(added, ", ") + " added"
+	case len(removed) > 0:
+		text += ": " + strings.Join(removed, ", ") + " removed"
+	default:
+		text += ": a tool's description or schema changed"
+	}
+	text += fmt.Sprintf("; the next request carries the %d tools listed now.", len(h.tools))
+	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnToolsChanged, Text: text, Count: len(h.tools), Tools: names(h.tools)})
 	return nil
+}
+
+// names is the names of tools, in their order.
+func names(tools []llm.Tool) []string {
+	out := make([]string, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, t.Name)
+	}
+	return out
 }
 
 // steer is a message waiting for a place in the conversation: the
@@ -468,6 +544,9 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 	for step := 1; ; step++ {
 		if h.cfg.MaxSteps > 0 && step > h.cfg.MaxSteps {
 			return h.end(proto.EndMaxSteps, ""), nil
+		}
+		if err := h.refreshTools(ctx); err != nil {
+			return h.endFailed(proto.ClassHarness, err)
 		}
 		if !shortened && h.nearWindow() {
 			// A conversation already past the window would be refused

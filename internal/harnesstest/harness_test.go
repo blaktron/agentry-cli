@@ -44,8 +44,13 @@ type gateway struct {
 	definitions json.RawMessage
 	// call answers tools/call: a result object, or a JSON-RPC error.
 	call func(ctx context.Context, name string, args json.RawMessage) (result string, rpcError string)
-	// stream answers tools/call as an event stream.
-	stream bool
+	// stream answers tools/call as an event stream, with notices among the
+	// messages before the answer.
+	stream  bool
+	notices []string
+	// listChanged says the gateway tells its clients of a changed tool
+	// list. It offers no stream of its own: a GET is answered 405.
+	listChanged bool
 
 	mu      sync.Mutex
 	calls   []string
@@ -83,7 +88,18 @@ func (g *gateway) cancelled() (calls, cancels []int64) {
 	return append([]int64(nil), g.ids...), append([]int64(nil), g.cancels...)
 }
 
+// setTools changes what tools/list answers.
+func (g *gateway) setTools(tools ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.tools = tools
+}
+
 func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		http.Error(w, "no stream", http.StatusMethodNotAllowed)
+		return
+	}
 	var msg struct {
 		ID     *int64 `json:"id"`
 		Method string `json:"method"`
@@ -119,6 +135,9 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n")
+			for _, n := range g.notices {
+				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", n)
+			}
 			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", body)
 			return
 		}
@@ -129,7 +148,7 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 	switch msg.Method {
 	case "initialize":
 		w.Header().Set("Mcp-Session-Id", "session-1")
-		answer(`{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"gateway","version":"test"}}`, "")
+		answer(fmt.Sprintf(`{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":%t}},"serverInfo":{"name":"gateway","version":"test"}}`, g.listChanged), "")
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
 	case "notifications/cancelled":
@@ -146,18 +165,21 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 			answer(`{"tools":`+string(g.definitions)+`}`, "")
 			return
 		}
+		g.mu.Lock()
+		tools := g.tools
+		g.mu.Unlock()
 		start := 0
 		if msg.Params.Cursor != "" {
 			_, _ = fmt.Sscanf(msg.Params.Cursor, "%d", &start)
 		}
-		end := len(g.tools)
+		end := len(tools)
 		next := ""
 		if g.pageSize > 0 && start+g.pageSize < end {
 			end = start + g.pageSize
 			next = fmt.Sprintf(`,"nextCursor":"%d"`, end)
 		}
 		var items []string
-		for _, name := range g.tools[start:end] {
+		for _, name := range tools[start:end] {
 			mark := ""
 			if g.readOnly[name] {
 				mark = `,"annotations":{"readOnlyHint":true}`

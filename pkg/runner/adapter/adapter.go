@@ -222,6 +222,11 @@ const (
 	// provider cannot take the schema, or its server refused a request
 	// that carried it or strict tools. The answer is still checked.
 	EventAnswerShapeNotSent EventKind = "answer_shape_not_sent"
+	// EventToolsChanged says the tool gateway's list of tools changed
+	// during the run, and the model is offered the new list from its next
+	// request. Text is the harness's words, naming the tools added and
+	// removed.
+	EventToolsChanged EventKind = "tools_changed"
 	// EventModelFallback says the model declined a request and its
 	// provider sent the request on to another model, which answered in its
 	// place. Text is the harness's words, naming both models and what the
