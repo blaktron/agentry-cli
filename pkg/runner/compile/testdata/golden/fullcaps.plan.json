@@ -145,7 +145,7 @@
       "name": "anthropic"
     },
     "agent": {
-      "image": "ghcr.io/blaktron/agentry-docker-agent-src:1.160.0-2026.11.16.17@sha256:18e70061b13c641aac2c79279ce9af773867fdbdbc3e548b3f149e12b7ae5447",
+      "image": "ghcr.io/blaktron/agentry-docker-agent-src:1.160.0-2026.12.05.19@sha256:8a5e123b6eb51f813e289ffb91caeac360dc4b9bb6310a58883769cf7d00f3b6",
       "argv": [
         "run",
         "--exec",
@@ -223,7 +223,7 @@
     },
     "imagePin": {
       "by": "digest",
-      "value": "sha256:18e70061b13c641aac2c79279ce9af773867fdbdbc3e548b3f149e12b7ae5447"
+      "value": "sha256:8a5e123b6eb51f813e289ffb91caeac360dc4b9bb6310a58883769cf7d00f3b6"
     }
   },
   "proxy": {
