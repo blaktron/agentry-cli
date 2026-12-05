@@ -2580,6 +2580,18 @@
           "dependencyHints": []
         },
         {
+          "path": "internal/harnesstest/tooldefinitions_test.go",
+          "tests": [
+            "TestTheToolsSentAreTheGatewaysList"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "internal/harnesstest/unreasoned_test.go",
           "tests": [
             "TestRepliesThatStopReasoningGoFromAMessageToASummaryAndNeverEndTheTurn",
@@ -13849,6 +13861,19 @@
             "TestSearchInputsFollowsTheReleasesDefault",
             "TestAnUnknownDefaultViewIsRefused",
             "TestAnIndexWithoutADefaultViewIsUnchanged"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "runnerimage/toolsrv/definitions_test.go",
+          "tests": [
+            "TestTheToolDefinitionsMatchTheirGoldenFiles",
+            "TestEachSetOfToolDefinitionsStaysUnderItsCeiling"
           ],
           "fuzz": [],
           "benchmarks": [],
