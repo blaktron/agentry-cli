@@ -138,6 +138,14 @@ func TestApplyManagedHoldsBudgetsAndThePolicy(t *testing.T) {
 	if !p.Policy.MalwareCheckOn() || pol.MalwareCheckOn() {
 		t.Errorf("the run's policy holds the check %v, the caller's %v", p.Policy.MalwareCheckOn(), pol.MalwareCheckOn())
 	}
+	// A limit the caps held is the managed settings' to raise; one they
+	// left as asked is the run's.
+	for limit, managed := range map[string]bool{LimitTime: true, LimitCost: true, LimitTurns: false} {
+		var got *LimitReached
+		if !errors.As(limitReached(&p, limit, errors.New("stopped")), &got) || got.Limit != limit || got.Managed != managed {
+			t.Errorf("%s: %+v, want managed %v", limit, got, managed)
+		}
+	}
 }
 
 // What a run was admitted with, and where it is asked to deliver, is held

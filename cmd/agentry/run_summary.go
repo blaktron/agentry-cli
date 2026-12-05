@@ -166,8 +166,10 @@ func printRunSummary(w io.Writer, env *receipt.Envelope) {
 // meaning, the cause as the receipt records it (its first line after the
 // label, the rest indented beneath, since a gateway's log tail or an agent's
 // stderr tail rides along in it, each line made safe for a terminal), the
-// receipts folder when the run has one, and the retry hint.
-func failureReport(err error, receipts string) []string {
+// receipts folder when the run has one, and the retry hint. A run stopped
+// at a limit is told the setting that raises it, and where tells where the
+// run had got to.
+func failureReport(err error, receipts string, where ...string) []string {
 	class := engine.ExitClassOf(exitCodeOfRun(err))
 	lines := []string{paint(os.Stderr, colorRed, fmt.Sprintf("agentry: run failed: %s: %s", class.Name, class.Meaning))}
 	text, detail := describeError(err)
@@ -179,6 +181,13 @@ func failureReport(err error, receipts string) []string {
 	if flags.verbose && detail != "" && detail != text {
 		lines = append(lines, "  detail: "+termtext.Safe(detail))
 	}
+	var lim *engine.LimitReached
+	if errors.As(err, &lim) {
+		if advice := limitAdvice(lim); advice != "" {
+			lines = append(lines, "  "+advice)
+		}
+	}
+	lines = append(lines, whereLines(where)...)
 	if receipts != "" {
 		lines = append(lines, "  receipts: "+receipts)
 	}
@@ -218,7 +227,7 @@ func exitCodeOfRun(err error) int {
 // reports "interrupted" under the cli class, as its envelope does; an error
 // of another class keeps its class, which is the code the process exits
 // with. The receipts folder is named only once the run has one on disk.
-func reportFailure(w io.Writer, err error, interrupted bool, outDir string) error {
+func reportFailure(w io.Writer, err error, interrupted bool, outDir string, where ...string) error {
 	shown := err
 	if interrupted && exitCodeOfRun(err) == engine.ExitCLI {
 		shown = engine.Classify(engine.ExitCLI, errors.New("interrupted"))
@@ -229,7 +238,7 @@ func reportFailure(w io.Writer, err error, interrupted bool, outDir string) erro
 			receipts = filepath.Join(outDir, "receipts")
 		}
 	}
-	for _, line := range failureReport(shown, receipts) {
+	for _, line := range failureReport(shown, receipts, where...) {
 		_, _ = fmt.Fprintln(w, line)
 	}
 	return &reportedError{err: err}

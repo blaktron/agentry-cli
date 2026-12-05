@@ -243,7 +243,7 @@ func (rd *runDirs) woundDownOutcome(out agentOutcome, p Params, stopped bool) ag
 		open = toolsrv.OpenSteps(steps)
 	}
 	if len(open) > 0 {
-		out.err = Classify(ExitTimeout, fmt.Errorf("run timed out after %ds: the agent was asked for its answer at the limit and answered with %s of its checklist open", p.Budgets.TimeoutSeconds, plural(len(open), "step")))
+		out.err = Classify(ExitTimeout, limitReached(&p, LimitTime, fmt.Errorf("run timed out after %ds: the agent was asked for its answer at the limit and answered with %s of its checklist open", p.Budgets.TimeoutSeconds, plural(len(open), "step"))))
 	}
 	return out
 }

@@ -663,6 +663,9 @@ func TestTurnBudgetKillsRun(t *testing.T) {
 	if !strings.Contains(err.Error(), "turn budget exceeded (2 tool calls)") {
 		t.Errorf("error = %q, want the budget named", err.Error())
 	}
+	if lim := (*LimitReached)(nil); !errors.As(err, &lim) || lim.Limit != LimitTurns || lim.Managed {
+		t.Errorf("the failure names its limit as %+v", lim)
+	}
 
 	// The limit itself is within the budget, one past it is not.
 	for _, tc := range []struct {
@@ -715,6 +718,9 @@ func TestCostBudgetKillsRun(t *testing.T) {
 			if env.ExitCode != ExitBudget || env.Status != "error" {
 				t.Fatalf("envelope = %+v", env)
 			}
+			if lim := (*LimitReached)(nil); !errors.As(err, &lim) || lim.Limit != LimitCost || lim.Managed {
+				t.Errorf("the failure names its limit as %+v", lim)
+			}
 		})
 	}
 
@@ -759,6 +765,9 @@ func TestTimeoutKillsRun(t *testing.T) {
 	var ce *ClassifiedError
 	if !errors.As(err, &ce) || ce.Code != ExitTimeout || !strings.Contains(err.Error(), "run timed out after 1s") {
 		t.Fatalf("want exit %d naming the timeout, got %v", ExitTimeout, err)
+	}
+	if lim := (*LimitReached)(nil); !errors.As(err, &lim) || lim.Limit != LimitTime || lim.Managed {
+		t.Errorf("the failure names its limit as %+v", lim)
 	}
 }
 

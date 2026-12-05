@@ -1,0 +1,29 @@
+0s of 30m
+calling fs_read · 2m40s of 30m
+calling fs_list (+1) · 2m45s of 30m
+calling fs_read · 3m05s of 30m
+3m20s of 30m
+calling write_report · 5m05s of 30m
+5m20s of 30m
+calling export_pdf · 6m35s of 30m
+6m50s of 30m
+calling fs_list · 8m50s of 30m
+calling scratch_read (+1) · 8m55s of 30m
+calling fs_list · 9m15s of 30m
+9m30s of 30m
+calling fs_read · 12m10s of 30m
+calling fs_list (+1) · 12m15s of 30m
+calling fs_list · 12m35s of 30m
+12m50s of 30m
+calling write_report · 15m25s of 30m
+15m40s of 30m
+calling fs_list · 17m25s of 30m
+calling checklist (+1) · 17m30s of 30m
+calling fs_list · 17m45s of 30m
+18m05s of 30m
+calling fs_read · 20m55s of 30m
+calling fs_list (+1) · 21m of 30m
+calling fs_read · 21m25s of 30m
+21m30s of 30m
+calling write_report · 23m of 30m
+23m15s of 30m

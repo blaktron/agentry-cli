@@ -102,6 +102,7 @@ PURPOSES = {
     "pkg/runner/setup": "The operator-experience flows: first-run machine setup with LLM-provider configuration, the guided",
     "pkg/runner/skill": "Reads Agent Skills folders: a SKILL.md whose frontmatter names the skill and says when to use it, and the",
     "pkg/runner/sources": "The input-source seam",
+    "pkg/runner/status": "What a run is doing, from its events: the step in progress, the tool being called, time, the conversation's size and cost, in one line",
     "pkg/runner/spec": "The run plan — the deterministic artifact the capability compiler produces at install time and the engine",
     "pkg/runner/targethost": "Readies a run's target hosts before anything starts: a target host is a machine the person names when a",
     "pkg/runner/unsafeexec": "The data side of Unsafe Mode: the unsafe base image's command index, extras list and ambiguous list, read",
