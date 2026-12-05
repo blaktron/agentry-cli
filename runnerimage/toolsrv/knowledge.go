@@ -92,10 +92,10 @@ func knowledgeListSchema() map[string]any {
 
 func knowledgeSearchSchema() map[string]any {
 	return objSchema(map[string]any{
-		"pack":  strProp("the pack to search; may be omitted when one pack is attached"),
-		"query": strProp("a word or a phrase; case does not matter, and a page holding every word matches when the phrase is nowhere"),
-		"scope": strProp("wiki (the compiled pages, the default), sources (the documents they cite), or all"),
-		"limit": intProp(fmt.Sprintf("the most results to return (default %d, at most %d)", defaultSearchResults, maxSearchResults)),
+		"pack":       strProp("the pack to search; may be omitted when one pack is attached"),
+		"query":      strProp("a word or a phrase; case does not matter, and a page holding every word matches when the phrase is nowhere"),
+		"scope":      strProp("wiki (the compiled pages, the default), sources (the documents they cite), or all"),
+		"maxResults": intProp(fmt.Sprintf("the most results to return (default %d, at most %d)", defaultSearchResults, maxSearchResults)),
 	}, "query")
 }
 
@@ -252,7 +252,10 @@ func (s *server) toolKnowledgeSearch(raw json.RawMessage) (string, bool) {
 		Pack  string `json:"pack"`
 		Query string `json:"query"`
 		Scope string `json:"scope"`
-		Limit int    `json:"limit"`
+		// MaxResults is the name every search tool gives the count;
+		// Limit, the name this tool gave it first, is still read.
+		MaxResults int `json:"maxResults"`
+		Limit      int `json:"limit"`
 	}
 	if err := unmarshalArgs(raw, &a); err != nil {
 		return "knowledge_search: " + err.Error(), true
@@ -272,7 +275,10 @@ func (s *server) toolKnowledgeSearch(raw json.RawMessage) (string, bool) {
 	default:
 		return "knowledge_search: scope must be wiki, sources or all", true
 	}
-	limit := a.Limit
+	limit := a.MaxResults
+	if limit <= 0 {
+		limit = a.Limit
+	}
 	if limit <= 0 {
 		limit = defaultSearchResults
 	}

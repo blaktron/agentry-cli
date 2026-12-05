@@ -21,6 +21,7 @@
 package toolsrv
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -765,15 +766,18 @@ func unwrapURLError(err error) error {
 
 func webSearchSchema() map[string]any {
 	return objSchema(map[string]any{
-		"query": strProp("What to search the web for, 1 to 400 characters."),
-		"count": intProp("How many results, 1 to 10 (default 5)."),
+		"query":      strProp("What to search the web for, 1 to 400 characters."),
+		"maxResults": intProp("How many results, 1 to 10 (default 5)."),
 	}, "query")
 }
 
 func (s *server) toolWebSearch(raw json.RawMessage) (string, bool) {
 	var a struct {
 		Query string `json:"query"`
-		Count int    `json:"count"`
+		// MaxResults is the name every search tool gives the count;
+		// Count, the name this tool gave it first, is still read.
+		MaxResults int `json:"maxResults"`
+		Count      int `json:"count"`
 	}
 	if err := unmarshalArgs(raw, &a); err != nil {
 		return "web_search: " + err.Error(), true
@@ -792,7 +796,7 @@ func (s *server) toolWebSearch(raw json.RawMessage) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
 	defer cancel()
-	hits, err := w.searcher.Search(ctx, q, websearch.ClampCount(a.Count))
+	hits, err := w.searcher.Search(ctx, q, websearch.ClampCount(cmp.Or(a.MaxResults, a.Count)))
 	if err != nil {
 		s.record(LedgerEntry{Tool: ToolWebSearch, Refused: "the search did not answer"})
 		return "web_search: the search did not answer; try again, or read a page you already know", true

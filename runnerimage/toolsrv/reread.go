@@ -28,7 +28,7 @@ const RereadStub = "unchanged since your earlier call in this turn; call again w
 
 // freshProp is the argument that always serves the page.
 func freshProp() map[string]any {
-	return boolProp("true to be served the page again even if this turn already read it unchanged (an identical re-read is otherwise answered \"unchanged\")")
+	return boolProp("true to serve the page again though this turn read it unchanged (otherwise answered \"unchanged\")")
 }
 
 // rereadLog is what a run's read tools served in the current turn.
