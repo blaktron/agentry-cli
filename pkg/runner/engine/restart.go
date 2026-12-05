@@ -78,7 +78,9 @@ func (rd *runDirs) earlyEndAsk(ctx context.Context, p Params, out agentOutcome) 
 		return "", ""
 	}
 	h := p.Plan.Harness
-	if h.Resume == nil || h.Host != nil || h.OneTurn != nil || out.usage.Turns == 0 ||
+	// A run told its time is running out is started again for nothing:
+	// it has been told to finish.
+	if rd.wind.noticed() || h.Resume == nil || h.Host != nil || h.OneTurn != nil || out.usage.Turns == 0 ||
 		len(rd.restarts) >= finishChecks || !rd.canRestartAfter(ctx, finishCheckMargin) ||
 		(rd.callsLedger != "" && blockedOf(rd.callsLedger) != nil) {
 		return "", ""

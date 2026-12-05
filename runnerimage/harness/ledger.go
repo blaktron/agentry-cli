@@ -264,6 +264,10 @@ func tasks(entries []convo.Entry, keep int) (first, latest string) {
 		if e.Kind != convo.KindUser || (e.Note != "" && e.Note != convo.NoteSteer) {
 			continue
 		}
+		// A message the runner sent in its own name is not the person's.
+		if e.Note == convo.NoteSteer && strings.HasPrefix(e.Text, runtimeNote) {
+			continue
+		}
 		if first == "" && e.Note == "" {
 			first = e.Text
 			if keep > 0 && i >= keep {

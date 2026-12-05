@@ -35,6 +35,9 @@ type stopGate struct {
 	// prompt is done once the task has been written, or could not be.
 	prompt chan struct{}
 	once   sync.Once
+	// mu keeps the commands whole: the wind-down's timer writes as the
+	// collector's goroutine answers.
+	mu sync.Mutex
 }
 
 // openStopGate opens the harness's stdin and writes the task to it as the
@@ -60,8 +63,15 @@ func (g *stopGate) stdin() io.Reader { return g.r }
 // that its turn ends. A harness that has gone is not told; its exit is the
 // run's outcome.
 func (g *stopGate) answer(message string) {
+	g.write(g.adapter.EndingAnswer(message))
+}
+
+// write writes commands to the harness once the task has been written.
+func (g *stopGate) write(commands []byte) {
 	<-g.prompt
-	_, _ = g.w.Write(g.adapter.EndingAnswer(message))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, _ = g.w.Write(commands)
 }
 
 // close ends the harness's stdin once its process has ended. A nil gate is
@@ -83,7 +93,9 @@ func (g *stopGate) close() {
 // the running start's collector, read and reset on the goroutine that
 // records its events.
 func (rd *runDirs) endingAnswer(ctx context.Context, p Params, c *eventCollector) string {
-	if len(rd.restarts) >= finishChecks || !rd.canRestartAfter(ctx, finishCheckMargin) ||
+	// A run told its time is running out is asked nothing more: it has
+	// been told to finish.
+	if rd.wind.noticed() || len(rd.restarts) >= finishChecks || !rd.canRestartAfter(ctx, finishCheckMargin) ||
 		(rd.callsLedger != "" && blockedOf(rd.callsLedger) != nil) {
 		return ""
 	}

@@ -64,6 +64,7 @@ type (
 		Instructions    string   `json:"instructions,omitempty"`
 		Input           []any    `json:"input"`
 		Tools           []rTool  `json:"tools,omitempty"`
+		Choice          string   `json:"tool_choice,omitempty"`
 		Parallel        bool     `json:"parallel_tool_calls,omitempty"`
 		Stream          bool     `json:"stream"`
 		Store           bool     `json:"store"`
@@ -89,6 +90,9 @@ func (c *Responses) body(req Request) ([]byte, error) {
 		// The model may make calls that do not depend on each other in
 		// one reply.
 		out.Parallel = true
+	}
+	if req.NoCalls && len(out.Tools) > 0 {
+		out.Choice = "none"
 	}
 	for _, m := range req.Messages {
 		out.Input = append(out.Input, responsesItems(m)...)

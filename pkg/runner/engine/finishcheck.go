@@ -240,7 +240,7 @@ func makeChecklistCopy(rd *runDirs) error {
 // finishCheckDue is restartHarness's test for a finish check: the open steps
 // to ask about, when another ask is allowed and time remains for it.
 func (rd *runDirs) finishCheckDue(ctx context.Context, p Params, out agentOutcome) []toolsrv.Step {
-	if len(rd.restarts) >= finishChecks || !rd.canRestartAfter(ctx, finishCheckMargin) {
+	if rd.wind.noticed() || len(rd.restarts) >= finishChecks || !rd.canRestartAfter(ctx, finishCheckMargin) {
 		return nil
 	}
 	return openStepsAtFinish(p, rd, out)

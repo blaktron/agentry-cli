@@ -43,6 +43,9 @@ const (
 	// notRunNoAsk answers a call in a reply that did not end by asking for
 	// its calls.
 	notRunNoAsk = "Not run: the reply did not end by asking for its tool calls to be run."
+	// notRunWords answers a call in a reply that was asked for in words
+	// only.
+	notRunWords = "Not run: this reply was asked for in words only, with no tool calls."
 	// notRunArguments answers a call whose arguments are not an object.
 	notRunArguments = "Not run: the arguments were not a JSON object. Make the call again with arguments that match the tool's schema."
 	// notRunDenied answers a call the runner did not permit.
@@ -319,6 +322,21 @@ func (h *Harness) Close() error {
 // A ctx cancelled with ErrStopped as its cause stops the turn: it ends as
 // interrupted, which is no failure.
 func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
+	return h.prompt(ctx, text, "")
+}
+
+// Finish adds text to the conversation as the runner's last ask, marked as
+// the runtime's, and runs a turn in which the model may answer in words
+// only: no call it makes is run, and the runner is not asked whether the
+// turn ends. It returns as Prompt does.
+func (h *Harness) Finish(ctx context.Context, text string) (string, error) {
+	return h.prompt(ctx, runtimeNote+text, convo.NoteFinal)
+}
+
+// prompt runs a turn that starts with text, recorded with note: a prompt
+// when note is empty, the runner's last ask when it is NoteFinal.
+func (h *Harness) prompt(ctx context.Context, text, note string) (string, error) {
+	words := note == convo.NoteFinal
 	h.turn = ctx
 	h.said.Reset()
 	// A turn's first request follows a wait for the person, long enough
@@ -330,8 +348,8 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 	}
 	// A prompt the conversation already ends with, which no reply followed,
 	// is the same message sent again after a failure: it is there once.
-	if !h.unanswered(text) {
-		if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Text: text}); err != nil {
+	if note != "" || !h.unanswered(text) {
+		if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Text: text, Note: note}); err != nil {
 			return h.endFailed(proto.ClassHarness, err)
 		}
 	}
@@ -390,6 +408,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			Messages:  msgs,
 			Tools:     h.tools,
 			MaxTokens: h.cfg.Model.MaxOutputTokens,
+			NoCalls:   words,
 		}
 		reply, err := h.stream(ctx, req, h.delta)
 		if err != nil {
@@ -452,6 +471,18 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			continue
 		}
 
+		// A reply asked for in words is its text alone: a call its server
+		// let through is answered as not run. A reply of calls alone is
+		// then no answer, and a stub stands for it.
+		if words && len(calls) > 0 {
+			for i, c := range calls {
+				if err := h.result(c, i+1, llm.Part{Failed: true, Text: notRunWords}); err != nil {
+					return h.endFailed(proto.ClassHarness, err)
+				}
+			}
+			calls = nil
+		}
+
 		// asked is how many calls the reply made, run or not.
 		asked := len(calls)
 
@@ -499,7 +530,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 				return h.endStopped(), nil
 			}
 			empties++
-			if err := h.emptyReply(empties); err != nil {
+			if err := h.emptyReply(empties, words); err != nil {
 				return h.endFailed(proto.ClassHarness, err)
 			}
 			if empties > emptyReplies {
@@ -512,6 +543,10 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 			continue
 		}
 		empties = 0
+		if len(calls) == 0 && words {
+			// The last ask is answered: nothing more is taken.
+			return h.end(proto.EndAnswered, answer.String()), nil
+		}
 		if len(calls) == 0 {
 			// The model answered. A message the runner sent while it did
 			// is the conversation's next, and the turn goes on.
@@ -714,20 +749,27 @@ const (
 	emptyNote = runtimeNote + "your last answer held no text and no tool call, so there was nothing to act on. " +
 		"Take the next step of the task with a tool call, or give your final answer. " +
 		"Another answer with nothing in it ends the turn."
+	// emptyWordsNote is emptyNote for a reply asked for in words only.
+	emptyWordsNote = runtimeNote + "your last answer held no text, and no tool call is run now. " +
+		"Give your final answer in words, from what you have."
 )
 
 // emptyReply puts a stub in place of a reply that held no text and no call,
 // so the model is sent a message of its own where the reply was, and, when
 // the model is to be asked again, tells it so. n is how many such replies
 // have now followed one another.
-func (h *Harness) emptyReply(n int) error {
+func (h *Harness) emptyReply(n int, words bool) error {
 	if err := h.log.Append(convo.Entry{Kind: convo.KindStub, Text: emptyStub, Reason: convo.NoteEmpty}); err != nil {
 		return err
+	}
+	note := emptyNote
+	if words {
+		note = emptyWordsNote
 	}
 	text := "A reply of the model held no text and no tool call, and the model was asked again."
 	if n > emptyReplies {
 		text = "A reply of the model held no text and no tool call, as the one before it did, and the turn ended there."
-	} else if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteEmpty, Text: emptyNote}); err != nil {
+	} else if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteEmpty, Text: note}); err != nil {
 		return err
 	}
 	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: n, Text: text})

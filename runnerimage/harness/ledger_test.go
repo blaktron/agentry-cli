@@ -208,6 +208,9 @@ func TestThePersonsWordsArePutBackUnlessTheConversationStillHoldsThem(t *testing
 		// What the person sends while a turn is under way is theirs too.
 		{Kind: convo.KindUser, Text: "Use b.txt instead.", Note: convo.NoteSteer},
 		{Kind: convo.KindUser, Text: "a runtime message", Note: convo.NoteNudge},
+		// What the runner sends in its own name is not.
+		{Kind: convo.KindUser, Text: runtimeNote + "time is short.", Note: convo.NoteSteer},
+		{Kind: convo.KindUser, Text: runtimeNote + "answer now.", Note: convo.NoteFinal},
 		{Kind: convo.KindAssistant, Parts: []llm.Part{{Kind: llm.Text, Text: "Fine."}}},
 	}
 	if first, latest := tasks(entries, 0); first != "Do the task." || latest != "Use b.txt instead." {

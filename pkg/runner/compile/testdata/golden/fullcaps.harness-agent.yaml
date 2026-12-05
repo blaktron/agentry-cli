@@ -101,7 +101,7 @@ agents:
 
       ## Working well
 
-      - The run is stopped at its limits of turns, time and cost. Keep each call purposeful, and do not repeat a call whose answer you already have.
+      - @@RUN_LIMITS@@ Keep each call purposeful, and do not repeat a call whose answer you already have.
       - Report only what you found. Never invent a file's contents, a tool's result, a source or a citation, and say what you could not check.
       - Never call anything "safe": say what was checked and what was found.
       - Never put a credential, a token or a personal secret in a report or an answer.

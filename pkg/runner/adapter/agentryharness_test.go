@@ -634,6 +634,25 @@ func TestAgentryHarnessFramesTheRunnersCommands(t *testing.T) {
 	if c := read(g.EndingAnswer("")); c.Type != proto.CmdAccept || c.Text != "" {
 		t.Errorf("an answer to end: %+v", c)
 	}
+	w, ok := a.(WindsDown)
+	if !ok {
+		t.Fatal("the adapter's harness takes a message mid-turn, and the adapter does not say so")
+	}
+	if c := read(w.SteerCommand("Time is short.")); c.Type != proto.CmdSteer || c.Text != "Time is short." {
+		t.Errorf("the notice: %+v", c)
+	}
+	last := w.LastAskCommands("Answer now.")
+	cut := bytes.IndexByte(last, '\n') + 1
+	if c := read(last[:cut]); c.Type != proto.CmdInterrupt {
+		t.Errorf("the stop before the last ask: %+v", c)
+	}
+	if c := read(last[cut:]); c != (proto.Command{Type: proto.CmdPrompt, Text: "Answer now.", NoCalls: true}) {
+		t.Errorf("the last ask: %+v", c)
+	}
+	// The harness's word that the runner stopped its turn.
+	if evs := a.Events([]byte(`{"type":"turn_end","reason":"interrupted","v":2,"seq":9}`)); len(evs) != 1 || evs[0].Kind != EventTurnStopped {
+		t.Errorf("a stopped turn reads as %+v", evs)
+	}
 }
 
 // The long-run settings follow the model's server and the plan.

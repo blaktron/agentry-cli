@@ -86,6 +86,8 @@ const (
 	// NoteEmpty is the runtime's message after a reply that held no text
 	// and no call.
 	NoteEmpty = "empty"
+	// NoteFinal is the runner's last ask of a run, answered with no call.
+	NoteFinal = "final"
 )
 
 // Entry is one line of the file. Kind says which fields are set.

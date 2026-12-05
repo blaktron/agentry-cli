@@ -540,15 +540,19 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	// finish lists and delivers the run's deliverables once teardown has
 	// stopped every container the run started and found nothing it could not
 	// delete: a run that teardown fails lists and delivers none.
-	var finish func()
+	var finish, listOnly func()
 	defer func() {
 		td.run()
 		// What teardown could not delete turns the run's outcome.
-		if err := td.reportLeftFiles(env); err != nil && outErr == nil {
-			outErr = err
+		lerr := td.reportLeftFiles(env)
+		if lerr != nil && outErr == nil {
+			outErr = lerr
 		}
-		if finish != nil && outErr == nil && env.Status == "ok" {
+		switch {
+		case finish != nil && outErr == nil && env.Status == "ok":
 			finish()
+		case listOnly != nil && lerr == nil:
+			listOnly()
 		}
 	}()
 
@@ -645,6 +649,9 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	// harness needs the published gateway and proxy addresses, known only
 	// now; the replacer learns them too.
 	rep = rd.replacer()
+	// The System Prompt names the run's limits when it winds down
+	// (spec.PHRunLimits).
+	rd.wind, rd.budgets = newWindDown(p), p.Budgets
 	if err := renderPlanFiles(p.Plan, p.PlanDir, rd, nativePath, "harness"); err != nil {
 		return fail(env, redact, err)
 	}
@@ -679,6 +686,7 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	env.Usage.WallMS = time.Since(start).Milliseconds()
 	env.Checklist = checklistRecord(rd)
 	env.Restarts = rd.restarts
+	env.WindDown = rd.wind.record()
 
 	// The gateway's own log (tool-call log included, --log-calls) is
 	// part of the audit trail; collect before teardown kills it.
@@ -743,6 +751,13 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 
 	if outcome.err != nil {
 		env.Result = receipt.TextResult(outcome.lastText)
+		var ce *ClassifiedError
+		if outcome.woundDown && ctx.Err() == nil && errors.As(outcome.err, &ce) && ce.Code == ExitTimeout {
+			// A run asked for its answer at its limit keeps what it
+			// wrote, listed as a successful run's is, and delivered
+			// nowhere.
+			listOnly = func() { listDeliverables(env, rd, p) }
+		}
 		if ctx.Err() != nil {
 			// The person (or the client driving the CLI) interrupted the
 			// run: not the harness's failure, and not a budget — its own
@@ -851,6 +866,9 @@ type agentOutcome struct {
 	// atCapacity: the harness exited failing on a capacity answer
 	// (capacity.go).
 	atCapacity bool
+	// woundDown: the harness was asked for its answer at the run's limit
+	// (winddown.go), so a timeout still lists the run's deliverables.
+	woundDown bool
 	// transient names the passing model failure the harness exited on,
 	// a capacity answer included; empty for any other end (capacity.go).
 	transient string
@@ -1455,8 +1473,13 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 				collector.onTurnEnding = func() { gate.answer(rd.endingAnswer(agentCtx, p, collector)) }
 			}
 		}
+		stopWind := func() {}
+		if winds, ok := p.Adapter.(adapter.WindsDown); ok && gate != nil {
+			stopWind = rd.startWindDown(agentCtx, gate, winds, p)
+		}
 		done := consumeGuarded(collector, pr, cancelCause)
 		exit, runErr = dockerx.RunForegroundUnder(agentCtx, d, runSpec, "agent container", stdin, pw, stderrFile)
+		stopWind()
 		gate.close()
 		_ = pw.Close()
 		<-done
@@ -1470,6 +1493,9 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	_ = d.RemoveForce(ctx, name)
 
 	var refused *adapter.OrgPolicyRefusal
+	if collector.lastText == "" {
+		collector.lastText = collector.stoppedText
+	}
 	out := agentOutcome{lastText: collector.lastText, answerInReasoning: collector.answerInReasoning(), usage: collector.usage(),
 		conversationCost: max(collector.costUSD, collector.carriedCost)}
 	switch {
@@ -1518,7 +1544,7 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	default:
 		out.emptyAnswer = collector.emptyEnd()
 	}
-	return out
+	return rd.woundDownOutcome(out, p, collector.turnStopped)
 }
 
 // answerCutError ends a run whose last answer stopped at the model's output
@@ -1685,6 +1711,11 @@ type eventCollector struct {
 	// onTurnEnding answers a harness that asks before it ends a turn
 	// (adapter.EventTurnEnding); nil when the run's harness never asks.
 	onTurnEnding func()
+	// stoppedText is what the model had written of the turn the runner
+	// stopped (adapter.EventTurnStopped), the run's text when no answer
+	// followed. turnStopped says the harness stopped a turn.
+	stoppedText string
+	turnStopped bool
 	// answerCut: the harness's last answer ended at the output limit.
 	answerCut     bool
 	inTok, outTok int64
@@ -1857,6 +1888,13 @@ func (c *eventCollector) record(ev adapter.Event) {
 		if c.onTurnEnding != nil {
 			c.onTurnEnding()
 		}
+	case adapter.EventTurnStopped:
+		// The runner stopped the turn to ask for the answer: what the
+		// model had written of it is no answer, and stands only until
+		// the answer comes.
+		c.turnStopped = true
+		c.stoppedText = c.lastText
+		c.discardText()
 	case adapter.EventAssistantText:
 		// Whitespace alone is not an answer.
 		if strings.TrimSpace(ev.Text) != "" {
