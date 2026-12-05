@@ -264,9 +264,11 @@ func TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun(t *testin
 	c := &eventCollector{adapter: ad, events: &events, redact: newRedactor("", map[string]string{"KEY": held}, nil)}
 	c.consume(strings.NewReader(strings.Join([]string{
 		`{"v":2,"seq":1,"type":"usage","usage":{"input":900,"output":30,"contextTokens":930,"contextLimit":1000}}`,
-		`{"v":2,"seq":2,"type":"usage","usage":{"input":940,"output":40,"contextTokens":980,"request":"summary"}}`,
-		`{"v":2,"seq":3,"type":"usage","usage":{"input":0,"output":0,"contextTokens":120,"compacted":true}}`,
-		`{"v":2,"seq":4,"type":"warning","code":"compaction","reason":"threshold","text":"The conversation was replaced by a summary of it.","summary":"The key the tool printed was ` + held + `."}`,
+		`{"v":2,"seq":2,"type":"tool_call","callId":"c1","tool":"fs_read","arguments":{"path":"keys/` + held + `.txt"}}`,
+		`{"v":2,"seq":3,"type":"tool_result","callId":"c1","tool":"fs_read","text":"key=` + held + `"}`,
+		`{"v":2,"seq":4,"type":"usage","usage":{"input":940,"output":40,"contextTokens":980,"request":"summary"}}`,
+		`{"v":2,"seq":5,"type":"usage","usage":{"input":0,"output":0,"contextTokens":120,"compacted":true}}`,
+		`{"v":2,"seq":6,"type":"warning","code":"compaction","reason":"threshold","text":"The conversation was replaced by a summary of it.","summary":"The key the tool printed was ` + held + `."}`,
 	}, "\n") + "\n"))
 	if got := events.String(); strings.Contains(got, held) || !strings.Contains(got, `"summary":"The key the tool printed was [redacted]."`) {
 		t.Fatalf("the event receipt: %s", got)
@@ -298,13 +300,26 @@ func TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, got := range map[string]string{"the report": text.String(), "the report as JSON": string(doc), "the transcript": report.Transcript()} {
+	traj, _, err := runreport.LoadTrajectory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, err := json.Marshal(traj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"the report": text.String(), "the report as JSON": string(doc), "the transcript": report.Transcript(), "the export": string(exported)} {
 		if strings.Contains(got, held) {
 			t.Errorf("%s carries the secret: %s", name, got)
 		}
 	}
 	if !strings.Contains(text.String(), "The key the tool printed was [redacted].") {
 		t.Errorf("the report lost the masked summary:\n%s", text.String())
+	}
+	for _, want := range []string{`"message":"The key the tool printed was [redacted]."`, `"arguments":{"path":"keys/[redacted].txt"}`, `"content":"key=[redacted]"`} {
+		if !strings.Contains(string(exported), want) {
+			t.Errorf("the export has no %s: %s", want, exported)
+		}
 	}
 }
 
@@ -358,5 +373,18 @@ func TestReasoningIsKeptMaskedInTheReceiptAndIsNeverTheAnswer(t *testing.T) {
 		if strings.Contains(s, "will not repeat it") || strings.Contains(s, held) {
 			t.Errorf("%s holds the model's reasoning: %s", name, s)
 		}
+	}
+	// The export is a record of the run for a viewer, so it carries the
+	// reasoning as the receipt keeps it: masked.
+	traj, _, err := runreport.LoadTrajectory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exported, err := json.Marshal(traj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(exported), held) || !strings.Contains(string(exported), `"reasoning_content":"The tool printed the key [redacted], so I will not repeat it."`) {
+		t.Errorf("the export: %s", exported)
 	}
 }

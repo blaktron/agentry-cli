@@ -1,0 +1,399 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "4f2c9a1e77b04d21",
+  "agent": {
+    "name": "agentry-harness",
+    "version": "agentry-runner:test",
+    "model_name": "anthropic/claude-test"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-12-03T21:28:19.000000Z",
+      "source": "user",
+      "message": "Read notes.txt and write a report of what it holds.\n"
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-12-03T21:28:20.340861Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "",
+      "reasoning_content": "I will look at the folder first.",
+      "tool_calls": [
+        {
+          "tool_call_id": "call-1",
+          "function_name": "fs_list",
+          "arguments": {}
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-1",
+            "content": "log.txt\t5200\nnotes.txt\t25",
+            "extra": {
+              "duration_ms": 0
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 912,
+        "completion_tokens": 31,
+        "cached_tokens": 0,
+        "extra": {
+          "cache_write_tokens": 900,
+          "context_tokens": 912,
+          "first_byte_ms": 31,
+          "took_ms": 31
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-12-03T21:28:20.373181Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "",
+      "reasoning_content": "notes.txt is the file the task names.",
+      "tool_calls": [
+        {
+          "tool_call_id": "call-2",
+          "function_name": "fs_read",
+          "arguments": {
+            "path": "notes.txt"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-2",
+            "content": "hello from the workspace\n",
+            "extra": {
+              "duration_ms": 0
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 948,
+        "completion_tokens": 27,
+        "cached_tokens": 900,
+        "extra": {
+          "context_tokens": 948,
+          "first_byte_ms": 0,
+          "took_ms": 0
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-12-03T21:28:20.374028Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "call-3",
+          "function_name": "fs_read",
+          "arguments": {
+            "path": "notes.txt"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-3",
+            "content": "hello from the workspace\n",
+            "extra": {
+              "duration_ms": 0
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 988,
+        "completion_tokens": 18,
+        "cached_tokens": 948,
+        "extra": {
+          "context_tokens": 988,
+          "first_byte_ms": 0,
+          "took_ms": 0
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 5,
+      "timestamp": "2026-12-03T21:28:20.375236Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "call-4",
+          "function_name": "fs_read",
+          "arguments": {
+            "path": "notes.txt"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-4",
+            "content": "hello from the workspace\n",
+            "extra": {
+              "duration_ms": 0
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 1028,
+        "completion_tokens": 18,
+        "cached_tokens": 988,
+        "extra": {
+          "context_tokens": 1028,
+          "first_byte_ms": 0,
+          "took_ms": 0
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 6,
+      "source": "system",
+      "message": "3 identical rounds of calls (fs_read) in a row; the model was told to reach its goal another way.",
+      "extra": {
+        "count": 3,
+        "notice": "loop_nudge",
+        "tool": "fs_read"
+      }
+    },
+    {
+      "step_id": 7,
+      "timestamp": "2026-12-03T21:28:20.375916Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "",
+      "reasoning_content": "Reading it again gains nothing. Is there a second file?",
+      "tool_calls": [
+        {
+          "tool_call_id": "call-5",
+          "function_name": "fs_read",
+          "arguments": {
+            "path": "missing.txt"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-5",
+            "content": "missing.txt: no such file",
+            "extra": {
+              "duration_ms": 1,
+              "failed": true
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 1124,
+        "completion_tokens": 35,
+        "cached_tokens": 1028,
+        "extra": {
+          "context_tokens": 1124,
+          "first_byte_ms": 0,
+          "took_ms": 0
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 8,
+      "timestamp": "2026-12-03T21:28:20.377742Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "The notes say hello from the workspace, and the second file",
+      "metrics": {
+        "prompt_tokens": 1168,
+        "completion_tokens": 64,
+        "cached_tokens": 1124,
+        "extra": {
+          "context_tokens": 1168,
+          "first_byte_ms": 0,
+          "took_ms": 0
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 9,
+      "source": "system",
+      "message": "A reply cut off at the output limit (answer) was taken out of the conversation and the model was told why (1 of 2).",
+      "extra": {
+        "count": 1,
+        "notice": "length_recovery",
+        "reason": "answer"
+      }
+    },
+    {
+      "step_id": 10,
+      "timestamp": "2026-12-03T21:28:20.378343Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "",
+      "reasoning_content": "A search will say where else the word is.",
+      "tool_calls": [
+        {
+          "tool_call_id": "call-6",
+          "function_name": "grep",
+          "arguments": {
+            "pattern": "hello",
+            "path": "."
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-6",
+            "content": "notes.txt:1:hello from the workspace\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\nlog.txt:7:hello again, and again\n",
+            "extra": {
+              "duration_ms": 25
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 1240,
+        "completion_tokens": 29,
+        "cached_tokens": 1168,
+        "extra": {
+          "context_tokens": 1240,
+          "first_byte_ms": 20,
+          "took_ms": 20
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 11,
+      "timestamp": "2026-12-03T21:28:20.425068Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "",
+      "metrics": {
+        "prompt_tokens": 1550,
+        "completion_tokens": 52,
+        "cached_tokens": 1240,
+        "extra": {
+          "context_tokens": 1550,
+          "first_byte_ms": 0,
+          "took_ms": 0
+        }
+      },
+      "llm_call_count": 1,
+      "extra": {
+        "request": "summary"
+      }
+    },
+    {
+      "step_id": 12,
+      "source": "system",
+      "message": "Note from the agent runtime, not the user: the conversation up to this point was replaced by this summary of it, to stay inside what the model can read at once.\n\nThe task is to report what notes.txt holds. It holds one line, hello from the workspace; missing.txt does not exist; a search found the word in notes.txt and in log.txt. The report is not yet written.\n\nYour notes are in checklist.md in your scratch folder: read that file before anything else, then go on from where it says you are, and keep it up to date.\n\nCarry on with the task from where the summary says you are.",
+      "extra": {
+        "code": "compaction",
+        "compaction": true,
+        "reason": "threshold",
+        "words": "The conversation was replaced by a summary of it (about 2793 tokens before, about 270 after)."
+      }
+    },
+    {
+      "step_id": 13,
+      "timestamp": "2026-12-03T21:28:20.425938Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "",
+      "reasoning_content": "Everything needed is known; write the report.",
+      "tool_calls": [
+        {
+          "tool_call_id": "call-7",
+          "function_name": "write_report",
+          "arguments": {
+            "path": "hello.md",
+            "content": "notes.txt holds: hello from the workspace\n"
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call-7",
+            "content": "report written: reports/hello.md (41 bytes)",
+            "extra": {
+              "duration_ms": 0
+            }
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 260,
+        "completion_tokens": 44,
+        "cached_tokens": 0,
+        "extra": {
+          "context_tokens": 260,
+          "first_byte_ms": 0,
+          "took_ms": 0
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 14,
+      "timestamp": "2026-12-03T21:28:20.426889Z",
+      "source": "agent",
+      "model_name": "claude-test",
+      "message": "The report is written: notes.txt holds one line, hello from the workspace.",
+      "metrics": {
+        "prompt_tokens": 296,
+        "completion_tokens": 21,
+        "cached_tokens": 260,
+        "extra": {
+          "context_tokens": 296,
+          "first_byte_ms": 0,
+          "took_ms": 0
+        }
+      },
+      "llm_call_count": 1
+    }
+  ],
+  "notes": "Not in the run's record, so not in this trajectory: the tools' definitions (a run's record names the tools a reply called, not how each was described to the model).",
+  "final_metrics": {
+    "total_prompt_tokens": 9514,
+    "total_completion_tokens": 339,
+    "total_cached_tokens": 7656,
+    "total_steps": 14
+  },
+  "extra": {
+    "agentry_run": {
+      "ending": "answered",
+      "mode": "autonomous",
+      "not_in_record": [
+        {
+          "what": "the tools' definitions",
+          "why": "a run's record names the tools a reply called, not how each was described to the model"
+        }
+      ],
+      "outcome": "ok",
+      "quickagent": "example/notes-report@1.0.0"
+    }
+  }
+}
