@@ -5870,6 +5870,16 @@
           "dependencyHints": []
         },
         {
+          "path": "pkg/runner/compile/systemprompt_size_test.go",
+          "tests": [
+            "TestEachGoldenPlansSystemPromptStaysUnderItsCeiling"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/compile/systemprompt_test.go",
           "tests": [
             "TestTheSystemPromptHeadComesFirst",
