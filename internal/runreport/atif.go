@@ -378,9 +378,12 @@ func (t *trajectoryBuilder) call(id, tool string, arguments json.RawMessage) {
 		return
 	}
 	t.flush()
-	if t.open < 0 || t.hasResults(t.open) {
-		// A call no reply is known for, or one after results of the
-		// reply before: a step of its own.
+	if t.open < 0 {
+		// A call no reply is known for: a step of its own. A call after
+		// the results of earlier calls joins their reply, since a harness
+		// that runs a reply's calls one at a time reports each result
+		// before the next call; a new reply starts with its text or its
+		// request.
 		t.steps = append(t.steps, Step{Source: SourceAgent})
 		t.open, t.answered = len(t.steps)-1, false
 	}
@@ -410,10 +413,6 @@ func (t *trajectoryBuilder) call(id, tool string, arguments json.RawMessage) {
 type callRef struct {
 	step int
 	id   string
-}
-
-func (t *trajectoryBuilder) hasResults(i int) bool {
-	return t.steps[i].Observation != nil && len(t.steps[i].Observation.Results) > 0
 }
 
 // result adds a call's result to the step that made the call: the first
@@ -495,6 +494,9 @@ func (t *trajectoryBuilder) system(message string, at time.Time, extra map[strin
 	}
 	t.flush()
 	t.steps = append(t.steps, Step{Source: SourceSystem, Message: message, Timestamp: stampText(at), Extra: extra})
+	// What comes after it is after it: a call that follows joins no reply
+	// before it.
+	t.open = -1
 }
 
 // user adds a message the harness was sent.
