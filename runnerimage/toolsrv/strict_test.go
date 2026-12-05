@@ -84,7 +84,7 @@ var strictOn = map[string]struct{ anthropic, openai bool }{
 	"take_picture":       {anthropic: true, openai: false},
 	"view_reference":     {anthropic: true, openai: true},
 	"voice_read":         {anthropic: true, openai: false},
-	"web_read":           {anthropic: true, openai: true},
+	"web_read":           {anthropic: true, openai: false},
 	"web_search":         {anthropic: true, openai: false},
 	"write_report":       {anthropic: true, openai: false},
 }

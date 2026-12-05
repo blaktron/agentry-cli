@@ -14725,7 +14725,8 @@
             "TestTheAddressRuleHoldsAtTheConnection",
             "TestWebReadRechecksEveryRedirect",
             "TestWebReadIsGETOnlyWithNoCredential",
-            "TestWebReadCapsTheTextAt32KiB",
+            "TestWebReadGivesOneResultOfTextAndReadsOn",
+            "TestALargeResultScansAPageInParts",
             "TestNothingOfTheServersOwnReachesTheModelUnscanned",
             "TestEachVerdictGoesToTheGatewaysLog",
             "TestWebReadGivesNoTextThatIsNotText",
@@ -14770,6 +14771,21 @@
       "behavior": "AI Review of what the Drafter's web tools bring back, before its model reads any of it",
       "disposition": "retain",
       "files": [
+        {
+          "path": "runnerimage/webscan/parts_test.go",
+          "tests": [
+            "TestSplitPartsCutsAtLinesAndCharacters",
+            "TestTheRegistryCountsALongTextsPartsAsOne",
+            "TestAScannerWithoutPartsScansTheTextWhole",
+            "TestMergedPartsSayWhyTheTextWasNotScanned"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
         {
           "path": "runnerimage/webscan/unreviewed_test.go",
           "tests": [

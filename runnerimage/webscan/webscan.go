@@ -273,11 +273,22 @@ type routeUsage struct {
 // Scan pushes text to POST /api/v1/model-input/scan. Anything but a 200 with
 // a known verdict is not scanned.
 func (r *Registry) Scan(ctx context.Context, source Source, text string) Result {
+	return r.ScanPart(ctx, source, text, 1)
+}
+
+// ScanPart scans part n (from 1) of one longer text: the route admits a
+// later part as part of the text before it, so the job's caps count the
+// text once (ScanInParts).
+func (r *Registry) ScanPart(ctx context.Context, source Source, text string, n int) Result {
 	if len(text) > MaxText {
 		return Result{Verdict: NotScanned, Failure: FailureTooLarge}
 	}
+	body := map[string]any{"source": string(source), "text": text}
+	if n > 1 {
+		body["part"] = n
+	}
 	var got routeScan
-	status, err := r.post(ctx, "/model-input/scan", map[string]string{"source": string(source), "text": text}, &got)
+	status, err := r.post(ctx, "/model-input/scan", body, &got)
 	if err != nil {
 		return Result{Verdict: NotScanned, Failure: routeFailure(ctx, status, err), Status: status}
 	}
@@ -419,6 +430,12 @@ func (j *Jev) Scan(ctx context.Context, source Source, text string) Result {
 		return Result{Verdict: NotScanned, Failure: FailureTooLarge}
 	}
 	return fromJudge(j.s.Scan(ctx, source, text))
+}
+
+// ScanPart scans one part of a longer text: the person's own key counts no
+// reads, so a part is scanned as any text is.
+func (j *Jev) ScanPart(ctx context.Context, source Source, text string, _ int) Result {
+	return j.Scan(ctx, source, text)
 }
 
 // fromJudge is a judge scan as a Result: the verdict, the flagged questions,
