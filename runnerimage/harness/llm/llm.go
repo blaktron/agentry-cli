@@ -34,6 +34,11 @@ const (
 	Call Kind = "call"
 	// Result is a tool call's result.
 	Result Kind = "result"
+	// Fallback marks where the server sent the request on to another model
+	// after the one asked declined it. Meta holds the server's own record
+	// of it, which goes back in place; a client whose server did not
+	// write it sends nothing for it.
+	Fallback Kind = "fallback"
 )
 
 // Part is one piece of a message.
@@ -136,11 +141,30 @@ type Response struct {
 	// it said nothing. It is not the reply's text and is in none of its
 	// parts.
 	Refusal string
-	Usage   Usage
+	// Category is the area of its policy the server named for a reply it
+	// refused, in its own word in lower case; empty when it named none.
+	Category string
+	// Declined are the attempts at the request that a model declined
+	// before another model answered it in its place, on the server's own
+	// fallback, in order. Usage and Model are those of the attempt that
+	// answered.
+	Declined []Attempt
+	Usage    Usage
 	// Model is the model that answered, as its server named it: the id a
 	// router or an alias resolved to, which need not be the one asked for.
 	// Empty when the server named none.
 	Model string
+}
+
+// Attempt is one model's attempt at a request that it declined.
+type Attempt struct {
+	// Model is the model that declined, as its server named it.
+	Model string
+	// Category is the area of its policy the server named for the
+	// decline, as Response.Category; empty when it named none.
+	Category string
+	// Usage is the attempt's token count, zero when the server gave none.
+	Usage Usage
 }
 
 // Delta is a piece of a reply as it streams: Text or Reasoning.

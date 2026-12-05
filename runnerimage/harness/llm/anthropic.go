@@ -17,6 +17,10 @@ const AnthropicBaseURL = "https://api.anthropic.com"
 // anthropicVersion is the API version the client is written against.
 const anthropicVersion = "2026-10-21"
 
+// anthropicFallbackBeta is the beta that lets a request name the models
+// its server sends it on to when the model asked declines it.
+const anthropicFallbackBeta = "server-side-fallback-2026-07-01"
+
 // Anthropic reaches a model over the Anthropic Messages API.
 type Anthropic struct {
 	// BaseURL is the server's address with no trailing slash.
@@ -35,6 +39,10 @@ type Anthropic struct {
 	// ShowReasoning asks for a summary of the thinking, which a newer
 	// model leaves empty unless asked.
 	ShowReasoning bool
+	// Fallback asks the server to send a request the model declines on
+	// to the model it recommends for what the request was declined for,
+	// where it has one; the reply then says so.
+	Fallback bool
 }
 
 // The request body. A cache marker goes on the last tool, on the system
@@ -72,6 +80,10 @@ type (
 		Source *aSource `json:"source,omitempty"`
 
 		CacheControl *aCache `json:"cache_control,omitempty"`
+
+		// raw, when set, is the whole block as the server wrote it, sent
+		// back as it came.
+		raw json.RawMessage
 	}
 	aMessage struct {
 		Role    string   `json:"role"`
@@ -93,6 +105,7 @@ type (
 		Messages  []aMessage `json:"messages"`
 		Thinking  *aThinking `json:"thinking,omitempty"`
 		Output    *aOutput   `json:"output_config,omitempty"`
+		Fallbacks string     `json:"fallbacks,omitempty"`
 	}
 	aThinking struct {
 		Type    string `json:"type"`
@@ -115,6 +128,22 @@ type reasoningMeta struct {
 
 var ephemeral = &aCache{Type: "ephemeral"}
 
+// MarshalJSON writes a block the server wrote as it came, and any other
+// block from its members.
+func (b aBlock) MarshalJSON() ([]byte, error) {
+	if b.raw != nil {
+		return b.raw, nil
+	}
+	type plain aBlock
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(plain(b)); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
 func (a *Anthropic) body(req Request) ([]byte, error) {
 	out := aRequest{Model: a.Model, MaxTokens: req.MaxTokens, Stream: true}
 	if a.Effort != "" {
@@ -123,6 +152,9 @@ func (a *Anthropic) body(req Request) ([]byte, error) {
 			out.Thinking.Display = "summarized"
 		}
 		out.Output = &aOutput{Effort: a.Effort}
+	}
+	if a.Fallback {
+		out.Fallbacks = "default"
 	}
 	if req.System != "" {
 		out.System = []aBlock{{Type: "text", Text: req.System, CacheControl: ephemeral}}
@@ -153,13 +185,14 @@ func (a *Anthropic) body(req Request) ([]byte, error) {
 		}
 		out.Messages = append(out.Messages, msg)
 	}
-	// A thinking block takes no marker, so the marker goes on the last
-	// block of a message that can carry one.
+	// A thinking block takes no marker, nor does a block that goes back
+	// as the server wrote it, so the marker goes on the last block of a
+	// message that can carry one.
 	marked := 0
 	for i := len(out.Messages) - 1; i >= 0 && marked < 2; i-- {
 		c := out.Messages[i].Content
 		for j := len(c) - 1; j >= 0; j-- {
-			if c[j].Type != "thinking" && c[j].Type != "redacted_thinking" {
+			if c[j].Type != "thinking" && c[j].Type != "redacted_thinking" && c[j].raw == nil {
 				c[j].CacheControl = ephemeral
 				marked++
 				break
@@ -204,6 +237,16 @@ func anthropicBlock(p Part) (aBlock, bool) {
 			args = json.RawMessage(`{}`)
 		}
 		return aBlock{Type: "tool_use", ID: p.CallID, Name: p.Name, Input: args}, true
+	case Fallback:
+		// The server's own record of a fallback goes back where it was.
+		// One this client did not read from the server is not its.
+		var head struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(p.Meta, &head) != nil || head.Type != "fallback" {
+			return aBlock{}, false
+		}
+		return aBlock{Type: head.Type, raw: p.Meta}, true
 	case Result:
 		b := aBlock{Type: "tool_result", ToolUseID: p.CallID, IsError: p.Failed}
 		// The API refuses an empty text block; a result with nothing in
@@ -236,6 +279,9 @@ func (a *Anthropic) Stream(ctx context.Context, req Request, onDelta func(Delta)
 	hreq.Header.Set("Content-Type", "application/json")
 	hreq.Header.Set("Accept", "text/event-stream")
 	hreq.Header.Set("anthropic-version", anthropicVersion)
+	if a.Fallback {
+		hreq.Header.Set("anthropic-beta", anthropicFallbackBeta)
+	}
 	hreq.Header.Set("x-api-key", a.Key())
 
 	res, err := a.HTTP.Do(hreq)
@@ -315,16 +361,28 @@ type aEvent struct {
 		Name string `json:"name"`
 		Text string `json:"text"`
 		Data string `json:"data"`
+		// From, To and Trigger are a fallback block's: the model that
+		// declined, the one the request went on to, and why.
+		From    aModelRef  `json:"from"`
+		To      aModelRef  `json:"to"`
+		Trigger aRefDetail `json:"trigger"`
 	} `json:"content_block"`
 	Delta struct {
-		Type        string `json:"type"`
-		Text        string `json:"text"`
-		Thinking    string `json:"thinking"`
-		Signature   string `json:"signature"`
-		PartialJSON string `json:"partial_json"`
-		StopReason  string `json:"stop_reason"`
+		Type        string      `json:"type"`
+		Text        string      `json:"text"`
+		Thinking    string      `json:"thinking"`
+		Signature   string      `json:"signature"`
+		PartialJSON string      `json:"partial_json"`
+		StopReason  string      `json:"stop_reason"`
+		StopDetails *aRefDetail `json:"stop_details"`
 	} `json:"delta"`
-	Usage aUsage `json:"usage"`
+	Usage struct {
+		aUsage
+		// Iterations is the count of each attempt at the request when
+		// the server sent it on to another model: a declined attempt is
+		// a message, the attempt that answered a fallback_message.
+		Iterations []aIteration `json:"iterations"`
+	} `json:"usage"`
 	Error struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
@@ -339,6 +397,38 @@ type aUsage struct {
 	Output    int64  `json:"output_tokens"`
 }
 
+type (
+	aModelRef struct {
+		Model string `json:"model"`
+	}
+	// aRefDetail is why a model declined: a refusal's stop details, or a
+	// fallback block's trigger.
+	aRefDetail struct {
+		Category    *string `json:"category"`
+		Explanation *string `json:"explanation"`
+	}
+	aIteration struct {
+		Type  string `json:"type"`
+		Model string `json:"model"`
+		aUsage
+	}
+)
+
+func (d *aRefDetail) category() string {
+	if d == nil || d.Category == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(*d.Category))
+}
+
+func (u aUsage) count() Usage {
+	out := Usage{Input: u.Input, CacheWrite: u.CacheWrite, Output: u.Output}
+	if u.CacheRead != nil {
+		out.CacheRead, out.CacheReported = *u.CacheRead, true
+	}
+	return out
+}
+
 // block is one content block being put together from its deltas.
 type block struct {
 	kind      string
@@ -347,6 +437,10 @@ type block struct {
 	redacted  string
 	id, name  string
 	args      strings.Builder
+	// fallback is a fallback block as the server wrote it, and declined
+	// the attempt it closes.
+	fallback json.RawMessage
+	declined Attempt
 }
 
 func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Response, error) {
@@ -355,8 +449,9 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 		byIndex = map[int]*block{}
 		// A server that names no stop reason ended the reply as it ends
 		// an answer.
-		resp    = &Response{Finish: FinishStop}
-		stopped bool
+		resp       = &Response{Finish: FinishStop}
+		stopped    bool
+		iterations []aIteration
 	)
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
@@ -381,6 +476,17 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 		case "content_block_start":
 			b := &block{kind: ev.ContentBlock.Type, id: ev.ContentBlock.ID, name: ev.ContentBlock.Name, redacted: ev.ContentBlock.Data}
 			b.text.WriteString(ev.ContentBlock.Text)
+			if b.kind == "fallback" {
+				var whole struct {
+					Block json.RawMessage `json:"content_block"`
+				}
+				_ = json.Unmarshal(data, &whole)
+				b.fallback = whole.Block
+				b.declined = Attempt{Model: ev.ContentBlock.From.Model, Category: ev.ContentBlock.Trigger.category()}
+				if to := ev.ContentBlock.To.Model; to != "" {
+					resp.Model = to
+				}
+			}
 			byIndex[ev.Index] = b
 			blocks = append(blocks, b)
 		case "content_block_delta":
@@ -408,6 +514,9 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 			if ev.Usage.Output != 0 {
 				resp.Usage.Output = ev.Usage.Output
 			}
+			if len(ev.Usage.Iterations) > 0 {
+				iterations = ev.Usage.Iterations
+			}
 			switch ev.Delta.StopReason {
 			case "end_turn", "stop_sequence":
 				resp.Finish = FinishStop
@@ -417,6 +526,10 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 				resp.Finish = FinishLength
 			case "refusal":
 				resp.Finish, resp.Stop = FinishRefusal, ev.Delta.StopReason
+				resp.Category = ev.Delta.StopDetails.category()
+				if d := ev.Delta.StopDetails; d != nil && d.Explanation != nil {
+					resp.Refusal = strings.TrimSpace(*d.Explanation)
+				}
 			case "":
 			default:
 				resp.Finish, resp.Stop = FinishOther, ev.Delta.StopReason
@@ -439,8 +552,24 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 		}
 		return nil, &Error{Class: Transport, Message: "the reply's stream ended before the reply did"}
 	}
-	for _, b := range blocks {
+	// Before the last fallback, the reply is the declined model's: only its
+	// text goes on, as the model that answered carried on from it.
+	last := -1
+	for i, b := range blocks {
+		if b.fallback != nil {
+			last = i
+			resp.Declined = append(resp.Declined, b.declined)
+		}
+	}
+	for i, b := range blocks {
+		if i < last && b.kind != "text" && b.fallback == nil {
+			continue
+		}
 		switch b.kind {
+		case "fallback":
+			if b.fallback != nil {
+				resp.Parts = append(resp.Parts, Part{Kind: Fallback, Meta: b.fallback})
+			}
 		case "text":
 			if b.text.Len() > 0 {
 				resp.Parts = append(resp.Parts, Part{Kind: Text, Text: b.text.String()})
@@ -459,7 +588,49 @@ func (a *Anthropic) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 			resp.Parts = append(resp.Parts, Part{Kind: Call, CallID: b.id, Name: b.name, Arguments: args})
 		}
 	}
+	countAttempts(resp, iterations)
 	return resp, nil
+}
+
+// countAttempts gives a reply that a fallback answered the count of each
+// attempt from the server's iterations: the declined attempts theirs, and
+// the reply that of the attempt that answered, which the server names
+// last. Iterations with no fallback in them change nothing.
+func countAttempts(resp *Response, iterations []aIteration) {
+	answered := -1
+	for i, it := range iterations {
+		if it.Type == "fallback_message" {
+			answered = i
+		}
+	}
+	if answered < 0 {
+		return
+	}
+	// Each declined attempt is the next attempt by the model its fallback
+	// names; an attempt by another model is no decline. Attempts past the
+	// fallbacks the reply held are declines it did not show.
+	n := 0
+	for _, it := range iterations[:answered] {
+		if it.Type != "message" && it.Type != "fallback_message" {
+			continue
+		}
+		if n == len(resp.Declined) {
+			resp.Declined = append(resp.Declined, Attempt{})
+		}
+		d := &resp.Declined[n]
+		if d.Model != "" && it.Model != "" && d.Model != it.Model {
+			continue
+		}
+		if it.Model != "" {
+			d.Model = it.Model
+		}
+		d.Usage = it.count()
+		n++
+	}
+	resp.Usage = iterations[answered].count()
+	if m := iterations[answered].Model; m != "" {
+		resp.Model = m
+	}
 }
 
 // isObject reports whether raw is a JSON object.

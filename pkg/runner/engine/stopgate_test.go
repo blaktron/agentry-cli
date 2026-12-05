@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -387,24 +388,29 @@ func TestATurnThatEndedWithNoAnswerFailsTheRunAndSaysWhy(t *testing.T) {
 	for name, tc := range map[string]struct {
 		script func(h *gatedIO)
 		want   string
+		reason *receipt.Reason
 	}{
 		"a refusal": {func(h *gatedIO) {
 			h.emit(proto.Event{Type: proto.TypeUsage, Usage: &proto.Usage{Input: 100, Output: 1, ContextTokens: 100}})
 			h.emit(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Text: "the model's provider refused the reply: I can't help with an overloaded server."})
 			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused})
-		}, "the model's provider refused to answer"},
+		}, "the model's provider refused to answer;", &receipt.Reason{Code: receipt.ReasonModelRefused}},
+		"a refusal in a category": {func(h *gatedIO) {
+			h.emit(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Category: "frontier_llm", Text: `the model's provider refused the reply ("refusal"), category "frontier_llm"`})
+			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused, Category: "frontier_llm"})
+		}, "the model's provider refused to answer (category frontier-llm);", &receipt.Reason{Code: receipt.ReasonModelRefused, Detail: receipt.RefusalFrontierLLM}},
 		"an ending the harness does not know": {func(h *gatedIO) {
 			h.answer("Half an answer")
 			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: "pause_turn", Text: "The model's server ended a reply"})
 			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: "pause_turn", Text: "Half an answer"})
-		}, `the model's server ended its reply for a reason the harness does not know ("pause_turn")`},
+		}, `the model's server ended its reply for a reason the harness does not know ("pause_turn")`, nil},
 		"replies that held nothing": {func(h *gatedIO) {
 			h.answer("")
 			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 1})
 			h.answer("")
 			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 2})
 			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndEmpty})
-		}, "the model returned nothing"},
+		}, "the model returned nothing", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := &gatedHarness{script: func(h *gatedIO) int {
@@ -420,6 +426,9 @@ func TestATurnThatEndedWithNoAnswerFailsTheRunAndSaysWhy(t *testing.T) {
 			var ce *ClassifiedError
 			if !errors.As(err, &ce) || ce.Code != ExitHarness || !strings.Contains(err.Error(), "harness error: "+tc.want) {
 				t.Fatalf("the run's error: %v", err)
+			}
+			if got := receipt.ReasonOf(err); !reflect.DeepEqual(got, tc.reason) {
+				t.Errorf("the run's reason: %+v, want %+v", got, tc.reason)
 			}
 			if starts, _ := g.snapshot(); starts != 1 {
 				t.Errorf("the harness was started %d times, want once", starts)

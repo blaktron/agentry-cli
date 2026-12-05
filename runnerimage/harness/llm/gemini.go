@@ -295,13 +295,15 @@ type gChunk struct {
 		Content struct {
 			Parts []json.RawMessage `json:"parts"`
 		} `json:"content"`
-		FinishReason string `json:"finishReason"`
+		FinishReason  string          `json:"finishReason"`
+		SafetyRatings []gSafetyRating `json:"safetyRatings"`
 	} `json:"candidates"`
 	// PromptFeedback is set when the server refused the request for what
 	// it holds, and then there is no candidate.
 	PromptFeedback *struct {
-		BlockReason        string `json:"blockReason"`
-		BlockReasonMessage string `json:"blockReasonMessage"`
+		BlockReason        string          `json:"blockReason"`
+		BlockReasonMessage string          `json:"blockReasonMessage"`
+		SafetyRatings      []gSafetyRating `json:"safetyRatings"`
 	} `json:"promptFeedback"`
 	UsageMetadata *struct {
 		Prompt     int64 `json:"promptTokenCount"`
@@ -311,6 +313,31 @@ type gChunk struct {
 	} `json:"usageMetadata"`
 	ModelVersion string          `json:"modelVersion"`
 	Error        json.RawMessage `json:"error"`
+}
+
+// gSafetyRating is how the server rated a request or a reply in one harm
+// category, and whether that rating is what blocked it.
+type gSafetyRating struct {
+	Category string `json:"category"`
+	Blocked  bool   `json:"blocked"`
+}
+
+// geminiCategory is the area of its policy the server named for a request
+// or a reply it withheld: the harm category of the rating that blocked it,
+// or else the reason itself where that names one (PROHIBITED_CONTENT,
+// SPII, RECITATION and the like); SAFETY with no blocking rating, and
+// OTHER, name none.
+func geminiCategory(reason string, ratings []gSafetyRating) string {
+	for _, r := range ratings {
+		if r.Blocked && r.Category != "" {
+			return strings.ToLower(strings.TrimPrefix(r.Category, "HARM_CATEGORY_"))
+		}
+	}
+	switch reason {
+	case "", "SAFETY", "OTHER", "BLOCK_REASON_UNSPECIFIED":
+		return ""
+	}
+	return strings.ToLower(reason)
 }
 
 // geminiWithheld is the set of finish reasons with which the server
@@ -326,6 +353,7 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 		finish  string
 		blocked string
 		calls   int
+		ratings []gSafetyRating
 	)
 	// Text and thoughts stream as many parts; each run of one kind becomes
 	// one part of the reply. A signed part is kept as it came.
@@ -366,6 +394,7 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 		}
 		if f := ch.PromptFeedback; f != nil && f.BlockReason != "" {
 			blocked, resp.Refusal = f.BlockReason, strings.TrimSpace(f.BlockReasonMessage)
+			ratings = append(ratings, f.SafetyRatings...)
 		}
 		for _, cand := range ch.Candidates {
 			for _, raw := range cand.Content.Parts {
@@ -401,6 +430,7 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 			if cand.FinishReason != "" {
 				finish = cand.FinishReason
 			}
+			ratings = append(ratings, cand.SafetyRatings...)
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -410,6 +440,7 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 	case finish == "" && blocked != "":
 		// The server refused the request and wrote no reply.
 		resp.Finish, resp.Stop = FinishRefusal, blocked
+		resp.Category = geminiCategory(blocked, ratings)
 	case finish == "":
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -423,6 +454,7 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 		resp.Finish = FinishStop
 	case geminiWithheld[finish]:
 		resp.Finish, resp.Stop = FinishRefusal, finish
+		resp.Category = geminiCategory(finish, ratings)
 	default:
 		resp.Finish, resp.Stop = FinishOther, finish
 	}

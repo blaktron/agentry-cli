@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -167,5 +169,92 @@ func TestAWaitLongerThanThePolicysLongestEndsTheRetries(t *testing.T) {
 	}
 	if got := wholeSeconds(me.RetryAfter); got != 61 {
 		t.Errorf("a wait of %s is said as %d seconds", me.RetryAfter, got)
+	}
+}
+
+// overloadPolicy is a retry policy with an overload schedule of its own:
+// one more attempt after another failure, four after an overload, with
+// waits of at most 5, 10, 20 and 20 seconds.
+func overloadPolicy() proto.Retry {
+	return proto.Retry{Attempts: 1, BaseSeconds: 2, MaxSeconds: 60, Capacity: &proto.Schedule{Attempts: 4, BaseSeconds: 5, MaxSeconds: 20}}
+}
+
+func TestAnOverloadedServerIsRetriedOnItsOwnSchedule(t *testing.T) {
+	busy := &llm.Error{Class: llm.Capacity, Status: 529, Message: "overloaded"}
+	model := &failing{fails: []*llm.Error{busy, busy, busy, busy}}
+	waits, warnings, err := retrying(t, overloadPolicy(), model, 0, 0, 0.5, 0)
+	if err != nil || model.asked != 5 {
+		t.Fatalf("the request was asked %d times and ended with %v", model.asked, err)
+	}
+	want := []time.Duration{2500 * time.Millisecond, 5 * time.Second, 15 * time.Second, 10 * time.Second}
+	if !slices.Equal(waits, want) || len(warnings) != len(want) {
+		t.Fatalf("waits %v, want %v; %d warnings", waits, want, len(warnings))
+	}
+	for i, ev := range warnings {
+		if ev.Class != string(llm.Capacity) || ev.Count != i+1 || !strings.Contains(ev.Text, fmt.Sprintf("attempt %d of 4", i+1)) {
+			t.Errorf("warning %d: %+v", i+1, ev)
+		}
+	}
+}
+
+func TestAnOverloadIsRetriedOnTheOrdinaryScheduleWhenItHasNoneOfItsOwn(t *testing.T) {
+	busy := &llm.Error{Class: llm.Capacity, Status: 503, Message: "unavailable"}
+	policy := overloadPolicy()
+	policy.Capacity = nil
+	model := &failing{fails: []*llm.Error{busy, busy}}
+	waits, _, err := retrying(t, policy, model, 0)
+	var me *llm.Error
+	if !errors.As(err, &me) || me.Class != llm.Capacity || model.asked != 2 || !slices.Equal(waits, []time.Duration{time.Second}) {
+		t.Errorf("asked %d times, waits %v, %v", model.asked, waits, err)
+	}
+}
+
+func TestOverloadsAndOtherFailuresAreCountedApart(t *testing.T) {
+	busy := &llm.Error{Class: llm.Capacity, Status: 529, Message: "overloaded"}
+	limited := &llm.Error{Class: llm.RateLimit, Status: 429, Message: "slow down"}
+	broken := &llm.Error{Class: llm.Transport, Message: "connection reset"}
+
+	// The rate limit takes the ordinary schedule's one attempt; the
+	// overloads after it take their own; the broken connection after them
+	// finds the ordinary schedule spent.
+	model := &failing{fails: []*llm.Error{limited, busy, busy, broken}}
+	waits, warnings, err := retrying(t, overloadPolicy(), model, 0, 0, 0)
+	var me *llm.Error
+	if !errors.As(err, &me) || me.Class != llm.Transport || model.asked != 4 {
+		t.Fatalf("asked %d times, ended with %v", model.asked, err)
+	}
+	if want := []time.Duration{time.Second, 2500 * time.Millisecond, 5 * time.Second}; !slices.Equal(waits, want) {
+		t.Errorf("waits %v, want %v", waits, want)
+	}
+	var said []string
+	for _, ev := range warnings {
+		said = append(said, fmt.Sprintf("%s %d", ev.Class, ev.Count))
+	}
+	if got, want := strings.Join(said, ", "), "rate_limit 1, capacity 1, capacity 2"; got != want {
+		t.Errorf("warnings: %s, want %s", got, want)
+	}
+
+	// Overloads past their own schedule end the request, whatever the
+	// ordinary one has left.
+	model = &failing{fails: []*llm.Error{busy, busy, busy, busy, busy}}
+	_, _, err = retrying(t, overloadPolicy(), model, 0, 0, 0, 0)
+	if !errors.As(err, &me) || me.Class != llm.Capacity || model.asked != 5 {
+		t.Errorf("asked %d times, ended with %v", model.asked, err)
+	}
+}
+
+func TestAnOverloadedServersOwnWaitIsHeldToTheOverloadSchedulesLongest(t *testing.T) {
+	policy := overloadPolicy()
+	policy.MaxSeconds = 10
+	asks := &llm.Error{Class: llm.Capacity, Status: 529, Message: "overloaded", RetryAfter: 20 * time.Second}
+	waits, warnings, err := retrying(t, policy, &failing{fails: []*llm.Error{asks}})
+	if err != nil || !slices.Equal(waits, []time.Duration{20 * time.Second}) || len(warnings) != 1 || warnings[0].RetryAfterSeconds != 20 {
+		t.Errorf("waits %v, warnings %+v, %v", waits, warnings, err)
+	}
+	asks.RetryAfter = 20*time.Second + time.Millisecond
+	model := &failing{fails: []*llm.Error{asks}}
+	waits, _, err = retrying(t, policy, model)
+	if err == nil || model.asked != 1 || len(waits) != 0 {
+		t.Errorf("a wait past the overload schedule's longest: asked %d times, waits %v, %v", model.asked, waits, err)
 	}
 }

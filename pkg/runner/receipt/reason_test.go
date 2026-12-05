@@ -109,6 +109,7 @@ func TestReasonCleanKeepsOnlyTheClosedList(t *testing.T) {
 			{"answer-in-reasoning", nil, nil},
 			{"tool-call-as-text", nil, nil},
 			{"answer-cut", nil, nil},
+			{"model-refused", []string{"cyber", "bio", "frontier-llm", "reasoning-extraction", "general-harms", "harassment", "hate-speech", "sexually-explicit", "dangerous-content", "jailbreak", "civic-integrity", "prohibited-content", "personal-data", "recitation", "blocklist", "language", "image-safety", "image-prohibited-content", "image-recitation", "other"}, nil},
 			{"host-refused", []string{"host-address", "host-key-unknown", "host-key-changed", "host-auth", "host-credential", "host-unreachable", "hosted"}, []string{question}},
 			{"desktop-refused", []string{"desktop-unavailable", "desktop-not-installed", "desktop-stopped", "desktop-paused", "desktop-declined", "desktop-unreachable", "hosted", "outside-window", "desktop-not-granted"}, []string{"blender", "unreal-engine"}},
 		}
@@ -357,7 +358,7 @@ func TestEnvelopeCarriesTheReason(t *testing.T) {
 func TestReasonCodesAreTheClosedList(t *testing.T) {
 	want := []ReasonCode{
 		ReasonAgentBlocked, ReasonAnswerCut, ReasonAnswerInReasoning, ReasonDesktopRefused, ReasonExecNotProvided, ReasonHostRefused, ReasonInputRefused, ReasonInputsNotDecoded, ReasonMCPInstallFailed,
-		ReasonMCPNotResolved, ReasonMCPRuntimeExcluded, ReasonMCPStartFailed, ReasonMCPVulnerable,
+		ReasonMCPNotResolved, ReasonMCPRuntimeExcluded, ReasonMCPStartFailed, ReasonMCPVulnerable, ReasonModelRefused,
 		ReasonOrgPolicy, ReasonOutOfCredits, ReasonPlanLimit, ReasonRunnerBlocked, ReasonSecretMissing, ReasonSignInMissing, ReasonToolCallAsText,
 	}
 	if got := ReasonCodes(); !reflect.DeepEqual(got, want) {
@@ -431,5 +432,25 @@ func TestWithCountCarriesTheCountThroughReasonOf(t *testing.T) {
 	bad := WithCount(base, ReasonInputRefused, InputSourceCap, &ReasonCount{Cap: "lines", Limit: 1, Of: OfFiles, Count: 2}, "repo")
 	if got := ReasonOf(bad); got == nil || got.Count != nil || got.Detail != InputSourceCap {
 		t.Fatalf("ReasonOf kept a count outside the lists: %+v", got)
+	}
+}
+
+// A provider's word for a refused reply's category is held to the closed
+// list: its own word where the list holds it, other where it does not.
+func TestARefusalCategoryIsHeldToTheClosedList(t *testing.T) {
+	for word, want := range map[string]string{
+		"cyber": "cyber", "frontier_llm": "frontier-llm", "reasoning_extraction": "reasoning-extraction", "general_harms": "general-harms",
+		"HARM_CATEGORY_DANGEROUS_CONTENT": "dangerous-content", "harm_category_hate_speech": "hate-speech", "PROHIBITED_CONTENT": "prohibited-content",
+		"SPII": "personal-data", "IMAGE_RECITATION": "image-recitation", " bio ": "bio",
+		"": "", "  ": "", "weapons": "other", "overloaded": "other", "cyber harm": "other",
+	} {
+		if got := RefusalCategory(word); got != want {
+			t.Errorf("RefusalCategory(%q) = %q, want %q", word, got, want)
+		}
+	}
+	for _, c := range RefusalCategories() {
+		if RefusalCategory(c) != c {
+			t.Errorf("%q does not map to itself", c)
+		}
 	}
 }

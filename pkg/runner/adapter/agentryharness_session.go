@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 )
 
@@ -355,7 +356,16 @@ func (s *harnessSession) Prompt(ctx context.Context, text string) (*Turn, error)
 		out.Usage = &TurnUsage{InputTokens: int(t.in), OutputTokens: int(t.out), TotalTokens: int(t.in + t.out)}
 	}
 	switch t.end.Reason {
-	case proto.EndError, proto.EndLoop, proto.EndRefused:
+	case proto.EndRefused:
+		// A refusal is said in fixed words too: the run's reason, with
+		// the category the provider named, so a client that keeps none
+		// of the run's text can still say why it failed.
+		failure := t.failure
+		if failure == "" {
+			failure = agentryHarnessErrorText(proto.Event{Class: proto.ClassRefusal, Category: t.end.Category})
+		}
+		return nil, receipt.WithReason(errors.New(failure), receipt.ReasonModelRefused, receipt.RefusalCategory(t.end.Category))
+	case proto.EndError, proto.EndLoop:
 		if t.failure == "" {
 			return nil, errors.New("the harness ended the turn on a failure it did not name")
 		}

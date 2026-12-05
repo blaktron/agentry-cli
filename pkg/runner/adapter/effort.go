@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 )
@@ -126,5 +127,41 @@ func hostedEffort(model *proto.Model, named string) {
 	}
 	if model.Effort != named {
 		model.EffortAsked = named
+	}
+}
+
+// anthropicFallbackTargets are the models Anthropic's own fallback answers
+// with in a declined model's place. A request one of them answered is
+// costed at its prices.
+var anthropicFallbackTargets = []string{"claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5"}
+
+// hostedFallback asks Anthropic's own API, for a model whose declines it
+// sends on to another model, to do so, and gives the harness the prices of
+// the models that may answer. A gateway at an address of the person's own
+// may not know the request's member, and a model with no fallback (Haiku
+// 5.5 among them) is sent none.
+func hostedFallback(model *proto.Model, provider string) {
+	if model.API != proto.APIAnthropic || model.BaseURL != "" || provider != policy.ProviderAnthropic {
+		return
+	}
+	family, v, ok := claudeVersion(model.Name)
+	switch {
+	case !ok:
+		// A Fable or Mythos id with no version number.
+		if !strings.Contains(model.Name, "claude-fable-") && !strings.Contains(model.Name, "claude-mythos-") {
+			return
+		}
+	case family == "fable" || family == "mythos", family == "opus" && v >= 500, family == "sonnet" && v >= 505:
+	default:
+		return
+	}
+	model.Fallback = true
+	for _, id := range anthropicFallbackTargets {
+		if facts, ok := modelfacts.Lookup(policy.ProviderAnthropic, id); ok && facts.Priced && id != model.Name {
+			if model.OtherPrices == nil {
+				model.OtherPrices = map[string]proto.Prices{}
+			}
+			model.OtherPrices[id] = proto.Prices{Input: facts.Input, CacheRead: facts.CacheRead, CacheWrite: facts.CacheWrite, Output: facts.Output}
+		}
 	}
 }

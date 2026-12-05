@@ -2427,6 +2427,21 @@
           "dependencyHints": []
         },
         {
+          "path": "internal/harnesstest/providerendings_test.go",
+          "tests": [
+            "TestARefusalsCategoryEndsTheTurnWithIt",
+            "TestAnAnthropicRefusalsExplanationIsItsWords",
+            "TestAnOverloadedServerIsRetriedOnItsOwnSchedule",
+            "TestTheAnthropicAPIsFallbackIsAskedForWhenConfigured",
+            "TestAFallbackModelsAnswerIsReportedCountedAndCosted",
+            "TestWhatADecliningModelWroteGoesBackAsTextOnly"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/recorded_test.go",
           "tests": [
             "TestARunWithRepeatsAFailedCallACutReplyAndASummary"
@@ -5178,6 +5193,19 @@
           "path": "pkg/runner/adapter/excerpt_test.go",
           "tests": [
             "TestToolExcerpt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/adapter/fallback_test.go",
+          "tests": [
+            "TestAnthropicsOwnFallbackIsAskedForTheModelsThatHaveOne",
+            "TestAFallbackModelIsPricedAtItsOwnPrices",
+            "TestAProvidersFallbackIsAnEventOfItsOwn",
+            "TestTheFallbackIsInTheCompiledConfiguration"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -11048,7 +11076,8 @@
             "TestAnOrgPolicyReasonKeepsOnlyItsWord",
             "TestBlockedReasonsKeepNoText",
             "TestAHostRefusalKeepsTheQuestionAndItsWord",
-            "TestWithCountCarriesTheCountThroughReasonOf"
+            "TestWithCountCarriesTheCountThroughReasonOf",
+            "TestARefusalCategoryIsHeldToTheClosedList"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12481,6 +12510,23 @@
           "dependencyHints": []
         },
         {
+          "path": "runnerimage/harness/llm/fallback_test.go",
+          "tests": [
+            "TestAnthropicReadsEachDeclinedAttemptOfAFallback",
+            "TestAnthropicKeepsOnlyTheTextADecliningModelWrote",
+            "TestAnthropicMatchesEachDeclineToItsModelsAttempt",
+            "TestAnthropicIterationsWithNoFallbackAreTheReplysOwn",
+            "TestAnthropicSendsAFallbackBackAsItCame",
+            "TestAnthropicAsksForItsFallbackOnlyWhenTold",
+            "TestAnthropicReadsARefusalsDetails",
+            "TestGeminiNamesTheCategoryItWithheldAReplyFor"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/harness/llm/gemini_test.go",
           "tests": [
             "TestGeminiReadsAReplyAndSendsItsPartsBack",
@@ -12706,7 +12752,11 @@
             "TestAWaitEndsWhenTheTurnDoes",
             "TestARetrysWarningCarriesTheWaitThatWasMade",
             "TestAWaitTheServerAsksForIsMadeWhole",
-            "TestAWaitLongerThanThePolicysLongestEndsTheRetries"
+            "TestAWaitLongerThanThePolicysLongestEndsTheRetries",
+            "TestAnOverloadedServerIsRetriedOnItsOwnSchedule",
+            "TestAnOverloadIsRetriedOnTheOrdinaryScheduleWhenItHasNoneOfItsOwn",
+            "TestOverloadsAndOtherFailuresAreCountedApart",
+            "TestAnOverloadedServersOwnWaitIsHeldToTheOverloadSchedulesLongest"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12723,6 +12773,21 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/size_test.go",
+          "tests": [
+            "TestTheSizeEstimateFollowsTheCountsOfCodeAndProse",
+            "TestWithNoCountsTheEstimateIsTheFixedRate",
+            "TestAfterTheLastCountTheEstimateAddsEverythingSaidSince",
+            "TestTheRateNeverMovesTheSizeAConversationIsSummarisedAt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "runnerimage/harness/timing_test.go",
