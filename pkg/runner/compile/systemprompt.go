@@ -456,7 +456,6 @@ A knowledge pack is an LLM wiki: pages compiled from documents, with an index an
 
 func knowledgeSteps(grep string) string {
 	return `
-
 How to read a pack:
 
 1. Start with knowledge_list. With one pack it returns the pack's index: every page, one line each, by section, with its summary. With several packs and none named, it lists the packs; name one to get its index. A very large pack's index lists its sections; list a section to get its pages.
