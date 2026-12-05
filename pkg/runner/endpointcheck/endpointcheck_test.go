@@ -25,6 +25,24 @@ var counting = sm.Text("1\n2\n3")
 // keeper answers a request for an answer in a schema's shape in the shape:
 // the one word the schema allows.
 var keeper = sm.Chosen(func(r sm.Request) sm.Step {
+	if word, ok := shapeWord(r); ok {
+		return sm.Text(`{"word":"` + word + `"}`)
+	}
+	return sm.Text("hello")
+})
+
+// overfiller answers with the schema's word and a member the schema does
+// not name: it did not keep to the schema.
+var overfiller = sm.Chosen(func(r sm.Request) sm.Step {
+	if word, ok := shapeWord(r); ok {
+		return sm.Text(`{"word":"` + word + `","more":"hello"}`)
+	}
+	return sm.Text("hello")
+})
+
+// shapeWord is the one word a request's response schema allows, if it has
+// one.
+func shapeWord(r sm.Request) (string, bool) {
 	var body struct {
 		Format struct {
 			Schema struct {
@@ -39,10 +57,10 @@ var keeper = sm.Chosen(func(r sm.Request) sm.Step {
 		} `json:"response_format"`
 	}
 	if json.Unmarshal(r.Body, &body) != nil || len(body.Format.Schema.Schema.Properties.Word.Enum) != 1 {
-		return sm.Text("hello")
+		return "", false
 	}
-	return sm.Text(`{"word":"` + body.Format.Schema.Schema.Properties.Word.Enum[0] + `"}`)
-})
+	return body.Format.Schema.Schema.Properties.Word.Enum[0], true
+}
 
 // ignorer answers the words of the same request and not its schema.
 var ignorer = sm.Text("hello")
@@ -130,6 +148,11 @@ func TestTheCheckReadsEachThingAServerDoes(t *testing.T) {
 		{
 			name:  "a server that refuses a response schema",
 			steps: []sm.Step{sm.ToolCalls(red, blue), counting, sm.Status(http.StatusBadRequest, "response_format is not supported")},
+			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, Replay: ReplayNotAsked},
+		},
+		{
+			name:  "a model that adds a member the schema does not name",
+			steps: []sm.Step{sm.ToolCalls(red, blue), counting, overfiller},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, Replay: ReplayNotAsked},
 		},
 		{

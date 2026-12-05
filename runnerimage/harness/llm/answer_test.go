@@ -64,6 +64,8 @@ func TestASchemaAnAPICannotTakeIsNotSent(t *testing.T) {
 		{DialectAnthropic, "a definition that refers to itself", `{"$defs":{"node":{"type":"object","properties":{"next":{"$ref":"#/$defs/node"}}}},"$ref":"#/$defs/node"}`, "refers to itself"},
 		{DialectAnthropic, "a format it does not know", `{"type":"string","format":"iri"}`, `format "iri"`},
 		{DialectAnthropic, "more optional properties than it takes", manyOptional(25), "25 optional properties"},
+		{DialectAnthropic, "more properties of several types than it takes", manyUnions(9, 8), "17 properties of more than one type"},
+		{DialectAnthropic, "a definition below the top level", `{"type":"object","properties":{"a":{"$defs":{"x":{"type":"string"}},"$ref":"#/$defs/x"}}}`, "definitions below the top level"},
 		{DialectOpenAI, "an optional property", `{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"}},"required":["a"]}`, `optional property "b"`},
 		{DialectOpenAI, "a top level that is not an object", `{"type":"array","items":{"type":"string"}}`, "top level is not an object"},
 		{DialectOpenAI, "allOf", `{"type":"object","allOf":[{"type":"object"}]}`, "allOf is not taken"},
@@ -90,6 +92,7 @@ func TestASchemaAnAPICannotTakeIsNotSent(t *testing.T) {
 		{DialectOpenAI, `{"type":"object","properties":{"child":{"$ref":"#"}},"required":["child"]}`},
 		{DialectChat, `{"type":"object","properties":{"s":{"type":"string","maxLength":9}}}`},
 		{DialectAnthropic, `{"type":"object","properties":{"a":{"type":"string"}}}`},
+		{DialectAnthropic, manyUnions(8, 8)},
 	} {
 		if _, err := PrepareAnswer(ok.dialect, json.RawMessage(ok.schema)); err != nil {
 			t.Errorf("%s refuses %s: %v", ok.dialect, ok.schema, err)
@@ -303,6 +306,26 @@ func TestStrictToolsStayWithinAnthropicsLimits(t *testing.T) {
 	if got := strictNames(&Anthropic{Model: "claude-x"}, Request{Tools: mixed}); len(got) != 0 {
 		t.Errorf("strict %v without strict tools asked for", got)
 	}
+	// Five properties of several types a tool, required so none is
+	// optional: three tools take fifteen, the fourth would pass sixteen.
+	if got := strictNames(&Anthropic{Model: "claude-x", StrictTools: true}, Request{Tools: tools(5, manyUnions(3, 2))}); len(got) != 3 {
+		t.Errorf("of five tools of five properties of several types, %d strict: %v", len(got), got)
+	}
+}
+
+// manyUnions is an object schema of types properties whose type is a list
+// and anyOf properties that are a choice of schemas, every one required.
+func manyUnions(types, anyOf int) string {
+	var props, names []string
+	for i := range types {
+		props = append(props, fmt.Sprintf(`"t%d":{"type":["string","null"]}`, i))
+		names = append(names, fmt.Sprintf(`"t%d"`, i))
+	}
+	for i := range anyOf {
+		props = append(props, fmt.Sprintf(`"a%d":{"anyOf":[{"type":"string"},{"type":"integer"}]}`, i))
+		names = append(names, fmt.Sprintf(`"a%d"`, i))
+	}
+	return `{"type":"object","properties":{` + strings.Join(props, ",") + `},"required":[` + strings.Join(names, ",") + `]}`
 }
 
 // manyOptional is an object schema of n optional properties.
