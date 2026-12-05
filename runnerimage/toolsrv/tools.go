@@ -41,13 +41,16 @@ import (
 
 // Limits accessors: zero values in the compiled spec mean "package
 // default" (spec.go), so the compiler never has to hardcode numbers this
-// server also knows.
+// server also knows. A default read, fetch or exec cap is never below the
+// result budget, so a run whose page is larger than the default (a model
+// with a large window) reads a whole page in one call; a cap the spec sets
+// is kept as set.
 
 func (l Limits) readCap() int64 {
 	if l.MaxReadBytes > 0 {
 		return l.MaxReadBytes
 	}
-	return DefaultMaxReadBytes
+	return max(DefaultMaxReadBytes, l.budget().bytes)
 }
 
 func (l Limits) writeCap() int64 {
@@ -61,14 +64,14 @@ func (l Limits) fetchCap() int64 {
 	if l.MaxFetchBytes > 0 {
 		return l.MaxFetchBytes
 	}
-	return DefaultMaxFetchBytes
+	return max(DefaultMaxFetchBytes, l.budget().bytes)
 }
 
 func (l Limits) execOutCap() int64 {
 	if l.MaxExecOutputBytes > 0 {
 		return l.MaxExecOutputBytes
 	}
-	return DefaultMaxExecOutputBytes
+	return max(DefaultMaxExecOutputBytes, l.budget().bytes)
 }
 
 func (l Limits) execTimeoutSec() int {

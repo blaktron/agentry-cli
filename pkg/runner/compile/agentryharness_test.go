@@ -33,7 +33,7 @@ func TestTheRunnersOwnHarnessHasNoResultLimitToName(t *testing.T) {
 	if strings.Contains(line, "measured tool-result limit") || !strings.Contains(line, "the runner's own page") {
 		t.Errorf("receipt line: %s", line)
 	}
-	small := adapter.PageBudget(name, policy.Model{ContextWindow: 32000})
+	small := adapter.PageBudget(name, policy.Model{ContextWindow: 32000}, "")
 	line = toolResultsEnforcement(name, policy.Model{ContextWindow: 32000}, small, spec.CapSummary{})
 	if strings.Contains(line, "measured tool-result limit") || !strings.Contains(line, "context window of 32000 tokens") {
 		t.Errorf("receipt line on a small window: %s", line)

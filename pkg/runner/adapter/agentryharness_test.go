@@ -54,8 +54,9 @@ func TestAgentryHarnessCompilesAConfigurationItsHarnessReads(t *testing.T) {
 		System:     "You are an agent.",
 		Gateway:    proto.Gateway{URL: spec.GatewayURL(), TokenEnv: spec.GatewayTokenEnv},
 		SessionDir: spec.SessionMount,
-		// The page a 200,000-token window is given, the tools server's own.
-		Results:          &proto.Results{MaxBytes: 48 << 10},
+		// The page a 200,000-token window is given: a fifth of it at four
+		// bytes a token, in whole KiB.
+		Results:          &proto.Results{MaxBytes: 156 << 10},
 		Scrub:            &proto.Scrub{Unchanged: []string{"read_input", "search_inputs"}},
 		Loop:             &proto.Loop{Repeats: 3, CycleRepeats: 3, MaxPeriod: 4, Window: 20, Stale: 12, EscalateAfter: 2, Summaries: 1},
 		LengthRecoveries: 2,
@@ -746,7 +747,7 @@ func TestAgentryHarnessLongRunSettings(t *testing.T) {
 	own := agentryHarnessInput()
 	own.Model = policy.Model{Provider: "custom", Name: "qwen3.6", BaseURL: "http://agentry-host.internal:1234/v1", ContextWindow: 32768}
 	cfg := config(own)
-	if cfg.Results.MaxBytes != int(PageBudget(AgentryHarnessAdapterName, own.Model).Bytes) || cfg.Results.MaxBytes >= 48<<10 {
+	if cfg.Results.MaxBytes != int(PageBudget(AgentryHarnessAdapterName, own.Model, "").Bytes) || cfg.Results.MaxBytes >= 48<<10 {
 		t.Errorf("the result limit: %d", cfg.Results.MaxBytes)
 	}
 	if cfg.Compaction.Threshold != 0.7 || cfg.Retry.IdleSeconds != 1800 || cfg.ColdClear.AfterSeconds != 3600 {

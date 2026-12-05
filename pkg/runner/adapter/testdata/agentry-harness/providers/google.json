@@ -23,7 +23,7 @@
   "sessionDir": "/session",
   "callTimeoutSeconds": 2100,
   "results": {
-    "maxBytes": 49152
+    "maxBytes": 838656
   },
   "scrub": {
     "unchanged": [

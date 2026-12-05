@@ -11,7 +11,7 @@
   "policySha256": "fixedpolicysha",
   "instruction": {
     "sourcePath": "AGENT.md",
-    "sha256": "765eb493d6b221e8bd758d1188097f1c258b1a86b5266cf5a0ab476ccdc49980",
+    "sha256": "a87a13a55f848cbace9ead17830f12c4306690614199a18887e9243fd439a47e",
     "bodySha256": "ea04f9c2aced19c2b7daccfaf1beb2b5fd5e4301a18ecd1a922bf738ffd87b9a"
   },
   "capabilities": {
@@ -45,7 +45,7 @@
     "scratch": "the runner's grant, not the contract's: scratch_list, scratch_read, scratch_write and scratch_search over the scratch folder /scratch on the tools container only, empty at the start, never copied to the output folder, and removed with the container; a 256 MiB tmpfs the run's docker filter mounts (in the CLI on Linux, in a container of the run's own on Docker Desktop), and where no filter runs a folder in the container's own layer, unbounded",
     "search": "the runner's grant, not the contract's: grep and glob search and list, one area a call, only what the run's other tools read (its inputs unless under the review grant, attached knowledge packs, the scratch folder, the workspace only as filesystem.read grants it), with ripgrep 15.2.0 in the tools container (built from pinned source, no PCRE2), through the runner's confine role: an empty environment, a fixed argument list that never asks it to start another program or follow a link, reads held to the searched area and no write of its own (Landlock), TCP refused where Landlock is ABI 4 or later, 512 MiB of address space and 30 seconds; as root it runs as a user of its own that owns nothing, and where there is no Landlock that user is all that holds it. A search of the inputs answers as the person's own input, as search_inputs does",
     "secrets": "none declared",
-    "toolResults": "every result of the runner's own tools is held to 48 KiB and 1,900 lines, the docker-agent harness's measured tool-result limit less a margin, by the tools server: a file is read a page at a time from the offset asked, each page saying where the next begins; a listing or a search stops at it and says what it left out; any other result is cut at it with a notice saying so; declared MCP servers' results are their own"
+    "toolResults": "every result of the runner's own tools is held to 781 KiB and 30,914 lines, a fifth of the model's context window in the bundled model catalogue of 1000000 tokens, with the docker-agent harness's own tool-result limit raised to pass it whole, by the tools server: a file is read a page at a time from the offset asked, each page saying where the next begins; a listing or a search stops at it and says what it left out; any other result is cut at it with a notice saying so; declared MCP servers' results are their own"
   },
   "gateway": {
     "image": "ghcr.io/blaktron/agentry-mcp-gateway:v0.44.3@sha256:bae58d801fd4b73f6ad91e609b8ce5ec8868713825f33a2bb20a98f956d0bd46",
@@ -112,7 +112,7 @@
       "name": "anthropic"
     },
     "agent": {
-      "image": "ghcr.io/blaktron/agentry-docker-agent-src:1.160.0-2026.11.16.17@sha256:18e70061b13c641aac2c79279ce9af773867fdbdbc3e548b3f149e12b7ae5447",
+      "image": "ghcr.io/blaktron/agentry-docker-agent-src:1.160.0-2026.12.05.19@sha256:8a5e123b6eb51f813e289ffb91caeac360dc4b9bb6310a58883769cf7d00f3b6",
       "argv": [
         "run",
         "--exec",
@@ -154,6 +154,14 @@
         {
           "name": "TELEMETRY_ENABLED",
           "value": "false"
+        },
+        {
+          "name": "DOCKER_AGENT_TOOL_RESULT_MAX_BYTES",
+          "value": "801792"
+        },
+        {
+          "name": "DOCKER_AGENT_TOOL_RESULT_MAX_LINES",
+          "value": "31014"
         }
       ],
       "mounts": [
@@ -182,7 +190,7 @@
     },
     "imagePin": {
       "by": "digest",
-      "value": "sha256:18e70061b13c641aac2c79279ce9af773867fdbdbc3e548b3f149e12b7ae5447"
+      "value": "sha256:8a5e123b6eb51f813e289ffb91caeac360dc4b9bb6310a58883769cf7d00f3b6"
     }
   },
   "proxy": {
@@ -201,7 +209,7 @@
     "gateway/config.yaml": "6ae322f43ef620e4ad682078c22e8a24b8aa6e96de990ad664a91cc53733197c",
     "gateway/registry.yaml": "e5062e24456af9287a9376e986c8b29c6bf9f3802904ce0aa9852244b6ebc11d",
     "gateway/tools.yaml": "ebb8548e7da63f022678fbd7eaec43572b521127b1e35b17530910ff4a352eaa",
-    "gateway/toolspec.json": "9acd2489e22f11b81bb8bb9ae4f624c7250331c99d079a8e6d955121a9515352",
-    "harness/agent.yaml": "93a8f5123cc8d12395fb34d9479a5b9c3bd15b680fdb49838319c78d5eae0f66"
+    "gateway/toolspec.json": "e36b293d697a07f1d4861eefd85ca54a1ff17049c85c296f00e8767f7db088b5",
+    "harness/agent.yaml": "f34cc65475bdb921cfe63150616d2a5ba4af1719dc7860b02bce2664bdddd6c1"
   }
 }
