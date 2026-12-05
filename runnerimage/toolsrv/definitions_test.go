@@ -24,11 +24,11 @@ var definitionPlans = []string{"puretext", "fullcaps", "fullcaps-interactive", "
 // a ceiling only with that trade made in the same change. "every-tool" is
 // each tool the server has, once.
 var toolDefinitionCeilings = map[string]int{
-	"puretext":             14680,
-	"fullcaps":             19468,
-	"fullcaps-interactive": 19468,
-	"fullcaps-runsc":       19468,
-	"every-tool":           38930,
+	"puretext":             14632,
+	"fullcaps":             19360,
+	"fullcaps-interactive": 19360,
+	"fullcaps-runsc":       19360,
+	"every-tool":           38821,
 }
 
 // planDefinitions is the tools/list answer of a server under the tool spec

@@ -339,11 +339,11 @@
     "name": "fs_list"
   },
   {
-    "description": "Read a file from the agent workspace. Returns the file text, one page at a time: a page that is not the whole file ends with the bytes it holds and the offset to continue from.",
+    "description": "Read a file from the agent workspace. Returns the file text, one page at a time: a partial page ends with its byte count and the offset to continue from.",
     "inputSchema": {
       "properties": {
         "fresh": {
-          "description": "true to be served the page again even if this turn already read it unchanged (an identical re-read is otherwise answered \"unchanged\")",
+          "description": "true to serve the page again though this turn read it unchanged (otherwise answered \"unchanged\")",
           "type": "boolean"
         },
         "maxBytes": {
@@ -510,11 +510,11 @@
     "name": "knowledge_list"
   },
   {
-    "description": "Read a page of an attached knowledge pack (read-only), by the path its index gives, or a source document by a citation's doc:\u003cpath\u003e. One page of text at a time: a page that is not the whole file ends with the bytes it holds and the offset to continue from.",
+    "description": "Read a page of an attached knowledge pack (read-only), by the path its index gives, or a source document by a citation's doc:\u003cpath\u003e. One page of text at a time: a partial page ends with its byte count and the offset to continue from.",
     "inputSchema": {
       "properties": {
         "fresh": {
-          "description": "true to be served the page again even if this turn already read it unchanged (an identical re-read is otherwise answered \"unchanged\")",
+          "description": "true to serve the page again though this turn read it unchanged (otherwise answered \"unchanged\")",
           "type": "boolean"
         },
         "maxBytes": {
@@ -545,7 +545,7 @@
     "description": "Search an attached knowledge pack for a word or phrase over its pages' titles, summaries and text (or its source documents). Returns the matching pages, best first, each with the line that matched.",
     "inputSchema": {
       "properties": {
-        "limit": {
+        "maxResults": {
           "description": "the most results to return (default 20, at most 50)",
           "type": "integer"
         },
@@ -587,11 +587,11 @@
     "name": "list_inputs"
   },
   {
-    "description": "Read one of the run's provided input files (read-only), in the view list_inputs marks as its default unless view says which: \"text\" is the text decoded from a document, PDF or image before the run (HTML as Markdown), \"original\" the file as uploaded (a binary file as a page of base64, with its size and type). One page at a time: a page that is not the whole file ends with the bytes it holds and the offset to continue from.",
+    "description": "Read one of the run's provided input files (read-only), in the view list_inputs marks as its default unless view says which: \"text\" is the text decoded from a document, PDF or image before the run (HTML as Markdown), \"original\" the file as uploaded (a binary file as a page of base64, with its size and type). One page at a time: a partial page ends with its byte count and the offset to continue from.",
     "inputSchema": {
       "properties": {
         "fresh": {
-          "description": "true to be served the page again even if this turn already read it unchanged (an identical re-read is otherwise answered \"unchanged\")",
+          "description": "true to serve the page again though this turn read it unchanged (otherwise answered \"unchanged\")",
           "type": "boolean"
         },
         "maxBytes": {
@@ -753,11 +753,11 @@
     "name": "scratch_list"
   },
   {
-    "description": "Read a file from this run's scratch folder, one page at a time: a page that is not the whole file ends with the bytes it holds and the offset to continue from. A text file is read as text; a binary file (one fetch saved: an image, a PDF, an archive) as a page of base64 with its size and detected type. view says which: \"text\" or \"original\"; by default the file decides.",
+    "description": "Read a file from this run's scratch folder, one page at a time: a partial page ends with its byte count and the offset to continue from. A text file is read as text; a binary file (one fetch saved: an image, a PDF, an archive) as a page of base64 with its size and detected type. view says which: \"text\" or \"original\"; by default the file decides.",
     "inputSchema": {
       "properties": {
         "fresh": {
-          "description": "true to be served the page again even if this turn already read it unchanged (an identical re-read is otherwise answered \"unchanged\")",
+          "description": "true to serve the page again though this turn read it unchanged (otherwise answered \"unchanged\")",
           "type": "boolean"
         },
         "maxBytes": {
@@ -793,7 +793,7 @@
     "name": "scratch_read"
   },
   {
-    "description": "Search the text files in this run's scratch folder for a word or phrase, without regard to case: a file fetch saved, or one you wrote. Returns each matching line as path:line: excerpt; read the file with scratch_read for more. A binary file is not searched.",
+    "description": "Search the text files in this run's scratch folder for a word or phrase, without regard to case: a file fetch saved, or one you wrote. Returns each matching line as path:line: excerpt; read the file with scratch_read for more. A binary file is not searched. For a regular expression, use grep.",
     "inputSchema": {
       "properties": {
         "maxResults": {
@@ -842,7 +842,7 @@
     "name": "scratch_write"
   },
   {
-    "description": "Search the run's input files for a word or phrase, without regard to case, each in its default view (the one list_inputs marks) unless view says which; a document, PDF or image is searched in its text unless view is \"original\". Returns each matching line as path:line: excerpt; read the file with read_input for more.",
+    "description": "Search the run's input files for a word or phrase, without regard to case, each in its default view (the one list_inputs marks) unless view says which; a document, PDF or image is searched in its text unless view is \"original\". Returns each matching line as path:line: excerpt; read the file with read_input for more. For a regular expression, use grep.",
     "inputSchema": {
       "properties": {
         "maxResults": {
@@ -1011,10 +1011,10 @@
     "name": "web_read"
   },
   {
-    "description": "Search the web. AI Review reads every result before you see it; a result it flagged, or could not scan, is shown as withheld with its origin only.",
+    "description": "Search the web. Returns each result's title, address and excerpt; read a page with web_read. AI Review reads every result first; one it flagged, or could not scan, is withheld but for its origin.",
     "inputSchema": {
       "properties": {
-        "count": {
+        "maxResults": {
           "description": "How many results, 1 to 10 (default 5).",
           "type": "integer"
         },
