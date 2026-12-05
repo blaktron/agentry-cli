@@ -97,6 +97,12 @@ type Request struct {
 	// NoCalls asks for an answer in words only: the tools stay declared,
 	// so the conversation's earlier calls still read, but none may be made.
 	NoCalls bool
+	// Answer asks for the reply in the shape of the client's Answer, by
+	// the API's structured output, where the client has one.
+	Answer bool
+	// Plain sends the request with neither the answer's shape nor strict
+	// tools, for a server that refused them.
+	Plain bool
 }
 
 // Finish is why a reply ended.

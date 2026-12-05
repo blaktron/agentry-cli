@@ -12,7 +12,8 @@
       "cacheRead": 0.2,
       "cacheWrite": 2.5,
       "output": 10
-    }
+    },
+    "strictTools": true
   },
   "system": "You are an agent.",
   "gateway": {

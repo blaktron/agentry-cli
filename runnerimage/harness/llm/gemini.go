@@ -35,6 +35,10 @@ type Gemini struct {
 	Effort string
 	// ShowReasoning asks for the model's thoughts with each reply.
 	ShowReasoning bool
+	// Answer, when set, is the shape a request that asks for it
+	// (Request.Answer) is answered in, as a response JSON schema. It is
+	// prepared for DialectGemini.
+	Answer *Answer
 }
 
 type (
@@ -78,8 +82,10 @@ type (
 		} `json:"functionCallingConfig"`
 	}
 	gConfig struct {
-		MaxOutputTokens int        `json:"maxOutputTokens,omitempty"`
-		Thinking        *gThinking `json:"thinkingConfig,omitempty"`
+		MaxOutputTokens    int             `json:"maxOutputTokens,omitempty"`
+		Thinking           *gThinking      `json:"thinkingConfig,omitempty"`
+		ResponseMimeType   string          `json:"responseMimeType,omitempty"`
+		ResponseJSONSchema json.RawMessage `json:"responseJsonSchema,omitempty"`
 	}
 	gThinking struct {
 		Level           string `json:"thinkingLevel,omitempty"`
@@ -113,6 +119,13 @@ func (g *Gemini) body(req Request) ([]byte, error) {
 		if g.Effort != "" || g.ShowReasoning {
 			out.GenerationConfig.Thinking = &gThinking{Level: g.Effort, IncludeThoughts: g.ShowReasoning}
 		}
+	}
+	if req.Answer && g.Answer != nil && !req.Plain {
+		if out.GenerationConfig == nil {
+			out.GenerationConfig = &gConfig{}
+		}
+		out.GenerationConfig.ResponseMimeType = "application/json"
+		out.GenerationConfig.ResponseJSONSchema = g.Answer.Schema
 	}
 	if len(req.Tools) > 0 {
 		var decls []gDecl

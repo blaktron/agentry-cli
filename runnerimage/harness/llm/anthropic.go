@@ -46,6 +46,15 @@ type Anthropic struct {
 	// SystemNotes sends the runtime's own messages as system messages in
 	// the conversation where the API takes one there (see notesApart).
 	SystemNotes bool
+	// Answer, when set, is the shape a request that asks for it
+	// (Request.Answer) is answered in, by output_config.format. It is
+	// prepared for DialectAnthropic.
+	Answer *Answer
+	// StrictTools sends a tool strict where its schema qualifies, within
+	// the API's limits on one request, which the answer's schema counts
+	// against whether or not the request asks for it, so the tools are
+	// sent the same way on every request.
+	StrictTools bool
 }
 
 // The request body. A cache marker goes on the last tool, on the system
@@ -96,6 +105,7 @@ type (
 		Name         string          `json:"name"`
 		Description  string          `json:"description,omitempty"`
 		InputSchema  json.RawMessage `json:"input_schema"`
+		Strict       bool            `json:"strict,omitempty"`
 		CacheControl *aCache         `json:"cache_control,omitempty"`
 	}
 	aRequest struct {
@@ -115,7 +125,12 @@ type (
 		Display string `json:"display,omitempty"`
 	}
 	aOutput struct {
-		Effort string `json:"effort,omitempty"`
+		Effort string   `json:"effort,omitempty"`
+		Format *aFormat `json:"format,omitempty"`
+	}
+	aFormat struct {
+		Type   string          `json:"type"`
+		Schema json.RawMessage `json:"schema"`
 	}
 	aChoice struct {
 		Type string `json:"type"`
@@ -147,6 +162,32 @@ func (b aBlock) MarshalJSON() ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
+// strictBudget is the test a tool's schema passes to be sent strict on req:
+// it qualifies, and the request's strict schemas stay within the API's
+// limits, the answer's counted first. Tools are taken in the request's
+// order, so the same tools are sent the same way on every request.
+func (a *Anthropic) strictBudget(req Request) func(json.RawMessage) (json.RawMessage, bool) {
+	if !a.StrictTools || req.Plain {
+		return func(json.RawMessage) (json.RawMessage, bool) { return nil, false }
+	}
+	var used schemaCost
+	if a.Answer != nil {
+		used = a.Answer.cost
+	}
+	n := 0
+	return func(schema json.RawMessage) (json.RawMessage, bool) {
+		s, cost, ok := strictSchema(DialectAnthropic, schema)
+		if !ok || n == anthropicStrictTools {
+			return nil, false
+		}
+		if next := used.plus(cost); next.optional <= anthropicOptional && next.unions <= anthropicUnions {
+			used, n = next, n+1
+			return s, true
+		}
+		return nil, false
+	}
+}
+
 func (a *Anthropic) body(req Request) ([]byte, error) {
 	out := aRequest{Model: a.Model, MaxTokens: req.MaxTokens, Stream: true}
 	if a.Effort != "" {
@@ -162,12 +203,23 @@ func (a *Anthropic) body(req Request) ([]byte, error) {
 	if req.System != "" {
 		out.System = []aBlock{{Type: "text", Text: req.System, CacheControl: ephemeral}}
 	}
+	if req.Answer && a.Answer != nil && !req.Plain {
+		if out.Output == nil {
+			out.Output = &aOutput{}
+		}
+		out.Output.Format = &aFormat{Type: "json_schema", Schema: a.Answer.Schema}
+	}
+	strict := a.strictBudget(req)
 	for _, t := range req.Tools {
 		schema := t.Schema
 		if len(bytes.TrimSpace(schema)) == 0 {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
-		out.Tools = append(out.Tools, aTool{Name: t.Name, Description: t.Description, InputSchema: schema})
+		tool := aTool{Name: t.Name, Description: t.Description, InputSchema: schema}
+		if s, ok := strict(schema); ok {
+			tool.InputSchema, tool.Strict = s, true
+		}
+		out.Tools = append(out.Tools, tool)
 	}
 	if n := len(out.Tools); n > 0 {
 		out.Tools[n-1].CacheControl = ephemeral

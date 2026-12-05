@@ -41,7 +41,8 @@
         "output": 10
       }
     },
-    "systemNotes": true
+    "systemNotes": true,
+    "strictTools": true
   },
   "system": "You are an agent.",
   "gateway": {

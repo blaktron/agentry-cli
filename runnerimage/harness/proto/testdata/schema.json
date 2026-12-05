@@ -8,6 +8,7 @@
     "type": "string"
   },
   "config": {
+    "answerSchema": "json, optional",
     "callTimeoutSeconds": "int, optional",
     "calls": {
       "alone": [
@@ -88,6 +89,7 @@
         "topP": "float64, optional"
       },
       "showReasoning": "bool, optional",
+      "strictTools": "bool, optional",
       "systemNotes": "bool, optional"
     },
     "results": {

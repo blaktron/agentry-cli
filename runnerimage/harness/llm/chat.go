@@ -48,6 +48,10 @@ type Chat struct {
 	// second breakpoint to the conversation's latest block. A server that
 	// does not pass them through must not be sent them.
 	CacheControl bool
+	// Answer, when set, is the shape a request that asks for it
+	// (Request.Answer) is answered in, by response_format. It is prepared
+	// for DialectChat, and set only for a server found to keep to it.
+	Answer *Answer
 }
 
 type (
@@ -169,6 +173,13 @@ func (c *Chat) body(req Request) ([]byte, error) {
 		}
 		if req.NoCalls {
 			out["tool_choice"] = "none"
+		}
+	}
+	// An extra body that names its own response_format keeps it.
+	if _, own := extra["response_format"]; req.Answer && c.Answer != nil && !req.Plain && !own {
+		out["response_format"] = map[string]any{
+			"type":        "json_schema",
+			"json_schema": map[string]any{"name": answerName, "schema": c.Answer.Schema, "strict": true},
 		}
 	}
 	// A null in the extra body leaves the member out.

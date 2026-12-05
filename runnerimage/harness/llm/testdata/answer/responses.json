@@ -1,0 +1,125 @@
+{
+  "model": "gpt-x",
+  "instructions": "Be brief.",
+  "input": [
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Read a."
+        }
+      ]
+    },
+    {
+      "type": "function_call",
+      "call_id": "c1",
+      "name": "fs_read",
+      "arguments": "{\"path\":\"a\"}"
+    },
+    {
+      "type": "function_call_output",
+      "call_id": "c1",
+      "output": "alpha"
+    },
+    {
+      "type": "message",
+      "role": "user",
+      "content": [
+        {
+          "type": "input_text",
+          "text": "Write the answer."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "name": "fs_read",
+      "description": "Read a file.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "strict": true
+    },
+    {
+      "type": "function",
+      "name": "fs_list",
+      "description": "List a folder.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        }
+      },
+      "strict": false
+    }
+  ],
+  "tool_choice": "none",
+  "parallel_tool_calls": true,
+  "stream": true,
+  "store": false,
+  "include": [
+    "reasoning.encrypted_content"
+  ],
+  "max_output_tokens": 1024,
+  "text": {
+    "format": {
+      "type": "json_schema",
+      "name": "answer",
+      "schema": {
+        "additionalProperties": false,
+        "description": "The findings.",
+        "properties": {
+          "findings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "severity": {
+                  "enum": [
+                    "low",
+                    "high"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "severity"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "findings"
+        ],
+        "type": "object"
+      },
+      "strict": true
+    }
+  }
+}

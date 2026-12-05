@@ -217,6 +217,11 @@ const (
 	// the run's policy named, because it takes no such level. Text says
 	// what it is sent instead.
 	EventEffortNotSent EventKind = "effort_not_sent"
+	// EventAnswerShapeNotSent says the run's answer is not asked for in
+	// its output schema's shape by the provider's structured output: the
+	// provider cannot take the schema, or its server refused a request
+	// that carried it or strict tools. The answer is still checked.
+	EventAnswerShapeNotSent EventKind = "answer_shape_not_sent"
 	// EventModelFallback says the model declined a request and its
 	// provider sent the request on to another model, which answered in its
 	// place. Text is the harness's words, naming both models and what the
