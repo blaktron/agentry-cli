@@ -4394,6 +4394,7 @@
             "TestAModelKeyNeverLandsInAReservedVariable",
             "TestAJobRoundTripsAndRefusesWhatARunhostDoesNotTake",
             "TestAJobCarriesTheModelsContextWindow",
+            "TestAJobCarriesTheModelsEffort",
             "TestAJobRefusesCarriedValuesARunCannotTake",
             "TestACreditsModelCarriesNoKey",
             "TestASignInModelCarriesNoKey",
@@ -5152,6 +5153,7 @@
           "path": "pkg/runner/adapter/effort_test.go",
           "tests": [
             "TestEachHostedModelTakesTheEffortLevelsItsAPIDocuments",
+            "TestThePolicyAndTheHarnessNameTheSameLevels",
             "TestAHostedModelIsAskedForTheHighestLevelItTakesUpToThePolicys",
             "TestAgentryHarnessSendsThePolicysEffortAndItsCacheLifetime",
             "TestAnEffortTheModelWasNotSentReachesTheEngineInTheHarnesssWords"

@@ -318,6 +318,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	switch c.Model.API {
 	case APIAnthropic, APIResponses, APIGemini:
 		switch {
+		case !validEffort(c.Model.Effort) || !validEffort(c.Model.EffortAsked):
+			return Config{}, fmt.Errorf("harness configuration: model.effort and model.effortAsked are each one of %s, or empty", strings.Join(Efforts, ", "))
 		case c.Model.ShowReasoning && c.Model.API == APIResponses:
 			return Config{}, fmt.Errorf("harness configuration: model.showReasoning is for model.api %q and %q", APIAnthropic, APIGemini)
 		case c.Model.KeyEnv == "":
@@ -765,4 +767,12 @@ type Usage struct {
 	// harness started again on a conversation goes on from what the
 	// earlier requests cost.
 	CostUSD float64 `json:"costUsd,omitempty"`
+}
+
+// Efforts are the levels model.effort takes, from least reasoning to most.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// validEffort says whether e is empty or one of Efforts.
+func validEffort(e string) bool {
+	return e == "" || slices.Contains(Efforts, e)
 }

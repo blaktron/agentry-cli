@@ -31,6 +31,8 @@ func TestEachHostedModelTakesTheEffortLevelsItsAPIDocuments(t *testing.T) {
 		{proto.APIAnthropic, "claude-sonnet-4-5", nil, false},
 		{proto.APIAnthropic, "claude-opus-4-5", nil, false},
 		{proto.APIAnthropic, "claude-test", nil, false},
+		{proto.APIAnthropic, "claude-mythos-preview", all, true},
+		{proto.APIAnthropic, "claude-fable-latest", all, true},
 		{proto.APIResponses, "gpt-6-sol", all, false},
 		{proto.APIResponses, "gpt-5.6", all, false},
 		{proto.APIResponses, "gpt-5.5", all, false},
@@ -40,6 +42,16 @@ func TestEachHostedModelTakesTheEffortLevelsItsAPIDocuments(t *testing.T) {
 		{proto.APIResponses, "o3", toHigh, false},
 		{proto.APIResponses, "o4-mini", toHigh, false},
 		{proto.APIResponses, "o3x", nil, false},
+		{proto.APIResponses, "o3-pro", nil, false},
+		{proto.APIResponses, "o1", toHigh, false},
+		{proto.APIResponses, "o1-mini", nil, false},
+		{proto.APIResponses, "o1-preview", nil, false},
+		{proto.APIResponses, "gpt-5-pro", nil, false},
+		{proto.APIResponses, "gpt-5.5-pro", nil, false},
+		{proto.APIResponses, "gpt-5-chat-latest", nil, false},
+		{proto.APIResponses, "gpt-5.1-chat-latest", nil, false},
+		{proto.APIResponses, "gpt-5.1-codex", toHigh, false},
+		{proto.APIResponses, "gpt-6-prowler", all, false},
 		{proto.APIResponses, "openai/gpt-6", nil, false},
 		{proto.APIResponses, "omni-x", nil, false},
 		{proto.APIGemini, "gemini-4-carbon", toHigh, true},
@@ -50,6 +62,10 @@ func TestEachHostedModelTakesTheEffortLevelsItsAPIDocuments(t *testing.T) {
 		{proto.APIGemini, "gemini-3.1-pro-preview", toHigh, true},
 		{proto.APIGemini, "gemini-3-flash", toHigh, true},
 		{proto.APIGemini, "gemini-2.5-pro", nil, false},
+		{proto.APIGemini, "gemini-3-pro-image-preview", nil, false},
+		{proto.APIGemini, "gemini-3.1-flash-lite-image", nil, false},
+		{proto.APIGemini, "gemini-4-carbon-tts", nil, false},
+		{proto.APIGemini, "gemini-2.5-pro-preview", nil, false},
 		{proto.APIGemini, "gemini-4", nil, false},
 		{proto.APIGemini, "tuned-gemini-4-carbon", nil, false},
 		{proto.APIGemini, "gemini-test", nil, false},
@@ -69,6 +85,12 @@ func TestEachHostedModelTakesTheEffortLevelsItsAPIDocuments(t *testing.T) {
 		if len(levels) > 0 && levels[0] != policy.Efforts[0] {
 			t.Errorf("%s %s: takes no %s", tc.api, tc.name, policy.Efforts[0])
 		}
+	}
+}
+
+func TestThePolicyAndTheHarnessNameTheSameLevels(t *testing.T) {
+	if !slices.Equal(policy.Efforts, proto.Efforts) {
+		t.Errorf("the policy's levels %v, the harness's %v", policy.Efforts, proto.Efforts)
 	}
 }
 

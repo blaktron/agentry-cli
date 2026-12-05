@@ -174,6 +174,8 @@ func TestReasoningSettingsAnAPIDoesNotTakeAreRefused(t *testing.T) {
 		"an effort on Chat Completions":      {func(m *scriptedmodel.Server) func(map[string]any) { return chat(m, nil) }, map[string]any{"effort": "high"}},
 		"reasoning in words on Chat":         {func(m *scriptedmodel.Server) func(map[string]any) { return chat(m, nil) }, map[string]any{"showReasoning": true}},
 		"reasoning in words on OpenAI's API": {openai, map[string]any{"effort": "high", "showReasoning": true}},
+		"a level no API names":               {gemini, map[string]any{"effort": "ultra"}},
+		"a level asked that no API names":    {openai, map[string]any{"effort": "high", "effortAsked": "minimal"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			model := scriptedmodel.New(t, scriptedmodel.Text("Done."))

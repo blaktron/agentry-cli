@@ -113,6 +113,7 @@ type PutModel struct {
 	Provider      ModelProvider `json:"provider"`
 	Model         string        `json:"model"`
 	ContextWindow int64         `json:"contextWindow,omitempty"`
+	Effort        string        `json:"effort,omitempty"`
 	Key           string        `json:"key,omitempty"`
 	// Yes is the person's agreement to the check's one message to a Claude
 	// subscription, which counts toward the plan's usage.

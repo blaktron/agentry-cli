@@ -94,6 +94,28 @@ func TestAJobCarriesTheModelsContextWindow(t *testing.T) {
 	}
 }
 
+// The effort the device's policy names reaches the runhost's policy, and the
+// saved model the runhost keeps of it.
+func TestAJobCarriesTheModelsEffort(t *testing.T) {
+	m := policy.Model{Provider: "anthropic", Name: "claude-opus-5-5", APIKeyEnv: "ANTHROPIC_API_KEY", Effort: "xhigh", ProxyAllow: []string{"api.anthropic.com:443"}}
+	j := validJob()
+	j.Run.Model = ModelOfSaved(m, policy.SavedModel{ID: "0a0b0c0d", Name: "Opus"})
+	var b bytes.Buffer
+	if err := Write(&b, j); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := got.Run.Model.Policy().Effort; e != "xhigh" {
+		t.Errorf("the runhost's policy has effort %q", e)
+	}
+	if _, _, sm, ok := got.Run.Model.Saved(); !ok || sm.Effort != "xhigh" {
+		t.Errorf("the runhost's saved model: %+v", sm)
+	}
+}
+
 // What the run carries beside its release is held to what a secrets file, an
 // argument and the payload can take.
 func TestAJobRefusesCarriedValuesARunCannotTake(t *testing.T) {

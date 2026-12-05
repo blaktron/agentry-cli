@@ -23,6 +23,11 @@ var (
 	gptVersion    = regexp.MustCompile(`^gpt-(\d+)(?:\.(\d+))?(?:-|$)`)
 	oSeries       = regexp.MustCompile(`^o\d+(?:-|$)`)
 	geminiVersion = regexp.MustCompile(`^gemini-(\d+)(?:\.(\d+))?-`)
+	// OpenAI's chat models, its pro models (which take fewer levels, their
+	// own default among them) and the o1 models that take no effort, and
+	// Gemini's image and speech models: their levels are not the family's.
+	openAIOwnLevels = regexp.MustCompile(`-chat(?:-|$)|-pro(?:-|$)|^o1-(?:mini|preview)`)
+	geminiOwnLevels = regexp.MustCompile(`-image(?:-|$)|-tts(?:-|$)`)
 )
 
 // version is a model's major and minor version as one number: 4.6 is 406.
@@ -41,6 +46,10 @@ func hostedEfforts(api, name string) (levels []string, show bool) {
 	case proto.APIAnthropic:
 		family, v, ok := claudeVersion(name)
 		if !ok {
+			// A Fable or Mythos id with no version number.
+			if strings.Contains(name, "claude-fable-") || strings.Contains(name, "claude-mythos-") {
+				return effortsAll, true
+			}
 			return nil, false
 		}
 		switch {
@@ -57,6 +66,9 @@ func hostedEfforts(api, name string) (levels []string, show bool) {
 		}
 		return nil, false
 	case proto.APIResponses:
+		if openAIOwnLevels.MatchString(name) {
+			return nil, false
+		}
 		if m := gptVersion.FindStringSubmatch(name); m != nil {
 			switch v := version(m[1], m[2]); {
 			case v >= 505:
@@ -72,7 +84,7 @@ func hostedEfforts(api, name string) (levels []string, show bool) {
 		return nil, false
 	case proto.APIGemini:
 		m := geminiVersion.FindStringSubmatch(name)
-		if m == nil {
+		if m == nil || geminiOwnLevels.MatchString(name) {
 			return nil, false
 		}
 		switch v := version(m[1], m[2]); {
