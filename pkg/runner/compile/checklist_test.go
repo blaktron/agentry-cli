@@ -37,12 +37,15 @@ func TestEveryModeHearsOfTheChecklist(t *testing.T) {
 		"Keep one step in progress",
 		"After a summary of earlier work, read the checklist first and go on from the open step",
 		"may come back marked unchanged, so read it again with fresh: true.",
-		"every step done, or dropped with the reason given in your answer.",
-		"A task of one or two steps needs none.",
+		"A task of more than two steps starts with one",
 	} {
 		if !strings.Contains(checklistParagraph, want) {
 			t.Errorf("the checklist paragraph does not say %q", want)
 		}
+	}
+	// The list is read once more before the answer, as part of finishing.
+	if p := systemPrompt(promptFacts{caps: caps}); !strings.Contains(p, "every checklist step done or dropped with its reason (read the list again before you answer)") {
+		t.Error("the prompt does not ask for the checklist's last reading")
 	}
 	if n := len(checklistParagraph); n > replacedSentencesBytes {
 		t.Errorf("the checklist paragraph is %d bytes, more than the %d it replaced", n, replacedSentencesBytes)
