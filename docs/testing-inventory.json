@@ -5872,7 +5872,8 @@
         {
           "path": "pkg/runner/compile/systemprompt_size_test.go",
           "tests": [
-            "TestEachGoldenPlansSystemPromptStaysUnderItsCeiling"
+            "TestEachGoldenPlansSystemPromptStaysUnderItsCeiling",
+            "TestTheKnowledgeStepsFollowOneBlankLine"
           ],
           "fuzz": [],
           "benchmarks": [],

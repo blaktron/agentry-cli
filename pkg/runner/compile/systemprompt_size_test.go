@@ -56,3 +56,14 @@ func TestEachGoldenPlansSystemPromptStaysUnderItsCeiling(t *testing.T) {
 		})
 	}
 }
+
+// The knowledge section's steps follow its paragraph after one blank line,
+// whether or not the run may search a pack with grep.
+func TestTheKnowledgeStepsFollowOneBlankLine(t *testing.T) {
+	for _, search := range []bool{false, true} {
+		s := knowledgeSection(search)
+		if !strings.Contains(s, "your instruction.\n\nHow to read a pack:") || strings.Contains(s, "\n\n\nHow to read a pack:") {
+			t.Errorf("search %t: %q", search, s[:strings.Index(s, "How to read")+20])
+		}
+	}
+}

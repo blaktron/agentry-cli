@@ -66,7 +66,6 @@ agents:
 
       A knowledge pack is an LLM wiki: pages compiled from documents, with an index and a log. Packs attached to this run are read-only and reached through knowledge_list, knowledge_search and knowledge_read, which exist only while at least one pack is attached, and grep and glob, which search and list them under /knowledge/<pack>. With none attached, work from your inputs and your instruction.
 
-
       How to read a pack:
 
       1. Start with knowledge_list. With one pack it returns the pack's index: every page, one line each, by section, with its summary. With several packs and none named, it lists the packs; name one to get its index. A very large pack's index lists its sections; list a section to get its pages.
