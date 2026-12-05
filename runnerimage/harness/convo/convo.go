@@ -79,7 +79,9 @@ const (
 	NoteCut = "cut"
 	// NoteContinue is the runner's answer to a turn that was about to end.
 	NoteContinue = "continue"
-	// NoteSteer is a message the runner sent while a turn was under way.
+	// NoteSteer is a message the person sent while a turn was under way.
+	// A file may also hold the runner's own under it, its text opening with
+	// the runtime's mark; it is sent as the person's.
 	NoteSteer = "steer"
 	// NoteStopped is the runtime's message after a turn the runner stopped.
 	NoteStopped = "stopped"
@@ -88,7 +90,21 @@ const (
 	NoteEmpty = "empty"
 	// NoteFinal is the runner's last ask of a run, answered with no call.
 	NoteFinal = "final"
+	// NoteNotice is a message the runner sent in its own name while a turn
+	// was under way. NoteSteer is the person's.
+	NoteNotice = "notice"
 )
+
+// Runtime reports whether a user entry with note is the agent runtime's
+// own message to the model rather than the person's words. Every such
+// entry's text opens with the runtime's mark.
+func Runtime(note string) bool {
+	switch note {
+	case NoteNudge, NoteCut, NoteContinue, NoteStopped, NoteEmpty, NoteFinal, NoteNotice:
+		return true
+	}
+	return false
+}
 
 // Entry is one line of the file. Kind says which fields are set.
 type Entry struct {
@@ -508,7 +524,7 @@ func Project(entries []Entry) []llm.Message {
 		case KindUser:
 			parts := answer(asked, open)
 			open = nil
-			user(append(parts, llm.Part{Kind: llm.Text, Text: e.Text})...)
+			user(append(parts, llm.Part{Kind: llm.Text, Text: e.Text, Runtime: Runtime(e.Note)})...)
 		case KindAssistant:
 			if len(open) > 0 {
 				user(answer(asked, open)...)

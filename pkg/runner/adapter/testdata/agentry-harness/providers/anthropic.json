@@ -40,7 +40,8 @@
         "cacheWrite": 2.5,
         "output": 10
       }
-    }
+    },
+    "systemNotes": true
   },
   "system": "You are an agent.",
   "gateway": {

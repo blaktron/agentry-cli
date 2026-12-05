@@ -43,6 +43,9 @@ type Anthropic struct {
 	// to the model it recommends for what the request was declined for,
 	// where it has one; the reply then says so.
 	Fallback bool
+	// SystemNotes sends the runtime's own messages as system messages in
+	// the conversation where the API takes one there (see notesApart).
+	SystemNotes bool
 }
 
 // The request body. A cache marker goes on the last tool, on the system
@@ -185,11 +188,17 @@ func (a *Anthropic) body(req Request) ([]byte, error) {
 		}
 		out.Messages = append(out.Messages, msg)
 	}
+	if a.SystemNotes {
+		out.Messages = notesApart(out.Messages, req.Messages)
+	}
 	// A thinking block takes no marker, nor does a block that goes back
 	// as the server wrote it, so the marker goes on the last block of a
-	// message that can carry one.
+	// message that can carry one. A system message takes none.
 	marked := 0
 	for i := len(out.Messages) - 1; i >= 0 && marked < 2; i-- {
+		if out.Messages[i].Role == "system" {
+			continue
+		}
 		c := out.Messages[i].Content
 		for j := len(c) - 1; j >= 0; j-- {
 			if c[j].Type != "thinking" && c[j].Type != "redacted_thinking" && c[j].raw == nil {
@@ -206,6 +215,74 @@ func (a *Anthropic) body(req Request) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+// notesApart moves the runtime's own messages at the end of each user
+// message into a system message of their own after it. The API takes a
+// system message inside the conversation only after a user message and
+// before the model's reply (or at the end), and of text only; so a user
+// message keeps its runtime text when that text is all it holds (a system
+// message would follow the model's reply) or when the person's words or a
+// result follow it, and a system message is put back into the user message
+// it follows when anything but a reply comes after it. Which part is the
+// runtime's is the conversation's record, never the text's mark: the
+// person's words and a tool's result go as they are whatever they say.
+// sent is out's messages as built from msgs, one for each that has blocks.
+func notesApart(sent []aMessage, msgs []Message) []aMessage {
+	var out []aMessage
+	k := 0
+	for _, m := range msgs {
+		if k >= len(sent) {
+			break
+		}
+		// A message with no block was not sent.
+		has := false
+		for _, p := range m.Parts {
+			if _, ok := anthropicBlock(p); ok {
+				has = true
+				break
+			}
+		}
+		if !has {
+			continue
+		}
+		msg := sent[k]
+		k++
+		notes := 0
+		if m.Role == User {
+			// The runtime's texts at the end, counted as sent blocks.
+			for i := len(m.Parts) - 1; i >= 0; i-- {
+				p := m.Parts[i]
+				if p.Kind != Text || !p.Runtime {
+					break
+				}
+				if p.Text != "" {
+					notes++
+				}
+			}
+		}
+		if notes == 0 || notes == len(msg.Content) {
+			out = append(out, msg)
+			continue
+		}
+		head := len(msg.Content) - notes
+		out = append(out, aMessage{Role: msg.Role, Content: msg.Content[:head]})
+		note := aMessage{Role: "system"}
+		for _, b := range msg.Content[head:] {
+			note.Content = append(note.Content, aBlock{Type: "text", Text: b.Text})
+		}
+		out = append(out, note)
+	}
+	// A system message followed by anything but the model's reply goes
+	// back into the message before it.
+	for i := 0; i < len(out); i++ {
+		if out[i].Role == "system" && i+1 < len(out) && out[i+1].Role != string(Assistant) {
+			out[i-1].Content = append(out[i-1].Content, out[i].Content...)
+			out = append(out[:i], out[i+1:]...)
+			i--
+		}
+	}
+	return out
 }
 
 func anthropicBlock(p Part) (aBlock, bool) {

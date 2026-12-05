@@ -269,8 +269,9 @@ func TestProjectAppliesTheRecordsEdits(t *testing.T) {
 
 // A file whose requests and calls were written without their times has none
 // of those fields. It is read as it is: the messages it gives are the ones
-// it gave when it was written, byte for byte, and opening it changes nothing
-// in it.
+// it gave when it was written, byte for byte but for the runtime's own
+// messages, which are marked as the runtime's, and opening it changes
+// nothing in it.
 func TestAFileWithNoTimesReadsAsItDid(t *testing.T) {
 	// One file whose conversation was replaced by a summary, and one that
 	// still shows its cut-off reply and its cleared result.

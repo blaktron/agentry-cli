@@ -56,6 +56,10 @@ type Part struct {
 
 	// Failed marks a result that is an error.
 	Failed bool `json:"failed,omitempty"`
+	// Runtime marks a text the agent runtime wrote to the model in its own
+	// name, not the person's words. A client whose API takes a system
+	// message inside the conversation may send it as one.
+	Runtime bool `json:"runtime,omitempty"`
 	// Images are the images a result carries.
 	Images []Image `json:"images,omitempty"`
 

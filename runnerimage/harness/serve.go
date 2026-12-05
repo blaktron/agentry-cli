@@ -152,7 +152,11 @@ func Serve(ctx context.Context, args []string, stdin io.Reader, stdout, stderr i
 					_ = h.Compact(workCtx)
 				}()
 			case proto.CmdSteer:
-				h.Steer(cmd.Text)
+				if cmd.Runtime {
+					h.Notice(cmd.Text)
+				} else {
+					h.Steer(cmd.Text)
+				}
 			case proto.CmdInterrupt:
 				// A turn that has written its turn_end is past stopping,
 				// and is not waited for here: an interrupt may come at

@@ -65,7 +65,8 @@
       },
       {
         "kind": "text",
-        "text": "A message from the runtime: reach your goal another way."
+        "text": "A message from the runtime: reach your goal another way.",
+        "runtime": true
       }
     ]
   },
@@ -83,7 +84,8 @@
     "parts": [
       {
         "kind": "text",
-        "text": "A message from the runtime: your reply was cut off."
+        "text": "A message from the runtime: your reply was cut off.",
+        "runtime": true
       }
     ]
   },

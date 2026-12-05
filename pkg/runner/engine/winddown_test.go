@@ -83,7 +83,7 @@ func TestARunOutOfTimeIsToldOnceAndAskedForItsAnswer(t *testing.T) {
 	_, commands := g.snapshot()
 	want := []proto.Command{
 		{Type: proto.CmdPrompt, Text: "work the three steps"},
-		{Type: proto.CmdSteer, Text: windNotice},
+		{Type: proto.CmdSteer, Text: windNotice, Runtime: true},
 		{Type: proto.CmdInterrupt},
 		{Type: proto.CmdPrompt, Text: lastAsk, NoCalls: true},
 	}

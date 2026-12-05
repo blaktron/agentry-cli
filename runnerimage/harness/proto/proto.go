@@ -293,6 +293,14 @@ type Model struct {
 	// names it. A request one of them answered is costed at its prices;
 	// one answered by a model named nowhere, at Prices.
 	OtherPrices map[string]Prices `json:"otherPrices,omitempty"`
+	// SystemNotes sends the runtime's own messages to the model as system
+	// messages inside the conversation, the channel the model reads as its
+	// operator's, where the request allows one there: after a user message
+	// that holds something else, and before the model's reply. Elsewhere
+	// they go in the user message, opened with the runtime's mark, as on
+	// every other model. Only the Messages API, and only for a model that
+	// takes such messages.
+	SystemNotes bool `json:"systemNotes,omitempty"`
 }
 
 // ReasoningFields are the members a Chat Completions server may read earlier
@@ -344,6 +352,9 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	}
 	if c.Model.Fallback && c.Model.API != APIAnthropic {
 		return Config{}, fmt.Errorf("harness configuration: model.fallback is for model.api %q", APIAnthropic)
+	}
+	if c.Model.SystemNotes && c.Model.API != APIAnthropic {
+		return Config{}, fmt.Errorf("harness configuration: model.systemNotes is for model.api %q", APIAnthropic)
 	}
 	switch c.Model.API {
 	case APIAnthropic, APIResponses, APIGemini:
@@ -586,10 +597,11 @@ const (
 	// there is none, and is answered with a ready event or an error. It is
 	// taken between turns only. A session's first command is an open.
 	CmdOpen = "open"
-	// CmdSteer adds Text to the conversation as the runner's message while
-	// a turn is under way: after the results of the calls being run, or
-	// when the model next answers with no call. Between turns it is kept
-	// and goes ahead of the next prompt.
+	// CmdSteer adds Text to the conversation as the person's message, or
+	// with Runtime as the runtime's own, while a turn is under way: after
+	// the results of the calls being run, or when the model next answers
+	// with no call. Between turns it is kept and goes ahead of the next
+	// prompt.
 	CmdSteer = "steer"
 	// CmdInterrupt stops the turn under way. Every call left open is given
 	// a result that says so, and the turn ends as interrupted. With no turn
@@ -622,6 +634,9 @@ type Command struct {
 	// it after a turn it stopped). On a continue, the model answers Text
 	// with no tool call, and the turn ends on that answer.
 	NoCalls bool `json:"noCalls,omitempty"`
+	// Runtime, on a steer, says Text is the runtime's own message to the
+	// model, not the person's: it reaches the model as the runtime's.
+	Runtime bool `json:"runtime,omitempty"`
 }
 
 // Why a turn ended.

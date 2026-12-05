@@ -2467,6 +2467,18 @@
           ]
         },
         {
+          "path": "internal/harnesstest/runtimevoice_test.go",
+          "tests": [
+            "TestTheRuntimesMessagesGoAsSystemMessagesWhereTheAPITakesThem"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
           "path": "internal/harnesstest/session_test.go",
           "tests": [
             "TestASessionRunsEachPromptAsATurnOfOneConversation",
@@ -5293,6 +5305,17 @@
           "path": "pkg/runner/adapter/redacted_test.go",
           "tests": [
             "TestToolResultRedacted"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/adapter/runtimevoice_test.go",
+          "tests": [
+            "TestEveryMessageTheRunnerWritesIsTheRuntimes",
+            "TestOnlyAClaudeModelThatTakesThemGetsSystemNotes"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12427,6 +12450,17 @@
           "dependencyHints": [
             "source/file contract"
           ]
+        },
+        {
+          "path": "runnerimage/harness/convo/runtime_test.go",
+          "tests": [
+            "TestEveryNoteIsThePersonsOrTheRuntimes",
+            "TestTheRuntimesMessagesAreMarkedInTheMessages"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -12587,6 +12621,16 @@
           "dependencyHints": [
             "HTTP transport"
           ]
+        },
+        {
+          "path": "runnerimage/harness/llm/systemnotes_test.go",
+          "tests": [
+            "TestTheRuntimesMessagesAreSentApartOnlyWhereTheAPITakesThem"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/harness/llm/usage_test.go",
@@ -12762,6 +12806,19 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/runtimevoice_test.go",
+          "tests": [
+            "TestEveryMessageTheHarnessAddsGoesThroughItsPlaces",
+            "TestSayMarksTheRuntimesMessages"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "runnerimage/harness/serve_permission_test.go",

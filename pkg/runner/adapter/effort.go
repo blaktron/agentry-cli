@@ -165,3 +165,25 @@ func hostedFallback(model *proto.Model, provider string) {
 		}
 	}
 }
+
+// hostedSystemNotes sends the runtime's own messages to a Claude model on
+// Anthropic's own API as system messages inside the conversation, where the
+// model takes them: Opus 4.8 and later, Sonnet and Haiku 5.5 and later,
+// every Fable and Mythos. Another model refuses such a message, and a
+// gateway at an address of the person's own may not pass it on, so they
+// keep the runtime's messages in the user message, marked as every other
+// API does.
+func hostedSystemNotes(model *proto.Model, provider string) {
+	if model.API != proto.APIAnthropic || model.BaseURL != "" || provider != policy.ProviderAnthropic {
+		return
+	}
+	family, v, ok := claudeVersion(model.Name)
+	switch {
+	case !ok:
+		// A Fable or Mythos id with no version number.
+		model.SystemNotes = strings.Contains(model.Name, "claude-fable-") || strings.Contains(model.Name, "claude-mythos-")
+	case family == "fable", family == "mythos", family == "opus" && v >= 408,
+		family == "sonnet" && v >= 505, family == "haiku" && v >= 505:
+		model.SystemNotes = true
+	}
+}
