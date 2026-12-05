@@ -3,6 +3,7 @@ package runreport
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -259,5 +260,50 @@ func TestAReplyAskedForAgainIsExportedOnce(t *testing.T) {
 	validATIF(t, doc)
 	if bytes.Contains(doc, []byte("first try")) || bytes.Contains(doc, []byte("Half a")) || !bytes.Contains(doc, []byte(`"message": "The whole answer."`)) {
 		t.Errorf("%s", doc)
+	}
+}
+
+// A reply whose calls are run one at a time has each result reported before
+// its next call: the calls and their results are still that reply's, with
+// its request's tokens.
+func TestTheCallsOfOneReplyStayInItsStep(t *testing.T) {
+	dir := runFolder(t, "agentry-harness")
+	edit(t, dir, eventsFile, func(string) string {
+		return strings.Join([]string{
+			`{"v":2,"seq":1,"type":"reasoning","text":"List, then read."}`,
+			`{"v":2,"seq":2,"type":"usage","usage":{"input":10,"output":5}}`,
+			`{"v":2,"seq":3,"type":"tool_call","callId":"a","tool":"fs_list","arguments":{}}`,
+			`{"v":2,"seq":4,"type":"tool_result","callId":"a","tool":"fs_list","text":"notes.txt"}`,
+			`{"v":2,"seq":5,"type":"tool_call","callId":"b","tool":"fs_read","arguments":{"path":"notes.txt"}}`,
+			`{"v":2,"seq":6,"type":"tool_result","callId":"b","tool":"fs_read","text":"hello"}`,
+			`{"v":2,"seq":7,"type":"warning","code":"loop_nudge","text":"Try another way.","tool":"fs_read","count":3}`,
+			`{"v":2,"seq":8,"type":"tool_call","callId":"c","tool":"fs_read","arguments":{"path":"x"}}`,
+			`{"v":2,"seq":9,"type":"tool_result","callId":"c","tool":"fs_read","text":"x"}`,
+			`{"v":2,"seq":10,"type":"text","text":"Done."}`,
+			`{"v":2,"seq":11,"type":"usage","usage":{"input":20,"output":5}}`,
+			`{"v":2,"seq":12,"type":"turn_end","reason":"answered"}`,
+		}, "\n") + "\n"
+	})
+	doc, _ := exported(t, dir)
+	validATIF(t, doc)
+	var tr Trajectory
+	if err := json.Unmarshal(doc, &tr); err != nil {
+		t.Fatal(err)
+	}
+	var shape []string
+	for _, s := range tr.Steps {
+		calls := []string{}
+		for _, c := range s.ToolCalls {
+			calls = append(calls, c.FunctionName)
+		}
+		results := 0
+		if s.Observation != nil {
+			results = len(s.Observation.Results)
+		}
+		shape = append(shape, fmt.Sprintf("%s %v %d %v", s.Source, calls, results, s.Metrics != nil))
+	}
+	want := []string{"user [] 0 false", "agent [fs_list fs_read] 2 true", "system [] 0 false", "agent [fs_read] 1 false", "agent [] 0 true"}
+	if strings.Join(shape, "\n") != strings.Join(want, "\n") {
+		t.Errorf("the steps:\n%s\nwant:\n%s", strings.Join(shape, "\n"), strings.Join(want, "\n"))
 	}
 }

@@ -2749,7 +2749,8 @@
             "TestARecordedRunOfAnotherHarnessIsExportedAsFarAsItsEventsGo",
             "TestASessionIsExportedFromItsTurns",
             "TestCallsThatShareAnIdAreToldApart",
-            "TestAReplyAskedForAgainIsExportedOnce"
+            "TestAReplyAskedForAgainIsExportedOnce",
+            "TestTheCallsOfOneReplyStayInItsStep"
           ],
           "fuzz": [],
           "benchmarks": [],
