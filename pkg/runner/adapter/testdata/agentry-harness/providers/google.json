@@ -2,8 +2,18 @@
   "version": 2,
   "model": {
     "api": "gemini",
-    "name": "fixture-model",
-    "keyEnv": "AGENTRY_MODEL_KEY"
+    "name": "gemini-4-carbon",
+    "keyEnv": "AGENTRY_MODEL_KEY",
+    "maxOutputTokens": 32768,
+    "contextWindow": 1048576,
+    "effort": "high",
+    "showReasoning": true,
+    "prices": {
+      "input": 2,
+      "cacheRead": 0.1,
+      "cacheWrite": 2,
+      "output": 10
+    }
   },
   "system": "You are an agent.",
   "gateway": {

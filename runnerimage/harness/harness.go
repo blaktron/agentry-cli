@@ -205,6 +205,13 @@ func (h *Harness) Start(ctx context.Context, conversation string) error {
 		ready.Usage = &proto.Usage{ContextTokens: h.contextTokens(), ContextLimit: h.window(), CostUSD: h.cost()}
 	}
 	h.emit(ready)
+	if m := h.cfg.Model; m.EffortAsked != "" && m.EffortAsked != m.Effort {
+		text := fmt.Sprintf("The model takes no reasoning effort, so the effort %s was not sent.", m.EffortAsked)
+		if m.Effort != "" {
+			text = fmt.Sprintf("The model takes no effort %s, so it was asked for %s.", m.EffortAsked, m.Effort)
+		}
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEffort, Reason: m.EffortAsked, Text: text})
+	}
 	return nil
 }
 

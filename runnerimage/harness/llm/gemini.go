@@ -29,6 +29,12 @@ type Gemini struct {
 	Key func() string
 	// HTTP sends the requests. It must not set a response timeout.
 	HTTP *http.Client
+	// Effort, when set, is the thinking level every request asks for, so
+	// the level holds through the conversation. Empty leaves it to the
+	// model.
+	Effort string
+	// ShowReasoning asks for the model's thoughts with each reply.
+	ShowReasoning bool
 }
 
 type (
@@ -72,7 +78,12 @@ type (
 		} `json:"functionCallingConfig"`
 	}
 	gConfig struct {
-		MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+		MaxOutputTokens int        `json:"maxOutputTokens,omitempty"`
+		Thinking        *gThinking `json:"thinkingConfig,omitempty"`
+	}
+	gThinking struct {
+		Level           string `json:"thinkingLevel,omitempty"`
+		IncludeThoughts bool   `json:"includeThoughts,omitempty"`
 	}
 	gRequest struct {
 		SystemInstruction *gContent  `json:"systemInstruction,omitempty"`
@@ -97,8 +108,11 @@ func (g *Gemini) body(req Request) ([]byte, error) {
 	if req.System != "" {
 		out.SystemInstruction = &gContent{Parts: []any{gPart{Text: req.System}}}
 	}
-	if req.MaxTokens > 0 {
+	if req.MaxTokens > 0 || g.Effort != "" || g.ShowReasoning {
 		out.GenerationConfig = &gConfig{MaxOutputTokens: req.MaxTokens}
+		if g.Effort != "" || g.ShowReasoning {
+			out.GenerationConfig.Thinking = &gThinking{Level: g.Effort, IncludeThoughts: g.ShowReasoning}
+		}
 	}
 	if len(req.Tools) > 0 {
 		var decls []gDecl

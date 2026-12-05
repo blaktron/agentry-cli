@@ -593,6 +593,15 @@ func TestDefaultIsNoRunhostSavedModelsName(t *testing.T) {
 	if code != 0 || ans.Model.ID == job.RunhostDefault || !policy.IsModelID(ans.Model.ID) {
 		t.Fatalf("a copy whose id is the word: %d %v %+v", code, err, ans.Model)
 	}
+	// The saved model is kept with its effort.
+	ans, code, err = put(remote.PutModel{ID: "0a0b0c0e", Name: "Lab thorough", ProviderID: "custom-lab", Model: "qwen3", Effort: "max", Provider: pr})
+	if code != 0 {
+		t.Fatalf("a saved model with an effort: %d %v", code, err)
+	}
+	pol, _, _ := runhostModelsPolicy()
+	if sm, ok := pol.FindModel(ans.Model.ID); !ok || sm.Effort != "max" {
+		t.Errorf("the runhost kept %+v", sm)
+	}
 }
 
 // A runhost's one model from `runhost model --provider` reads as its default

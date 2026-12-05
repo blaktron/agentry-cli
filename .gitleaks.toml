@@ -21,6 +21,13 @@ regexes = [
 ]
 
 [[allowlists]]
+description = "a Claude model id in the effort table's test, which the generic key rule takes for a key because its line begins with the API's name"
+condition = "AND"
+regexTarget = "match"
+paths = ['''^pkg/runner/adapter/effort_test\.go$''']
+regexes = ['''claude-mythos-5''']
+
+[[allowlists]]
 description = "a fake Jev key in the Drafter's engine test, which holds the agent container to having no key of the person's"
 condition = "AND"
 regexTarget = "match"

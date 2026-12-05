@@ -286,7 +286,7 @@ func runhostPutSavedModel(ctx context.Context, in io.Reader, fw *runhost.FrameWr
 		// of its own.
 		doc.ID = ""
 	}
-	sm, err := pol.PutModel(doc.ProviderID, pr, policy.SavedModel{ID: doc.ID, Name: doc.Name, Model: doc.Model, ContextWindow: doc.ContextWindow})
+	sm, err := pol.PutModel(doc.ProviderID, pr, policy.SavedModel{ID: doc.ID, Name: doc.Name, Model: doc.Model, ContextWindow: doc.ContextWindow, Effort: doc.Effort})
 	if err != nil {
 		return engine.ExitUsage, fmt.Errorf("this runhost: %w", err)
 	}

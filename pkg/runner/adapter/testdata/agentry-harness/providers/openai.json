@@ -2,8 +2,17 @@
   "version": 2,
   "model": {
     "api": "openai-responses",
-    "name": "fixture-model",
-    "keyEnv": "AGENTRY_MODEL_KEY"
+    "name": "gpt-6-sol",
+    "keyEnv": "AGENTRY_MODEL_KEY",
+    "maxOutputTokens": 128000,
+    "contextWindow": 1050000,
+    "effort": "high",
+    "prices": {
+      "input": 2,
+      "cacheRead": 0.2,
+      "cacheWrite": 2.5,
+      "output": 10
+    }
   },
   "system": "You are an agent.",
   "gateway": {
@@ -32,7 +41,7 @@
   },
   "lengthRecoveries": 2,
   "coldClear": {
-    "afterSeconds": 3600,
+    "afterSeconds": 1800,
     "keepTurns": 2,
     "keepBrowser": 2,
     "minBytes": 4096

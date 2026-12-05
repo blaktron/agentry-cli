@@ -748,9 +748,9 @@ func TestAgentryHarnessLongRunSettings(t *testing.T) {
 // hold, so a refresh of the catalogue changes none of them.
 func TestAgentryHarnessProviderGoldens(t *testing.T) {
 	cases := map[string]policy.Model{
-		"anthropic":   {Provider: policy.ProviderAnthropic, Name: "fixture-model", APIKeyEnv: "FIXTURE_API_KEY"},
-		"openai":      {Provider: policy.ProviderOpenAI, Name: "fixture-model", APIKeyEnv: "FIXTURE_API_KEY"},
-		"google":      {Provider: "google", Name: "fixture-model", APIKeyEnv: "FIXTURE_API_KEY"},
+		"anthropic":   {Provider: policy.ProviderAnthropic, Name: "claude-sonnet-5-5", APIKeyEnv: "FIXTURE_API_KEY"},
+		"openai":      {Provider: policy.ProviderOpenAI, Name: "gpt-6-sol", APIKeyEnv: "FIXTURE_API_KEY"},
+		"google":      {Provider: "google", Name: "gemini-4-carbon", APIKeyEnv: "FIXTURE_API_KEY"},
 		"custom":      {Provider: "custom", Name: "Qwen3.6-35B-A3B", BaseURL: "http://agentry-host.internal:1234/v1", APIKeyEnv: "FIXTURE_API_KEY", ContextWindow: 65536},
 		"openrouter":  {Provider: policy.ProviderOpenRouter, Name: "fixture/model", APIKeyEnv: "OPENROUTER_API_KEY"},
 		"huggingface": {Provider: policy.ProviderHuggingFace, Name: "fixture/model", APIKeyEnv: "HF_TOKEN"},

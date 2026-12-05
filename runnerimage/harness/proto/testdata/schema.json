@@ -55,6 +55,8 @@
       "baseUrl": "string, optional",
       "cacheControl": "bool, optional",
       "contextWindow": "int, optional",
+      "effort": "string, optional",
+      "effortAsked": "string, optional",
       "extraBody": "json, optional",
       "keyEnv": "string, optional",
       "maxOutputTokens": "int, optional",
@@ -74,7 +76,8 @@
         "temperature": "float64, optional",
         "topK": "int64, optional",
         "topP": "float64, optional"
-      }
+      },
+      "showReasoning": "bool, optional"
     },
     "results": {
       "maxBytes": "int"

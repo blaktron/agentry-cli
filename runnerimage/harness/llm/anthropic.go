@@ -15,7 +15,7 @@ import (
 const AnthropicBaseURL = "https://api.anthropic.com"
 
 // anthropicVersion is the API version the client is written against.
-const anthropicVersion = "2023-06-01"
+const anthropicVersion = "2026-10-21"
 
 // Anthropic reaches a model over the Anthropic Messages API.
 type Anthropic struct {
@@ -29,6 +29,12 @@ type Anthropic struct {
 	// HTTP sends the requests. It must not set a response timeout: a
 	// reply streams for as long as the model writes.
 	HTTP *http.Client
+	// Effort, when set, asks for adaptive thinking at this output_config
+	// effort. Empty asks for no thinking, which leaves it to the model.
+	Effort string
+	// ShowReasoning asks for a summary of the thinking, which a newer
+	// model leaves empty unless asked.
+	ShowReasoning bool
 }
 
 // The request body. A cache marker goes on the last tool, on the system
@@ -85,6 +91,15 @@ type (
 		Tools     []aTool    `json:"tools,omitempty"`
 		Choice    *aChoice   `json:"tool_choice,omitempty"`
 		Messages  []aMessage `json:"messages"`
+		Thinking  *aThinking `json:"thinking,omitempty"`
+		Output    *aOutput   `json:"output_config,omitempty"`
+	}
+	aThinking struct {
+		Type    string `json:"type"`
+		Display string `json:"display,omitempty"`
+	}
+	aOutput struct {
+		Effort string `json:"effort,omitempty"`
 	}
 	aChoice struct {
 		Type string `json:"type"`
@@ -102,6 +117,13 @@ var ephemeral = &aCache{Type: "ephemeral"}
 
 func (a *Anthropic) body(req Request) ([]byte, error) {
 	out := aRequest{Model: a.Model, MaxTokens: req.MaxTokens, Stream: true}
+	if a.Effort != "" {
+		out.Thinking = &aThinking{Type: "adaptive"}
+		if a.ShowReasoning {
+			out.Thinking.Display = "summarized"
+		}
+		out.Output = &aOutput{Effort: a.Effort}
+	}
 	if req.System != "" {
 		out.System = []aBlock{{Type: "text", Text: req.System, CacheControl: ephemeral}}
 	}
