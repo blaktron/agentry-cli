@@ -21,10 +21,13 @@ regexes = [
 ]
 
 [[allowlists]]
-description = "a Claude model id in the effort table's test, which the generic key rule takes for a key because its line begins with the API's name"
+description = "a Claude model id in the adapter's model-table tests, which the generic key rule takes for a key because its line begins with the API's name"
 condition = "AND"
 regexTarget = "match"
-paths = ['''^pkg/runner/adapter/effort_test\.go$''']
+paths = [
+  '''^pkg/runner/adapter/effort_test\.go$''',
+  '''^pkg/runner/adapter/runtimevoice_test\.go$''',
+]
 regexes = ['''claude-mythos-5''']
 
 [[allowlists]]
