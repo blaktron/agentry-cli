@@ -25,7 +25,7 @@
     "enabled": true
   },
   "limits": {
-    "maxResultBytes": 49152,
-    "maxResultLines": 1900
+    "maxResultBytes": 799744,
+    "maxResultLines": 30914
   }
 }

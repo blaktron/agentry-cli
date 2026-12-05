@@ -122,6 +122,7 @@ func (c *claudeImageAdapter) Compile(in Input) (Result, error) {
 		{Name: "ENABLE_CLAUDEAI_MCP_SERVERS", Value: "false"},
 	}
 	env = append(env, claudeQuietEnv()...)
+	env = append(env, claudeResultEnv(ClaudeImageAdapterName, in.Model)...)
 	return Result{
 		Files: map[string][]byte{
 			claudeInstructionFile: []byte(instruction),

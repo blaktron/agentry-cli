@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -438,8 +439,8 @@ const unknownWindowOldResultTokens = 64 << 10
 // in the request, never in the stored conversation, and a budget of half
 // the window moves seldom, so a local server's prompt cache is seldom
 // re-read from the start.
-func contextLimits(name string, m policy.Model) contextLimitsYAML {
-	l := contextLimitsYAML{MaxToolResultTokens: 2 * PageBudget(name, m).Bytes / bytesPerToken}
+func contextLimits(name string, m policy.Model, harnessImage string) contextLimitsYAML {
+	l := contextLimitsYAML{MaxToolResultTokens: 2 * PageBudget(name, m, harnessImage).Bytes / bytesPerToken}
 	if !m.OwnEndpoint() {
 		threshold := hostedCompaction
 		l.CompactionThreshold = &threshold
@@ -452,6 +453,30 @@ func contextLimits(name string, m policy.Model) contextLimitsYAML {
 	threshold := ownEndpointCompaction
 	l.CompactionThreshold = &threshold
 	return l
+}
+
+// The variables Agentry's docker-agent build reads its oversized tool-result
+// limits from at start (tool-result-limits.patch): upstream, and a build
+// without the patch, keep 50 KiB and 2,000 lines whatever is set.
+const (
+	ToolResultMaxBytesEnv = "DOCKER_AGENT_TOOL_RESULT_MAX_BYTES"
+	ToolResultMaxLinesEnv = "DOCKER_AGENT_TOOL_RESULT_MAX_LINES"
+)
+
+// toolResultLimitEnv sets docker-agent's oversized-result limits to pass the
+// run's page whole (ToolResultLimit), where the page is past docker-agent's
+// own 50 KiB and 2,000 lines; within them it sets nothing, and the run's
+// container is as it was.
+func toolResultLimitEnv(name string, m policy.Model, harnessImage string) []spec.EnvVar {
+	page := PageBudget(name, m, harnessImage)
+	if !Raised(name, page) {
+		return nil
+	}
+	l := ToolResultLimit(page)
+	return []spec.EnvVar{
+		{Name: ToolResultMaxBytesEnv, Value: strconv.FormatInt(l.Bytes, 10)},
+		{Name: ToolResultMaxLinesEnv, Value: strconv.Itoa(l.Lines)},
+	}
 }
 
 // hooksYAML is the part of docker-agent's hooks block the runner writes.
@@ -651,7 +676,7 @@ func (d *dockerAgent) Compile(in Input) (Result, error) {
 				ColdCacheClear:  coldCacheClear(in.Model.Provider, in.BrowserTools, in.HarnessImage),
 				CompactionNotes: compactionNotes(in.Persistent, in.HarnessImage),
 				LengthRecovery:  lengthRecovery(in.HarnessImage),
-				ContextLimits:   contextLimits(d.Name(), in.Model),
+				ContextLimits:   contextLimits(d.Name(), in.Model, in.HarnessImage),
 			},
 		},
 	}
@@ -751,6 +776,7 @@ func (d *dockerAgent) Compile(in Input) (Result, error) {
 		// mount: a volume of the run's own, removed with it.
 		agent.Mounts = append(agent.Mounts, spec.Mount{Source: spec.PHSession, Target: spec.SessionMount})
 	}
+	agent.Env = append(agent.Env, toolResultLimitEnv(d.Name(), in.Model, in.HarnessImage)...)
 
 	return Result{
 		Files:      map[string][]byte{"agent.yaml": buf.Bytes()},

@@ -1,6 +1,9 @@
 package adapter
 
 import (
+	"strings"
+
+	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 )
@@ -73,13 +76,14 @@ func tightestBudget() Budget {
 	return t
 }
 
-// The page a window holds. A sixteenth of the window keeps a turn's few
-// pages a small part of it, so a run on a small window is compacted before
-// a page can overflow it.
+// The page a window holds. A fifth of the window lets a model with a large
+// window read a large web page or source file in one result, and still
+// leaves room in a smaller window for the conversation around a page.
 const (
 	// bytesPerToken is the estimate docker-agent's own caps count by.
 	bytesPerToken = 4
-	windowPages   = 16
+	// windowShare is the share of the window one page may take: a fifth.
+	windowShare = 5
 	// minPageBytes is the smallest page: below it a file of short lines
 	// takes more turns than the window it saves.
 	minPageBytes = 16 << 10
@@ -87,24 +91,127 @@ const (
 	// own whose window is not recorded, where nothing else bounds the
 	// conversation: two thirds of docker-agent's page.
 	unknownWindowPageBytes = 32 << 10
+	// maxPageBytes is the largest page on any harness, whatever the
+	// window: a fifth of a 10M-token window.
+	maxPageBytes = 8 << 20
 )
 
-// PageBudget is the result budget of a run on model m under the adapter
-// named name: the adapter's own (ResultBudget), held to a sixteenth of the
-// model's window where the policy records one, in whole KiB and never under
-// minPageBytes; on an endpoint of the person's own with no recorded window,
-// to unknownWindowPageBytes. A hosted model with no recorded window keeps
-// the adapter's budget: its harness knows its window, and every hosted
-// window is large enough to hold that page.
-func PageBudget(name string, m policy.Model) Budget {
-	b := ResultBudget(name)
-	page := b.Bytes
-	switch {
-	case m.ContextWindow > 0:
-		page = max(m.ContextWindow*bytesPerToken/windowPages&^1023, minPageBytes)
-	case m.OwnEndpoint():
-		page = unknownWindowPageBytes
+// pageCeilings is the largest page each adapter's harness can be set to
+// pass whole, where that is below maxPageBytes. Claude Code takes a tool's
+// own limit (the anthropic/maxResultSizeChars key of its _meta) up to
+// 500,000 characters, never more, and counts in UTF-16 code units, never
+// more than the UTF-8 bytes; the ceiling leaves room for the prefix it adds
+// to an input tool's resource. The other adapters' harnesses take whatever
+// limit the runner sets (ToolResultLimit, the codex catalog, Copilot's
+// largeOutput), and the runner's own harness passes a result whole.
+var pageCeilings = map[string]int64{
+	ClaudeAdapterName:      ClaudePageCeiling,
+	ClaudeImageAdapterName: ClaudePageCeiling,
+}
+
+// ClaudePageCeiling is the largest page under Claude Code: 480 KiB, under
+// its 500,000-character clamp on a tool's own result limit.
+const ClaudePageCeiling = 480 << 10
+
+// pageCeiling is the largest page under the adapter named name running
+// harnessImage. docker-agent passes a page past its own 50 KiB only in the
+// default build, which reads the limit from its environment; another image
+// (an earlier build, or the vendor's) cuts it, so its ceiling is the
+// measured budget.
+func pageCeiling(name, harnessImage string) int64 {
+	if name == DefaultName && harnessImage != "" && harnessImage != policy.DefaultHarnessImage {
+		return ResultBudget(name).Bytes
 	}
-	b.Bytes = min(b.Bytes, page)
+	if c, ok := pageCeilings[name]; ok {
+		return c
+	}
+	return maxPageBytes
+}
+
+// Window is the context window of model m in tokens, and where it was found:
+// the policy's model.contextWindow, else, for a hosted model, the bundled
+// models.dev catalogue (modelfacts). A server of the person's own is never
+// looked up there, since its name says nothing of the window it runs; a
+// model on a registry's endpoint is looked up by its OpenRouter name. Zero
+// when neither knows it.
+func Window(m policy.Model) (tokens int64, source string) {
+	if m.ContextWindow > 0 {
+		return m.ContextWindow, WindowFromPolicy
+	}
+	if m.OwnEndpoint() {
+		return 0, ""
+	}
+	if f, ok := catalogueFacts(m); ok && f.ContextWindow > 0 {
+		return f.ContextWindow, WindowFromCatalogue
+	}
+	return 0, ""
+}
+
+// Where a window came from (Window).
+const (
+	WindowFromPolicy    = "policy"
+	WindowFromCatalogue = "catalogue"
+)
+
+// catalogueFacts is the catalogue's entry for a hosted model: under its own
+// provider, and for the registry's endpoint, whose names are OpenRouter's,
+// under OpenRouter's, then under the vendor the name begins with.
+func catalogueFacts(m policy.Model) (modelfacts.Facts, bool) {
+	if m.Provider != policy.ProviderAgentry {
+		return modelfacts.Lookup(m.Provider, m.Name)
+	}
+	if f, ok := modelfacts.Lookup(policy.ProviderOpenRouter, m.Name); ok {
+		return f, true
+	}
+	if vendor, name, ok := strings.Cut(strings.TrimPrefix(m.Name, "~"), "/"); ok {
+		return modelfacts.Lookup(vendor, name)
+	}
+	return modelfacts.Facts{}, false
+}
+
+// PageBudget is the result budget of a run on model m under the adapter
+// named name running harnessImage (empty for the adapter's default). Where
+// the model's window is known (Window), the page is a fifth of it at four
+// bytes a token, in whole KiB, never under minPageBytes and never over the
+// harness's ceiling (pageCeiling); a page past the
+// adapter's measured budget (ResultBudget) is one the adapter sets its
+// harness's own limit to pass (ToolResultLimit), and its lines grow with its
+// bytes. On an endpoint of the person's own with no window known, the page
+// is the adapter's budget held to unknownWindowPageBytes; on a hosted model
+// with none, the adapter's budget.
+func PageBudget(name string, m policy.Model, harnessImage string) Budget {
+	b := ResultBudget(name)
+	window, _ := Window(m)
+	switch {
+	case window > 0:
+		page := min(WindowPage(window), pageCeiling(name, harnessImage))
+		if page > b.Bytes {
+			b.Lines = max(b.Lines, int(page*int64(toolsrv.DefaultMaxResultLines)/toolsrv.DefaultMaxResultBytes))
+		}
+		b.Bytes = page
+	case m.OwnEndpoint():
+		b.Bytes = min(b.Bytes, unknownWindowPageBytes)
+	}
 	return b
+}
+
+// WindowPage is the page a window of the given tokens asks for: a fifth of
+// it at four bytes a token, in whole KiB, never under minPageBytes. The
+// harness's ceiling may hold the run's page below it (PageBudget).
+func WindowPage(window int64) int64 {
+	return max(window*bytesPerToken/windowShare&^1023, minPageBytes)
+}
+
+// Raised says whether page b is past the adapter's measured budget, so the
+// run must set its harness's own result limit to pass it whole.
+func Raised(name string, b Budget) bool {
+	return b.Bytes > ResultBudget(name).Bytes
+}
+
+// ToolResultLimit is the harness limit a page needs: the page and the margin
+// each measured budget keeps under its harness's limit (2 KiB and 100 lines,
+// docker-agent's), so the notices the tools server ends a page with and
+// what the harness adds around it still fit.
+func ToolResultLimit(b Budget) Budget {
+	return Budget{Bytes: b.Bytes + 2<<10, Lines: b.Lines + 100}
 }

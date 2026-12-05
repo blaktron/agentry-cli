@@ -48,6 +48,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -220,6 +221,21 @@ func claudeQuietEnv() []spec.EnvVar {
 	}
 }
 
+// claudeResultEnv lets Claude Code pass the run's page whole where it is
+// past the claude budget: MAX_MCP_OUTPUT_TOKENS, which cuts an MCP result
+// past four characters a token of it (25,000 tokens unless set), is set so
+// the page is under half of it, the share Claude Code passes without
+// counting. The tools server raises each tool's own size limit to the page
+// with the same test (toolsrv's anthropic/maxResultSizeChars). Within the
+// budget it sets nothing.
+func claudeResultEnv(name string, m policy.Model) []spec.EnvVar {
+	page := PageBudget(name, m, "")
+	if !Raised(name, page) {
+		return nil
+	}
+	return []spec.EnvVar{{Name: "MAX_MCP_OUTPUT_TOKENS", Value: strconv.FormatInt(ToolResultLimit(page).Bytes/2, 10)}}
+}
+
 // claudeModel is the run's model: the harness block's, else the policy's.
 func claudeModel(adapterName string, in Input) (string, error) {
 	model := in.Harness.Model
@@ -335,6 +351,7 @@ func (c *claudeAdapter) Compile(in Input) (Result, error) {
 		env = append(env, spec.EnvVar{Name: "ENABLE_CLAUDEAI_MCP_SERVERS", Value: "false"})
 	}
 	env = append(env, claudeQuietEnv()...)
+	env = append(env, claudeResultEnv(ClaudeAdapterName, in.Model)...)
 
 	return Result{
 		Files: map[string][]byte{

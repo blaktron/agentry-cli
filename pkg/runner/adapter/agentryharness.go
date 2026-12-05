@@ -172,7 +172,7 @@ func agentryHarnessColdAfter(m proto.Model, provider string) time.Duration {
 func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 	// One figure with the tools server: its pages fit the same budget, so
 	// only a result that server did not page is ever cut.
-	cfg.Results = &proto.Results{MaxBytes: int(PageBudget(AgentryHarnessAdapterName, in.Model).Bytes)}
+	cfg.Results = &proto.Results{MaxBytes: int(PageBudget(AgentryHarnessAdapterName, in.Model, in.HarnessImage).Bytes)}
 	// The person's own inputs reach the model unchanged.
 	cfg.Scrub = &proto.Scrub{Unchanged: append(slices.Clone(InputTools), in.UnchangedTools...)}
 	cfg.Loop = &proto.Loop{
