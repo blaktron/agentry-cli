@@ -16,7 +16,8 @@
 // on ports 80 and 443; public addresses only, checked on the address each
 // connection is actually made to, so a name that resolves somewhere private
 // and every redirect hop are refused alike; no cookie and no credential; at
-// most 32 KiB of text a page.
+// most one result's worth of text a call (the run's result budget, and never
+// past webscan.MaxPartsText), read on from an offset.
 
 package toolsrv
 
@@ -121,17 +122,18 @@ func WebSecretEnv() []string { return []string{EnvWebJevKey, EnvWebJobToken, Env
 
 // The web tools' bounds.
 const (
-	// PageTextBytes is the most text a page gives the model: four of the
-	// judge's 8 KiB chunks.
-	PageTextBytes = 32 << 10
+	// MaxWebText is the most text one web_read or registry_search answer
+	// gives the model, whatever the run's result budget: the longest text
+	// AI Review is asked in parts (webscan.MaxPartsText).
+	MaxWebText = webscan.MaxPartsText
 	// DefaultMaxPages, DefaultMaxSearches and DefaultMaxRegistryCalls are
 	// a run's calls (60 pages, 30 searches to start with).
 	DefaultMaxPages         = 60
 	DefaultMaxSearches      = 30
 	DefaultMaxRegistryCalls = 60
 	// maxPageRaw is the most of a response read before its text is
-	// extracted.
-	maxPageRaw = 2 << 20
+	// extracted: eight times the longest text an answer gives.
+	maxPageRaw = 8 * MaxWebText
 	// maxRedirects bounds a page's redirect chain.
 	maxRedirects = 5
 	// webReadTimeout bounds one page, redirects included.
@@ -476,15 +478,24 @@ func (s *server) record(e LedgerEntry) {
 	_, _ = w.ledger.Write(append(b, '\n'))
 }
 
-// scan scans one text, bounded in time.
+// scan scans one text, in parts when it is longer than one scan
+// (webscan.ScanInParts), bounded in time: scanTimeout for each round of
+// parts asked together.
 func (s *server) scan(source webscan.Source, text string) webscan.Result {
 	w := s.web()
 	if w.scanner == nil {
 		return webscan.Result{Verdict: webscan.NotScanned, Failure: webscan.FailureUnavailable}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
+	rounds := 1 + (len(text)-1)/(webscan.MaxText*webscan.PartsAtOnce)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(max(rounds, 1))*scanTimeout)
 	defer cancel()
-	return w.scanner.Scan(ctx, source, text)
+	return webscan.ScanInParts(ctx, w.scanner, source, text)
+}
+
+// webText is the most text one web answer gives the model: the call's
+// result budget, held to MaxWebText.
+func (s *server) webText() int {
+	return int(min(s.budget().bytes, MaxWebText))
 }
 
 // take spends one of a budget, or says it is spent.
@@ -510,7 +521,8 @@ func withheldText(what, address string, r webscan.Result) string {
 // the run renders pages.
 func webReadSchemaFor(render bool) map[string]any {
 	props := map[string]any{
-		"url": strProp("The http or https address of a public page to read (GET only, ports 80 and 443)."),
+		"url":    strProp("The http or https address of a public page to read (GET only, ports 80 and 443)."),
+		"offset": intProp("Byte to start at in the page's text (default 0)."),
 	}
 	if render {
 		props["render"] = map[string]any{"type": "boolean", "description": "Read the page as a browser draws it, scripts run: for a page whose text comes from JavaScript. A page whose plain text is thin is rendered without asking."}
@@ -522,9 +534,13 @@ func (s *server) toolWebRead(raw json.RawMessage) (string, bool) {
 	var a struct {
 		URL    string `json:"url"`
 		Render bool   `json:"render"`
+		Offset int    `json:"offset"`
 	}
 	if err := unmarshalArgs(raw, &a); err != nil {
 		return "web_read: " + err.Error(), true
+	}
+	if a.Offset < 0 {
+		return "web_read: offset must be 0 or more", true
 	}
 	u, err := url.Parse(strings.TrimSpace(a.URL))
 	if err != nil || a.URL == "" {
@@ -550,7 +566,7 @@ func (s *server) toolWebRead(raw json.RawMessage) (string, bool) {
 		s.record(LedgerEntry{Tool: ToolWebRead, URL: u.String(), Refused: "the run's page budget is spent"})
 		return fmt.Sprintf("web_read: this run's %d pages are spent; finish with what you have", s.spec.Web.maxPages()), true
 	}
-	pg, err := s.fetchPage(u)
+	pg, err := s.fetchPage(u, a.Offset)
 	if err != nil {
 		// What failed is said to the model in the tools' own words only:
 		// a server's error, header or redirect target is its own text,
@@ -562,7 +578,7 @@ func (s *server) toolWebRead(raw json.RawMessage) (string, bool) {
 	}
 	entry := LedgerEntry{Tool: ToolWebRead, Source: webscan.SourcePage}
 	if s.spec.Web.Render != "" && pg.html && (a.Render || pg.textLen < RenderTextMin) {
-		switch rp, why := s.renderPage(u); {
+		switch rp, why := s.renderPage(u, a.Offset); {
 		case why != "":
 			entry.Render = why
 			pg.answer += notRenderedNote(why)
@@ -657,9 +673,9 @@ func detail(err error) string {
 }
 
 // fetchPage GETs u and returns what the model would read of it (the
-// address, the status and the page's text, at most PageTextBytes of it) and
-// the final address.
-func (s *server) fetchPage(u *url.URL) (page, error) {
+// address, the status and the page's text from offset, at most one web
+// answer of it) and the final address.
+func (s *server) fetchPage(u *url.URL, offset int) (page, error) {
 	w := s.web()
 	ctx, cancel := context.WithTimeout(context.Background(), webReadTimeout)
 	defer cancel()
@@ -690,7 +706,7 @@ func (s *server) fetchPage(u *url.URL) (page, error) {
 	} else {
 		text = strings.ToValidUTF8(string(body), "\uFFFD")
 	}
-	answer, err := s.pageAnswer(final, resp.Status, mt, text)
+	answer, err := s.pageAnswer(final, resp.Status, mt, text, offset)
 	if err != nil {
 		return page{}, err
 	}
@@ -705,26 +721,36 @@ type page struct {
 	textLen       int
 }
 
-// pageAnswer is a page's answer: its address, status and type, then its text
-// cut to fit. The whole answer, its head and the cut note included, is at
-// most PageTextBytes: four of the judge's chunks, and within the run's
-// result budget (page.go), so that the harness never cuts what AI Review
-// read.
-func (s *server) pageAnswer(final, status, mt, text string) (string, error) {
+// pageAnswer is a page's answer: its address, status and type, then its
+// text from offset cut to fit. The whole answer, its head and the note
+// included, is at most one web answer (webText): within the run's result
+// budget (page.go), so that the harness never cuts what AI Review read. A
+// text that goes on says where to read on from.
+func (s *server) pageAnswer(final, status, mt, text string, offset int) (string, error) {
 	head := fmt.Sprintf("URL: %s\nStatus: %s\nContent-Type: %s\n\n", final, status, mt)
-	const noteRoom = 64
-	room := PageTextBytes - len(head) - noteRoom
+	const noteRoom = 128
+	room := s.webText() - len(head) - noteRoom
 	if room < 0 {
 		return "", errors.New("the page's address and status alone fill a page")
 	}
 	full := len(text)
+	if offset >= full && offset > 0 {
+		return head + fmt.Sprintf("[the page's text is %d bytes: offset %d is past its end]", full, offset), nil
+	}
+	for offset > 0 && !utf8.RuneStart(text[offset]) {
+		offset--
+	}
+	text = text[offset:]
 	text, cut := cutText(text, room)
 	if b := s.budget().less(head).room(); !b.fits(text) {
 		text, cut = string(b.cut([]byte(text), false)), true
 	}
 	out := head + text
-	if cut {
-		out += fmt.Sprintf("\n\n[cut at %d of %d bytes of text]", len(text), full)
+	switch end := offset + len(text); {
+	case cut:
+		out += fmt.Sprintf("\n\n[bytes %d to %d of %d bytes of text; read on with offset %d]", offset, end, full, end)
+	case offset > 0:
+		out += fmt.Sprintf("\n\n[bytes %d to %d of %d bytes of text: the end]", offset, end, full)
 	}
 	return out, nil
 }
@@ -830,7 +856,7 @@ func registrySearchSchema() map[string]any {
 		"ref":       strProp("Resolve one QuickAgent (ns/name, ns/name@1.2.3 or ns/name@^1) and read its manifest."),
 		"ecosystem": strProp("With package and version: an MCP server's ecosystem, npm or pypi."),
 		"package":   strProp("With ecosystem and version: the MCP server's package name."),
-		"version":   strProp("With ecosystem and package: the exact version, to read the registry's vulnerability check of it."),
+		"version":   strProp("With ecosystem and package: the exact version to check."),
 		"mcp_server": strProp("Look an MCP server up in the registry's MCP server list: an npm or PyPI package name, " +
 			"an https:// address of a remote server, or words. Says what a survey saw when it installed and started the server, " +
 			"or asked the address for its tools: works, sign-in, needs-key, fails or not-declarable, with the date."),
@@ -905,7 +931,7 @@ func (s *server) toolRegistrySearch(raw json.RawMessage) (string, bool) {
 		return "registry_search: the registry did not answer", true
 	}
 	text := renderRegistry(path, status, body, a.Ref, a.Ecosystem+":"+a.Package+"@"+a.Version)
-	text, _ = cutText(text, PageTextBytes)
+	text, _ = cutText(text, s.webText())
 	res := s.scan(webscan.SourceRegistry, text)
 	s.record(LedgerEntry{Tool: ToolRegistrySearch, Source: webscan.SourceRegistry, URL: path + "?" + q.Encode(), Bytes: len(text), Result: res})
 	if !res.Passed() {

@@ -291,18 +291,41 @@ func TestWebReadIsGETOnlyWithNoCredential(t *testing.T) {
 			t.Fatalf("request %+v", g)
 		}
 	}
-	// The tool's schema offers the URL alone.
+	// The tool's schema offers the URL and where to read on from.
 	props := webReadSchemaFor(false)["properties"].(map[string]any)
-	if len(props) != 1 || props["url"] == nil {
+	if len(props) != 2 || props["url"] == nil || props["offset"] == nil {
 		t.Fatalf("web_read schema: %v", props)
 	}
 }
 
-// TestWebReadCapsTheTextAt32KiB: a long page gives the model at most
-// 32 KiB, its head and the cut note included, cut at a character, with the
-// cut said: four of the judge's chunks. The scan reads exactly what
-// the model would.
-func TestWebReadCapsTheTextAt32KiB(t *testing.T) {
+// partScanner is a fakeScanner that takes a long text in parts, and
+// withholds the part that holds withhold.
+type partScanner struct {
+	fakeScanner
+	withhold string
+	parts    map[int]string
+}
+
+func (f *partScanner) ScanPart(ctx context.Context, source webscan.Source, text string, n int) webscan.Result {
+	r := f.Scan(ctx, source, text)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.parts == nil {
+		f.parts = map[int]string{}
+	}
+	f.parts[n] = text
+	if f.withhold != "" && strings.Contains(text, f.withhold) {
+		return webscan.Result{Verdict: webscan.Withheld, Score: 3, Flagged: []string{"injection"}}
+	}
+	return r
+}
+
+// TestWebReadGivesOneResultOfTextAndReadsOn: a long page gives the model
+// one result's worth of text, its head and note included, cut at a
+// character, and says the offset to read on from; read on, it gives the
+// next bytes, and the last answer says it is the end. The scan reads
+// exactly what the model would.
+func TestWebReadGivesOneResultOfTextAndReadsOn(t *testing.T) {
 	long := strings.Repeat("é", 50<<10) // 100 KiB of two-byte characters
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -311,23 +334,101 @@ func TestWebReadCapsTheTextAt32KiB(t *testing.T) {
 	defer site.Close()
 	sc := &fakeScanner{verdict: passAll}
 	s, _ := webServer(t, sc, map[string]*httptest.Server{"site.test": site})
+	limit := int(s.budget().bytes)
+	var read strings.Builder
+	offset := 0
+	for i := 0; ; i++ {
+		text, isErr := s.toolWebRead(rawArgs(t, map[string]any{"url": "http://site.test/long", "offset": offset}))
+		if isErr {
+			t.Fatal(text)
+		}
+		if len(text) > limit {
+			t.Fatalf("answer %d is %d bytes, past the %d-byte result", i, len(text), limit)
+		}
+		calls := sc.calls()
+		if calls[len(calls)-1].source != webscan.SourcePage || calls[len(calls)-1].text != text {
+			t.Fatalf("answer %d: the scan did not read what the model gets", i)
+		}
+		body := text[strings.Index(text, "\n\n")+2 : strings.LastIndex(text, "\n\n[bytes ")]
+		if !strings.HasPrefix(body, "é") || strings.ContainsRune(body, '\uFFFD') || !utf8.ValidString(body) {
+			t.Fatalf("answer %d was not cut at a character", i)
+		}
+		read.WriteString(body)
+		next := offset + len(body)
+		if next == len(long) {
+			if !strings.HasSuffix(text, fmt.Sprintf("[bytes %d to %d of %d bytes of text: the end]", offset, next, len(long))) {
+				t.Fatalf("the last answer does not say it is the end: %q", text[len(text)-80:])
+			}
+			break
+		}
+		if i == 0 && len(text) < limit-1024 {
+			t.Fatalf("the first answer is %d bytes, want close to the %d-byte result", len(text), limit)
+		}
+		if !strings.HasSuffix(text, fmt.Sprintf("[bytes %d to %d of %d bytes of text; read on with offset %d]", offset, next, len(long), next)) {
+			t.Fatalf("answer %d does not say where to read on: %q", i, text[len(text)-90:])
+		}
+		offset = next
+	}
+	if read.String() != long {
+		t.Fatal("reading on from each offset did not give the whole page")
+	}
+	// An offset inside a character starts at that character.
+	text, _ := s.toolWebRead(rawArgs(t, map[string]any{"url": "http://site.test/long", "offset": 3}))
+	if !strings.Contains(text, "\n\né") || !strings.Contains(text, "[bytes 2 to ") {
+		t.Fatalf("an offset inside a character: %q", text[:120])
+	}
+	// An offset past the end says so.
+	text, isErr := s.toolWebRead(rawArgs(t, map[string]any{"url": "http://site.test/long", "offset": len(long)}))
+	if isErr || !strings.Contains(text, fmt.Sprintf("[the page's text is %d bytes: offset %d is past its end]", len(long), len(long))) {
+		t.Fatalf("an offset past the end: %v %q", isErr, text)
+	}
+	if text, isErr := s.toolWebRead(rawArgs(t, map[string]any{"url": "http://site.test/long", "offset": -1})); !isErr {
+		t.Fatalf("a negative offset: %q", text)
+	}
+}
+
+// TestALargeResultScansAPageInParts: on a run whose result is larger than
+// one scan, a page gives that much text, and AI Review reads it in parts,
+// numbered, each at most one scan; the model gets it only when every part
+// passed.
+func TestALargeResultScansAPageInParts(t *testing.T) {
+	var long strings.Builder
+	for i := 0; long.Len() < 400<<10; i++ {
+		fmt.Fprintf(&long, "line %d of a long page\n", i)
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(long.String()))
+	}))
+	defer site.Close()
+	sc := &partScanner{fakeScanner: fakeScanner{verdict: passAll}}
+	s, spec := webServer(t, sc, map[string]*httptest.Server{"site.test": site})
+	spec.Limits.MaxResultBytes, spec.Limits.MaxResultLines = 300<<10, 20000
 	text, isErr := s.toolWebRead(rawArgs(t, map[string]any{"url": "http://site.test/long"}))
 	if isErr {
 		t.Fatal(text)
 	}
-	if len(text) > PageTextBytes || len(text) < PageTextBytes-256 {
-		t.Fatalf("the answer is %d bytes, want at most %d", len(text), PageTextBytes)
+	if len(text) > 300<<10 || len(text) < 299<<10 {
+		t.Fatalf("the answer is %d bytes, want close to the 300 KiB result", len(text))
 	}
-	body := text[strings.Index(text, "\n\n")+2 : strings.Index(text, "\n\n[cut at")]
-	if !strings.HasPrefix(body, "é") || strings.ContainsRune(body, '\uFFFD') || !utf8.ValidString(body) {
-		t.Fatal("the text was not cut at a character")
+	var joined strings.Builder
+	for n := 1; n <= len(sc.parts); n++ {
+		if len(sc.parts[n]) > webscan.MaxText {
+			t.Fatalf("part %d is %d bytes, past one scan", n, len(sc.parts[n]))
+		}
+		joined.WriteString(sc.parts[n])
 	}
-	if !strings.Contains(text, fmt.Sprintf("[cut at %d of %d bytes of text]", len(body), len(long))) {
-		t.Fatalf("no cut note: %q", text[len(text)-80:])
+	if joined.String() != text || len(sc.parts) != 5 {
+		t.Fatalf("the %d parts are not the answer", len(sc.parts))
 	}
-	calls := sc.calls()
-	if len(calls) != 1 || calls[0].source != webscan.SourcePage || calls[0].text != text {
-		t.Fatalf("the scan did not read what the model gets")
+
+	// A part that does not pass withholds the whole page.
+	sc2 := &partScanner{fakeScanner: fakeScanner{verdict: passAll}, withhold: "line 9000 of"}
+	s2, spec2 := webServer(t, sc2, map[string]*httptest.Server{"site.test": site})
+	spec2.Limits.MaxResultBytes, spec2.Limits.MaxResultLines = 300<<10, 20000
+	text, _ = s2.toolWebRead(rawArgs(t, map[string]any{"url": "http://site.test/long"}))
+	if !strings.HasPrefix(text, "withheld: this page was not given to you") || strings.Contains(text, "line 1 of") {
+		t.Fatalf("a page with a flagged part: %q", text[:min(len(text), 200)])
 	}
 }
 

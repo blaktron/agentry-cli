@@ -2525,7 +2525,7 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 				"the search key, when there is one, is injected into the tools container only"
 		}
 		e["web"] = "the web tools " + tools +
-			", on the tools container only: " + toolsrv.ToolWebRead + " is GET only, http and https on ports 80 and 443, public addresses only, checked at every connection and redirect hop, no cookie or credential, at most 32 KiB of text a page; " +
+			", on the tools container only: " + toolsrv.ToolWebRead + " is GET only, http and https on ports 80 and 443, public addresses only, checked at every connection and redirect hop, no cookie or credential, at most one tool result of text a call, read on from an offset; " +
 			review
 		if caps.WebRender {
 			e["web.render"] = renderEnforcement
