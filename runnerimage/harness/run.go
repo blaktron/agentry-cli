@@ -368,6 +368,7 @@ func modelClient(cfg proto.Config, client *http.Client, env Env) llm.Client {
 			ExtraBody:       cfg.Model.ExtraBody,
 			ReplayReasoning: cfg.Model.ReplayReasoning,
 			ReasoningField:  cfg.Model.ReasoningField,
+			CacheControl:    cfg.Model.CacheControl,
 		}
 		if s := cfg.Model.Sampling; s != nil {
 			c.Temperature, c.TopP, c.TopK, c.MinP = s.Temperature, s.TopP, s.TopK, s.MinP

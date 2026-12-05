@@ -683,12 +683,13 @@ func TestTheStepLimitEndsATurn(t *testing.T) {
 
 func TestNothingIsSentOnAConfigurationThatCannotBeUsed(t *testing.T) {
 	cases := map[string]func(map[string]any){
-		"an unknown field":         func(c map[string]any) { c["tools"] = []string{"shell"} },
-		"a second tool source":     func(c map[string]any) { c["gateway"].(map[string]any)["also"] = "http://other/mcp" },
-		"another version":          func(c map[string]any) { c["version"] = proto.Version + 1 },
-		"an API it does not speak": func(c map[string]any) { c["model"].(map[string]any)["api"] = "telepathy" },
-		"no gateway":               func(c map[string]any) { delete(c, "gateway") },
-		"no key variable":          func(c map[string]any) { c["model"].(map[string]any)["keyEnv"] = "" },
+		"an unknown field":                  func(c map[string]any) { c["tools"] = []string{"shell"} },
+		"a second tool source":              func(c map[string]any) { c["gateway"].(map[string]any)["also"] = "http://other/mcp" },
+		"another version":                   func(c map[string]any) { c["version"] = proto.Version + 1 },
+		"an API it does not speak":          func(c map[string]any) { c["model"].(map[string]any)["api"] = "telepathy" },
+		"no gateway":                        func(c map[string]any) { delete(c, "gateway") },
+		"no key variable":                   func(c map[string]any) { c["model"].(map[string]any)["keyEnv"] = "" },
+		"cache markers on the Messages API": func(c map[string]any) { c["model"].(map[string]any)["cacheControl"] = true },
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -53,6 +53,7 @@
     "model": {
       "api": "string",
       "baseUrl": "string, optional",
+      "cacheControl": "bool, optional",
       "contextWindow": "int, optional",
       "extraBody": "json, optional",
       "keyEnv": "string, optional",

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -32,9 +34,13 @@ type Responses struct {
 
 type (
 	rContent struct {
-		Type     string `json:"type"`
-		Text     string `json:"text,omitempty"`
-		ImageURL string `json:"image_url,omitempty"`
+		Type       string       `json:"type"`
+		Text       string       `json:"text,omitempty"`
+		ImageURL   string       `json:"image_url,omitempty"`
+		Breakpoint *rBreakpoint `json:"prompt_cache_breakpoint,omitempty"`
+	}
+	rBreakpoint struct {
+		Mode string `json:"mode"`
 	}
 	rMessage struct {
 		Type    string     `json:"type"`
@@ -73,11 +79,44 @@ type (
 	}
 )
 
+// gptVersion reads the version from a GPT model's id: gpt-5.6-terra is
+// 5.6, gpt-6-sol 6.0.
+var gptVersion = regexp.MustCompile(`^gpt-(\d+)(?:\.(\d+))?(?:-|$)`)
+
+// breakpoints reports whether the server takes explicit cache breakpoints:
+// OpenAI's own API, for gpt-5.6 and later. What another model or an
+// OpenAI-compatible server does with one is not documented, so they are
+// sent none.
+func (c *Responses) breakpoints() bool {
+	if base := strings.TrimRight(c.BaseURL, "/"); base != "" && base != OpenAIBaseURL {
+		return false
+	}
+	m := gptVersion.FindStringSubmatch(c.Model)
+	if m == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	return major > 5 || major == 5 && minor >= 6
+}
+
 func (c *Responses) body(req Request) ([]byte, error) {
 	out := rRequest{
 		Model: c.Model, Instructions: req.System, Stream: true, Store: false,
 		Include: []string{"reasoning.encrypted_content"}, MaxOutputTokens: req.MaxTokens,
 		Input: []any{},
+	}
+	if c.breakpoints() && req.System != "" {
+		// The system prompt opens the input as a developer message whose
+		// end is a breakpoint, because OpenAI documents the instructions
+		// member as read outside the cached prefix on its newer models.
+		// The tools come before the input, so the breakpoint covers them;
+		// the conversation is left to the breakpoint the API's default
+		// mode sets at the latest message.
+		out.Instructions = ""
+		out.Input = append(out.Input, rMessage{Type: "message", Role: "developer", Content: []rContent{{
+			Type: "input_text", Text: req.System, Breakpoint: &rBreakpoint{Mode: "explicit"},
+		}}})
 	}
 	for _, t := range req.Tools {
 		schema := t.Schema
@@ -208,7 +247,8 @@ type rEvent struct {
 			// Details, and its count, are nil on a server that says
 			// nothing of its cache.
 			Details *struct {
-				Cached *int64 `json:"cached_tokens"`
+				Cached  *int64 `json:"cached_tokens"`
+				Written int64  `json:"cache_write_tokens"`
 			} `json:"input_tokens_details"`
 			Output int64 `json:"output_tokens"`
 		} `json:"usage"`
@@ -305,6 +345,12 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 			if d := u.Details; d != nil && d.Cached != nil {
 				resp.Usage.Input -= *d.Cached
 				resp.Usage.CacheRead, resp.Usage.CacheReported = *d.Cached, true
+			}
+			// Input written to the cache is counted in the input, as what
+			// is read from it is, and priced apart.
+			if d := u.Details; d != nil && d.Written > 0 {
+				resp.Usage.Input -= d.Written
+				resp.Usage.CacheWrite = d.Written
 			}
 			resp.Refusal = strings.TrimSpace(refusal.String())
 			reason := ev.Response.IncompleteDetails.Reason
