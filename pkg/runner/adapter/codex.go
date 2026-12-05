@@ -323,6 +323,18 @@ const codexToolResultBytes = 48_000
 // unknown model, which the catalog keeps when the policy names none.
 const codexDefaultContextWindow = 272_000
 
+// codexResultLimit is the truncation limit of a run on model m under the
+// adapter named name: codexToolResultBytes, or for a page past the codex
+// budget (PageBudget), the same multiple of the page, so a page of short
+// lines sent as escaped JSON still fits.
+func codexResultLimit(name string, m policy.Model) int64 {
+	page := PageBudget(name, m, "")
+	if !Raised(name, page) {
+		return codexToolResultBytes
+	}
+	return page.Bytes * codexToolResultBytes / codexBudget.Bytes
+}
+
 type codexTruncation struct {
 	Mode  string `json:"mode"`
 	Limit int64  `json:"limit"`
@@ -337,11 +349,11 @@ type codexTruncation struct {
 // which are pinned off: no apply_patch, no tool_search, no experimental
 // tools, no shell (also off by feature), and direct tools rather than code
 // mode; and the truncation policy, which is the runner's
-// (codexToolResultBytes); and the context window, which is the policy's where
+// (codexResultLimit); and the context window, which is the policy's where
 // it names one (window) and codex's fallback's otherwise. A catalog in the
 // config replaces the bundled one and is authoritative: codex fetches no model
 // list from the provider, so a window codex does not know comes from here.
-func codexCatalog(model string, window int64) ([]byte, error) {
+func codexCatalog(model string, window, resultLimit int64) ([]byte, error) {
 	if window <= 0 {
 		window = codexDefaultContextWindow
 	}
@@ -355,7 +367,7 @@ func codexCatalog(model string, window int64) ([]byte, error) {
 		Priority:                      99,
 		DefaultReasoningSummary:       "auto",
 		WebSearchToolType:             "text",
-		TruncationPolicy:              codexTruncation{Mode: "bytes", Limit: codexToolResultBytes},
+		TruncationPolicy:              codexTruncation{Mode: "bytes", Limit: resultLimit},
 		ContextWindow:                 window,
 		MaxContextWindow:              window,
 		EffectiveContextWindowPercent: 95,
@@ -399,13 +411,14 @@ func codexResolve(name string, in Input) (codexCommon, error) {
 		return codexCommon{}, fmt.Errorf("%s adapter: %q is not a model id", name, model)
 	}
 	instruction, resultKind := schemaInstruction(in.Instruction, in.SchemaJSON)
-	// model.contextWindow is model.name's window; a harness model of its
+	// model.contextWindow (or the catalogue's, Window) is model.name's
+	// window, the one the run's page is a fifth of; a harness model of its
 	// own keeps codex's fallback.
 	var window int64
 	if model == in.Model.Name {
-		window = in.Model.ContextWindow
+		window, _ = Window(in.Model)
 	}
-	catalog, err := codexCatalog(model, window)
+	catalog, err := codexCatalog(model, window, codexResultLimit(name, in.Model))
 	if err != nil {
 		return codexCommon{}, err
 	}

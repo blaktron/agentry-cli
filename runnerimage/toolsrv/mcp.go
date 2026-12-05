@@ -548,19 +548,45 @@ func (s *server) initializeResult(params json.RawMessage) map[string]any {
 // toolsListResult advertises exactly the granted tools in registration
 // order, the whole tool surface: what is not here does not exist
 // as far as the model can tell. Each carries the protocol's read-only
-// mark, which a client reads and the model is not sent.
+// mark, which a client reads and the model is not sent, and, where the
+// run's result budget is past the default, the size a client should let one
+// result reach (resultSizeMeta).
 func (s *server) toolsListResult() map[string]any {
+	var meta map[string]any
+	if s.spec != nil {
+		meta = resultSizeMeta(s.spec.Limits.budget())
+	}
 	tools := make([]map[string]any, 0, len(s.order))
 	for _, name := range s.order {
 		d := s.tools[name]
-		tools = append(tools, map[string]any{
+		t := map[string]any{
 			"name":        d.name,
 			"description": d.description,
 			"inputSchema": d.schema,
 			"annotations": map[string]any{"readOnlyHint": d.readOnly},
-		})
+		}
+		if meta != nil {
+			t["_meta"] = meta
+		}
+		tools = append(tools, t)
 	}
 	return map[string]any{"tools": tools}
+}
+
+// ClaudeResultSizeMetaName is the key of a tool's _meta by which Claude Code
+// lets one result of the tool reach that many characters before it saves
+// the result to a file (50,000 unless set; it clamps the key at 500,000).
+const ClaudeResultSizeMetaName = "anthropic/maxResultSizeChars"
+
+// resultSizeMeta is a tool's _meta for a run whose result budget is past
+// the default: the budget and room for the notices around a page, so a
+// client that bounds a result by its tool's own key passes a whole page.
+// Within the default budget, nil: every client passes such a page as it is.
+func resultSizeMeta(b budget) map[string]any {
+	if b.bytes <= DefaultMaxResultBytes {
+		return nil
+	}
+	return map[string]any{ClaudeResultSizeMetaName: b.bytes + 2<<10}
 }
 
 // queuedCall is a tools/call read and not yet answered, with the context

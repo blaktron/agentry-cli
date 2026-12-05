@@ -441,8 +441,14 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 	tspec := toolSpec(caps, m.Capabilities.Secrets)
 	// Every tool result fits the harness's own limit and the model's window:
 	// the run's page (adapter.PageBudget), stamped for the tools server to
-	// page within and stated by the System Prompt.
-	budget := adapter.PageBudget(adapterName, in.Policy.Model)
+	// page within and stated by the System Prompt. The harness image decides
+	// whether the harness can be told to pass a larger page whole.
+	harnessImage, _ := in.Policy.Images.HarnessImageFor(adapterName)
+	if adapterName == adapter.AgentryHarnessAdapterName {
+		// The runner's own harness is a role of the runner image.
+		harnessImage = policy.HarnessImage{Ref: in.RunnerImage}
+	}
+	budget := adapter.PageBudget(adapterName, in.Policy.Model, harnessImage.Ref)
 	tspec.Limits.MaxResultBytes, tspec.Limits.MaxResultLines = budget.Bytes, budget.Lines
 	extraServers, extraEntries, err := dataAccessServers(caps.DataAccess, in.Policy)
 	if err != nil {
@@ -580,11 +586,6 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 	keyKind := policy.KeyKind(in.Policy.Harness[adapterName], in.Policy.Model)
 	if policy.IsModelSignIn(keyKind) && !adapter.SpendsModelSignIn(ad, keyKind) {
 		return nil, signInRefusal(adapterName, keyKind)
-	}
-	harnessImage, _ := in.Policy.Images.HarnessImageFor(adapterName)
-	if adapterName == adapter.AgentryHarnessAdapterName {
-		// The runner's own harness is a role of the runner image.
-		harnessImage = policy.HarnessImage{Ref: in.RunnerImage}
 	}
 	// A persistent plan's harness half is the interactive one: the same
 	// server on the agent container's stdio and the same session store, which
@@ -1376,8 +1377,11 @@ func baseToolSpec(caps spec.CapSummary, secrets []string) *toolsrv.Spec {
 }
 
 // toolResultsEnforcement is the receipt's line for the result budget: every
-// result of the runner's own tools is held to the harness's measured limit,
-// less a margin, or to the smaller page of a run on model (adapter.PageBudget).
+// result of the runner's own tools is held to the run's page
+// (adapter.PageBudget), a fifth of the model's window where it is known,
+// with the harness's own limit raised to pass it where it is past the
+// harness's measured limit; else the harness's measured limit less a margin,
+// or the smaller page of a server of your own whose window is not known.
 func toolResultsEnforcement(adapterName string, model policy.Model, b adapter.Budget, caps spec.CapSummary) string {
 	why := fmt.Sprintf("the %s harness's measured tool-result limit less a margin", adapterName)
 	limit := fmt.Sprintf("under the %s harness's measured tool-result limit", adapterName)
@@ -1386,11 +1390,20 @@ func toolResultsEnforcement(adapterName string, model policy.Model, b adapter.Bu
 		// the runner's choice, not a limit met.
 		why = "the runner's own page (its harness passes a result on whole)"
 		limit = "under the runner's own page"
+	} else if adapter.Raised(adapterName, b) {
+		limit = fmt.Sprintf("with the %s harness's own tool-result limit raised to pass it whole", adapterName)
+	}
+	window, source := adapter.Window(model)
+	from := "context window"
+	if source == adapter.WindowFromCatalogue {
+		from = "context window in the bundled model catalogue"
 	}
 	switch {
-	case b == adapter.ResultBudget(adapterName):
-	case model.ContextWindow > 0:
-		why = fmt.Sprintf("the page the model's context window of %d tokens sets, %s", model.ContextWindow, limit)
+	case b == adapter.ResultBudget(adapterName) && window == 0:
+	case window > 0 && b.Bytes < adapter.WindowPage(window):
+		why = fmt.Sprintf("the largest page the %s harness passes whole, below a fifth of the model's %s of %d tokens, %s", adapterName, from, window, limit)
+	case window > 0:
+		why = fmt.Sprintf("a fifth of the model's %s of %d tokens, %s", from, window, limit)
 	default:
 		why = fmt.Sprintf("the page for a model server of your own whose context window is not recorded, %s", limit)
 	}
@@ -2512,7 +2525,7 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 				"the search key, when there is one, is injected into the tools container only"
 		}
 		e["web"] = "the web tools " + tools +
-			", on the tools container only: " + toolsrv.ToolWebRead + " is GET only, http and https on ports 80 and 443, public addresses only, checked at every connection and redirect hop, no cookie or credential, at most 32 KiB of text a page; " +
+			", on the tools container only: " + toolsrv.ToolWebRead + " is GET only, http and https on ports 80 and 443, public addresses only, checked at every connection and redirect hop, no cookie or credential, at most one tool result of text a call, read on from an offset; " +
 			review
 		if caps.WebRender {
 			e["web.render"] = renderEnforcement

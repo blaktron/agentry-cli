@@ -472,3 +472,55 @@ func tlsServer(t *testing.T, h http.Handler) *httptest.Server {
 	})
 	return srv
 }
+
+// slowNotice records the order in which calls arrive and holds
+// notifications/initialized for a moment before answering it.
+type slowNotice struct {
+	next  http.Handler
+	mu    sync.Mutex
+	order []string
+}
+
+func (s *slowNotice) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	var msg struct {
+		Method string `json:"method"`
+	}
+	_ = json.Unmarshal(body, &msg)
+	if msg.Method == "" {
+		// The session's closing DELETE carries no message.
+		s.next.ServeHTTP(w, r)
+		return
+	}
+	s.mu.Lock()
+	s.order = append(s.order, "start "+msg.Method)
+	s.mu.Unlock()
+	if msg.Method == "notifications/initialized" {
+		time.Sleep(100 * time.Millisecond)
+	}
+	r.Body = io.NopCloser(strings.NewReader(string(body)))
+	s.next.ServeHTTP(w, r)
+	s.mu.Lock()
+	s.order = append(s.order, "end "+msg.Method)
+	s.mu.Unlock()
+}
+
+func TestTheInitializedNoticeReachesTheServerBeforeLaterCalls(t *testing.T) {
+	remote := &slowNotice{next: &forgetful{}}
+	srv := tlsServer(t, remote)
+	var out lockedBuffer
+	b := newBridge(t, srv, "", &out, io.Discard)
+	send, stop := serveLines(t, b)
+	send(initLine)
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	waitFor(t, &out, `"id":2`)
+	stop()
+
+	remote.mu.Lock()
+	defer remote.mu.Unlock()
+	want := "start initialize,end initialize,start notifications/initialized,end notifications/initialized,start tools/list,end tools/list"
+	if got := strings.Join(remote.order, ","); got != want {
+		t.Fatalf("the server should be told the client is initialized before any later call:\n got %s\nwant %s", got, want)
+	}
+}

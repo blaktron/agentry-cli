@@ -404,13 +404,20 @@ func TestDockerAgentCompileCapsToolResultsBesideTheWindow(t *testing.T) {
 		name  string
 		model policy.Model
 		want  map[string]any
+		// env is the harness's own result limits, where the page is past
+		// its 50 KiB and 2,000 lines.
+		env map[string]string
 	}{
+		// The catalogue's 1M-token window: a 781 KiB page.
 		{"hosted", policy.Model{Provider: "anthropic", Name: "claude-sonnet-5-5", APIKeyEnv: "MODEL_KEY", ProxyAllow: []string{"x:443"}},
-			map[string]any{"max_tool_result_tokens": 24576, "compaction_threshold": 0.8}},
+			map[string]any{"max_tool_result_tokens": 399872, "compaction_threshold": 0.8},
+			map[string]string{ToolResultMaxBytesEnv: "801792", ToolResultMaxLinesEnv: "31014"}},
+		{"hosted, not in the catalogue", policy.Model{Provider: "anthropic", Name: "claude-next", APIKeyEnv: "MODEL_KEY", ProxyAllow: []string{"x:443"}},
+			map[string]any{"max_tool_result_tokens": 24576, "compaction_threshold": 0.8}, nil},
 		{"own, with a window", ownWindow,
-			map[string]any{"max_tool_result_tokens": 8192, "max_old_tool_call_tokens": 16384, "compaction_threshold": 0.7}},
+			map[string]any{"max_tool_result_tokens": 12800, "max_old_tool_call_tokens": 16384, "compaction_threshold": 0.7}, nil},
 		{"own, no window", own,
-			map[string]any{"max_tool_result_tokens": 16384, "max_old_tool_call_tokens": 65536, "compaction_threshold": 0.7}},
+			map[string]any{"max_tool_result_tokens": 16384, "max_old_tool_call_tokens": 65536, "compaction_threshold": 0.7}, nil},
 	}
 	for _, c := range cases {
 		in := testInput()
@@ -434,8 +441,20 @@ func TestDockerAgentCompileCapsToolResultsBesideTheWindow(t *testing.T) {
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: root agent's limits %v, want %v", c.name, got, c.want)
 		}
-		if limit, _ := got["max_tool_result_tokens"].(int); int64(limit)*bytesPerToken < 2*PageBudget(DefaultName, c.model).Bytes {
+		if limit, _ := got["max_tool_result_tokens"].(int); int64(limit)*bytesPerToken < 2*PageBudget(DefaultName, c.model, "").Bytes {
 			t.Errorf("%s: max_tool_result_tokens %d could cut one of the tools server's pages", c.name, limit)
+		}
+		env := map[string]string{}
+		for _, e := range res.Agent.Env {
+			if e.Name == ToolResultMaxBytesEnv || e.Name == ToolResultMaxLinesEnv {
+				env[e.Name] = e.Value
+			}
+		}
+		if len(env) == 0 {
+			env = nil
+		}
+		if !reflect.DeepEqual(env, c.env) {
+			t.Errorf("%s: the harness's result limits %v, want %v", c.name, env, c.env)
 		}
 		again, err := ad.Compile(in)
 		if err != nil || !bytes.Equal(again.Files["agent.yaml"], res.Files["agent.yaml"]) {

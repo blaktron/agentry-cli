@@ -251,3 +251,5 @@ agentry/drafter@1.22.2 sha256:3b5adcea0cf6481a30d0c95339828a44316fa428b155d76429
 agentry/assistant@1.23.0 sha256:4a07e3b130e980c56efaa5c7ba0c4cd1c525bfdab73facd84531438f31587bb3
 # 1.3.0, over 1.2.0: Agentry Helper reads Agentry's settings with settings_read and asks the person to change one with settings_change, each time; its instruction and README say so, and that a key's value is never seen.
 agentry/main@1.3.0 sha256:5aa6d7c8d735adfc980ce87f0a837e0fa8cf58e25639be176050a8e790bfb7a3
+# 1.23.1, over 1.23.0: the archive encoder moved to klauspost/compress v1.20.5; the tree is unchanged.
+agentry/assistant@1.23.1 sha256:ac5af2da9c01327c727d3b9b23e4f7fd81ef0660944a3db6832e93c061959942

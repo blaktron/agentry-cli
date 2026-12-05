@@ -41,5 +41,5 @@ agents:
       min_bytes: 4096
     compaction_notes: checklist.md in your scratch folder, which the checklist tool reads
     length_recovery: true
-    max_tool_result_tokens: 24576
+    max_tool_result_tokens: 399872
     compaction_threshold: 0.8

@@ -60,7 +60,7 @@ var renderSeq atomic.Int64
 
 // renderPage asks the engine to render u and reads its answer as a page.
 // why is set, and the page empty, when no rendered page came back.
-func (s *server) renderPage(u *url.URL) (pg page, why string) {
+func (s *server) renderPage(u *url.URL, offset int) (pg page, why string) {
 	dir := s.spec.Web.Render
 	id := fmt.Sprintf("r%d-%d", os.Getpid(), renderSeq.Add(1))
 	req, err := json.Marshal(RenderRequest{URL: u.String()})
@@ -89,7 +89,7 @@ func (s *server) renderPage(u *url.URL) (pg page, why string) {
 			if rerr != nil {
 				return page{}, "the rendered page could not be read"
 			}
-			return s.renderedPage(raw)
+			return s.renderedPage(raw, offset)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -98,7 +98,7 @@ func (s *server) renderPage(u *url.URL) (pg page, why string) {
 
 // renderedPage reads the engine's answer: the final address, the status,
 // then the HTML.
-func (s *server) renderedPage(raw []byte) (page, string) {
+func (s *server) renderedPage(raw []byte, offset int) (page, string) {
 	finalLine, rest, ok1 := bytes.Cut(raw, []byte("\n"))
 	statusLine, html, ok2 := bytes.Cut(rest, []byte("\n"))
 	if !ok1 || !ok2 {
@@ -110,7 +110,7 @@ func (s *server) renderedPage(raw []byte) (page, string) {
 	}
 	text := HTMLText(html, final)
 	status := strings.TrimSpace(string(statusLine)) + " (rendered by a headless browser)"
-	answer, err := s.pageAnswer(final.String(), status, "text/html", text)
+	answer, err := s.pageAnswer(final.String(), status, "text/html", text, offset)
 	if err != nil {
 		return page{}, "the rendered page could not be read"
 	}

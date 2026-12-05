@@ -627,7 +627,7 @@
     "name": "read_input"
   },
   {
-    "description": "Ask the Agentry registry: search its published QuickAgents (query), read one QuickAgent's manifest (ref), or read its vulnerability check of an exact MCP server version (ecosystem, package, version). AI Review reads each answer before you do.",
+    "description": "Ask the Agentry registry: search its QuickAgents, read one's manifest, read its vulnerability check of an exact MCP server version, or look an MCP server up. AI Review reads each answer first.",
     "inputSchema": {
       "properties": {
         "ecosystem": {
@@ -651,7 +651,7 @@
           "type": "string"
         },
         "version": {
-          "description": "With ecosystem and package: the exact version, to read the registry's vulnerability check of it.",
+          "description": "With ecosystem and package: the exact version to check.",
           "type": "string"
         }
       },
@@ -995,9 +995,13 @@
     "name": "voice_read"
   },
   {
-    "description": "Read a public web page as text (GET only; at most 32 KiB of text). AI Review reads the page before you do; a page it flagged, or could not scan, is withheld and you get only its address and the reason.",
+    "description": "Read a public web page as text (GET only), a result at a time from offset. AI Review reads it first; a page it flagged or could not scan is withheld, and you get its address and the reason.",
     "inputSchema": {
       "properties": {
+        "offset": {
+          "description": "Byte to start at in the page's text (default 0).",
+          "type": "integer"
+        },
         "url": {
           "description": "The http or https address of a public page to read (GET only, ports 80 and 443).",
           "type": "string"

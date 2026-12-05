@@ -4992,7 +4992,10 @@
           "tests": [
             "TestEveryAdapterHasAMeasuredResultBudget",
             "TestTheCodexCatalogKeepsAWholePage",
-            "TestTheWindowSizesThePage"
+            "TestTheWindowSizesThePage",
+            "TestTheWindowSaysWhereItCameFrom",
+            "TestARaisedPageRaisesItsHarnessLimit",
+            "TestAnotherDockerAgentBuildKeepsItsMeasuredPage"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -5421,6 +5424,18 @@
           "path": "pkg/runner/adapter/transient_test.go",
           "tests": [
             "TestTransientModelFailures"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/adapter/window_limits_test.go",
+          "tests": [
+            "TestCodexKeepsAWholeRaisedPage",
+            "TestClaudeCodePassesAWholeRaisedPage",
+            "TestCopilotSavesNoRaisedPageToAFile"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12348,7 +12363,8 @@
             "TestAClosedEventStreamEndsWaitingCallsAndTheNextCallOpensAnother",
             "TestAStreamThatCannotBeOpenedAgainEndsOneCallNotTheBridge",
             "TestAStreamNoSessionStartedOnIsClosedAgain",
-            "TestARenewalTheServerNeverAnswersEndsTheCall"
+            "TestARenewalTheServerNeverAnswersEndsTheCall",
+            "TestTheInitializedNoticeReachesTheServerBeforeLaterCalls"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -14725,7 +14741,8 @@
             "TestTheAddressRuleHoldsAtTheConnection",
             "TestWebReadRechecksEveryRedirect",
             "TestWebReadIsGETOnlyWithNoCredential",
-            "TestWebReadCapsTheTextAt32KiB",
+            "TestWebReadGivesOneResultOfTextAndReadsOn",
+            "TestALargeResultScansAPageInParts",
             "TestNothingOfTheServersOwnReachesTheModelUnscanned",
             "TestEachVerdictGoesToTheGatewaysLog",
             "TestWebReadGivesNoTextThatIsNotText",
@@ -14753,6 +14770,17 @@
           ]
         },
         {
+          "path": "runnerimage/toolsrv/window_page_test.go",
+          "tests": [
+            "TestARaisedPageTellsClientsItsSize",
+            "TestADefaultCapHoldsAWholePage"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/toolsrv/wording_test.go",
           "tests": [
             "TestARenamedParameterKeepsItsOldName",
@@ -14770,6 +14798,21 @@
       "behavior": "AI Review of what the Drafter's web tools bring back, before its model reads any of it",
       "disposition": "retain",
       "files": [
+        {
+          "path": "runnerimage/webscan/parts_test.go",
+          "tests": [
+            "TestSplitPartsCutsAtLinesAndCharacters",
+            "TestTheRegistryCountsALongTextsPartsAsOne",
+            "TestAScannerWithoutPartsScansTheTextWhole",
+            "TestMergedPartsSayWhyTheTextWasNotScanned"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
         {
           "path": "runnerimage/webscan/unreviewed_test.go",
           "tests": [

@@ -17,19 +17,22 @@ import (
 // golden plan, by harness, the QuickAgent's own instruction not counted. The
 // prompt is sent with every request of every run, so a passage added to it
 // is paid for by tightening another: raise a ceiling only with that trade
-// made in the same change.
+// made in the same change. The page's size is stated in the prompt, and its
+// figures are widest for the largest page ("8192 KiB and 324,266 lines", four
+// bytes more than "48 KiB and 1,900 lines"), so each ceiling leaves room
+// for them.
 var systemPromptCeilings = map[string]map[string]int{
 	adapter.DefaultName: {
-		"puretext":             13549,
-		"fullcaps":             14256,
-		"fullcaps-interactive": 14256,
-		"fullcaps-runsc":       14256,
+		"puretext":             13553,
+		"fullcaps":             14260,
+		"fullcaps-interactive": 14260,
+		"fullcaps-runsc":       14260,
 	},
 	adapter.AgentryHarnessAdapterName: {
-		"puretext":             13548,
-		"fullcaps":             14255,
-		"fullcaps-interactive": 14255,
-		"fullcaps-runsc":       14255,
+		"puretext":             13552,
+		"fullcaps":             14259,
+		"fullcaps-interactive": 14259,
+		"fullcaps-runsc":       14259,
 	},
 }
 

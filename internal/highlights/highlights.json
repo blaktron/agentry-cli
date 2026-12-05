@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.7.67",
+      "highlights": [
+        "A run's tool results can now take up to a fifth of the model's context window before they are cut.",
+        "Reading a long web page gives one result, scanned in parts, and goes on from where it stopped.",
+        "A remote MCP server is told the session has started before any later call, so a renewed session stays in step.",
+        "The CLI and the Assistant built-in are built on the newest release of every dependency."
+      ]
+    },
+    {
       "version": "0.7.66",
       "highlights": [
         "agentry runs export writes a finished run as an open trajectory file that other tools can read.",
