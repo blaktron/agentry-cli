@@ -12348,7 +12348,8 @@
             "TestAClosedEventStreamEndsWaitingCallsAndTheNextCallOpensAnother",
             "TestAStreamThatCannotBeOpenedAgainEndsOneCallNotTheBridge",
             "TestAStreamNoSessionStartedOnIsClosedAgain",
-            "TestARenewalTheServerNeverAnswersEndsTheCall"
+            "TestARenewalTheServerNeverAnswersEndsTheCall",
+            "TestTheInitializedNoticeReachesTheServerBeforeLaterCalls"
           ],
           "fuzz": [],
           "benchmarks": [],

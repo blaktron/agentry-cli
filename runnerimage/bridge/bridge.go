@@ -200,6 +200,12 @@ func (b *Bridge) Serve(ctx context.Context, in io.Reader) error {
 			}
 			continue
 		}
+		if head.Method == "notifications/initialized" {
+			// The server is told the client is ready before any later
+			// call reaches it, as the protocol's lifecycle asks.
+			b.forward(ctx, msg, head.ID)
+			continue
+		}
 		b.slots <- struct{}{}
 		b.inFlight.Add(1)
 		go func() {
