@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/blaktron/agentry-cli/runnerimage/beneath"
@@ -87,7 +88,7 @@ func (s *server) toolChecklist(raw json.RawMessage) (string, bool) {
 	if len(a.Steps) == 0 {
 		steps, err := s.readChecklist()
 		if errors.Is(err, fs.ErrNotExist) {
-			return "No checklist yet. Start one with the steps of your task, in order.", false
+			return noChecklist, false
 		}
 		if errors.Is(err, beneath.ErrNotRegular) {
 			return ToolChecklist + ": " + ChecklistFile + " is a link, a folder or a pipe, not a file; write the list again to replace it", true
@@ -204,6 +205,49 @@ func parseChecklist(text string) []Step {
 		}
 	}
 	return steps
+}
+
+// noChecklist is the answer to a read before any list was saved.
+const noChecklist = "No checklist yet. Start one with the steps of your task, in order."
+
+// ChecklistState is what an answer of the checklist tool says of the list:
+// how many steps it holds, how many of them are open, and the step in
+// progress, "" when none is.
+type ChecklistState struct {
+	Steps      int
+	Open       int
+	InProgress string
+}
+
+// ReadChecklistAnswer reads the state of the list from an answer of the
+// checklist tool, as a reader of the run's events sees it, and says whether
+// text is such an answer. Only the answer's first line is read, so an
+// answer cut short is read whole.
+func ReadChecklistAnswer(text string) (ChecklistState, bool) {
+	line, _, _ := strings.Cut(strings.TrimPrefix(text, "Saved. "), "\n")
+	var st ChecklistState
+	switch {
+	case line == noChecklist, line == "The checklist holds no steps.":
+		return st, true
+	case strings.HasPrefix(line, "All "):
+		count, done := strings.CutSuffix(line, " steps are done or dropped; give the reason for each dropped one in your answer.")
+		if n, err := strconv.Atoi(strings.TrimPrefix(count, "All ")); done && err == nil && n > 0 {
+			st.Steps = n
+			return st, true
+		}
+		return ChecklistState{}, false
+	}
+	head, current, found := strings.Cut(line, " steps open; in progress: ")
+	if !found {
+		head, found = strings.CutSuffix(line, " steps open, none in progress.")
+	}
+	open, total, counted := strings.Cut(head, " of ")
+	o, oerr := strconv.Atoi(open)
+	n, nerr := strconv.Atoi(total)
+	if !found || !counted || oerr != nil || nerr != nil || o < 1 || o > n {
+		return ChecklistState{}, false
+	}
+	return ChecklistState{Steps: n, Open: o, InProgress: current}, true
 }
 
 // checklistAnswer is the tool's answer: the list, then the open steps.

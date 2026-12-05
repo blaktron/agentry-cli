@@ -58,6 +58,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/setup"
 	"github.com/blaktron/agentry-cli/pkg/runner/sources"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
+	"github.com/blaktron/agentry-cli/pkg/runner/status"
 	"github.com/blaktron/agentry-cli/pkg/runner/targethost"
 	"github.com/blaktron/agentry-cli/pkg/termtext"
 	"github.com/blaktron/agentry-cli/pkg/trust"
@@ -995,7 +996,25 @@ func runRun(cmd *cobra.Command, ref string, opts runOpts) error {
 	// A one-shot run of a release ends blocked, not ok, when its agent
 	// could not do the task.
 	params.EndBlocked = true
+	// The run's events are followed, so a failure can say where it had
+	// got to, and in text mode on a terminal they are shown as they come,
+	// in one line kept below what the run writes.
+	tracker := status.New(time.Duration(managed.Current().Budgets(params.Budgets).TimeoutSeconds) * time.Second)
+	if opts.progress != nil {
+		opts.progress.status = tracker
+	}
+	if prev := params.OnEvent; prev != nil {
+		params.OnEvent = func(ev adapter.Event) { prev(ev); tracker.Event(ev) }
+	} else {
+		params.OnEvent = tracker.Event
+	}
+	var live *liveStatus
+	if w := statusTerminal(cmd.ErrOrStderr(), opts.outputFormat, flags.quiet); w != nil {
+		live = startStatus(w, tracker)
+		params.Stderr = live
+	}
 	env, runErr := engine.Run(cmd.Context(), docker, params)
+	live.Stop()
 	if env != nil {
 		printEnvelope(cmd, env, opts.outputFormat)
 		opts.progress.enveloped()
@@ -1179,6 +1198,9 @@ type runProgress struct {
 	// outDir is the run's output folder once it exists, where a failure
 	// report finds the receipts.
 	outDir string
+	// status follows the run's events once it has started, so a failure
+	// report can say where it had got to.
+	status *status.Tracker
 }
 
 // wrote records the output folder the run made.
@@ -1209,7 +1231,11 @@ func reportRunFailure(cmd *cobra.Command, p *runProgress, err error) error {
 	if !classified && outDir == "" && cmd.Context().Err() == nil {
 		return err
 	}
-	return reportFailure(cmd.ErrOrStderr(), err, cmd.Context().Err() != nil, outDir)
+	var where []string
+	if p != nil && p.status != nil {
+		where = p.status.Snapshot().Failure()
+	}
+	return reportFailure(cmd.ErrOrStderr(), err, cmd.Context().Err() != nil, outDir, where...)
 }
 
 // at moves the run into a step.

@@ -43,6 +43,8 @@ func applyManaged(p *Params) error {
 	if reason := destinationRefusal(held, *p); reason != "" {
 		return Classify(ExitPolicy, &compile.PolicyRefusal{Reason: reason})
 	}
+	asked := p.Budgets
+	p.askedBudgets = &asked
 	p.Budgets = held.Budgets(p.Budgets)
 	if p.Policy != nil {
 		p.Policy = p.Policy.WithHeld(p.Policy.Held().Merge(held.PolicyHeld()))

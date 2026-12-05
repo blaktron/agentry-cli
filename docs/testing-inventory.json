@@ -730,6 +730,21 @@
           ]
         },
         {
+          "path": "cmd/agentry/run_status_test.go",
+          "tests": [
+            "TestTheStatusLineIsDrawnOnlyOnATerminalForText",
+            "TestTheStatusLineStaysBelowWhatTheRunWrites",
+            "TestTheStatusLineWaitsForALineWrittenInPieces",
+            "TestAFailureAtALimitNamesTheSettingAndWhereTheRunWas"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
           "path": "cmd/agentry/scaffold_check_test.go",
           "tests": [],
           "fuzz": [],
@@ -7728,7 +7743,8 @@
             "TestALiveEventReceiverThatFailsDoesNotEndTheRun",
             "TestALiveRunMasksBeforeItCutsAndAcrossChunks",
             "TestALiveRunsLastStreamedMessageArrives",
-            "TestALiveToolResultLeftOutIsMarkedRedacted"
+            "TestALiveToolResultLeftOutIsMarkedRedacted",
+            "TestAStatusLineFromTheLiveEventsHoldsNoSecret"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -11590,6 +11606,31 @@
       ]
     },
     {
+      "owner": "pkg/runner/status",
+      "behavior": "What a run is doing, from its events: the step in progress, the tool being called, time, the conversation's size and cost, in one line",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "pkg/runner/status/status_test.go",
+          "tests": [
+            "TestTheLineSaysEachFieldTheRunReported",
+            "TestAHarnessThatReportsLessIsShownWithLess",
+            "TestTheChecklistsStatesAreEachSaid",
+            "TestALineTooLongGivesUpTheStepsWordsFirst",
+            "TestNothingAHarnessWritesMovesTheCursor",
+            "TestAFailureSaysWhereTheRunHadGot",
+            "TestTheLineOverRecordedRuns"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        }
+      ]
+    },
+    {
       "owner": "pkg/runner/targethost",
       "behavior": "Readies a run's target hosts before anything starts: a target host is a machine the person names when a",
       "disposition": "retain",
@@ -13782,7 +13823,8 @@
             "TestAPersistentAgentKeepsItsChecklistInItsDataFolder",
             "TestTheRunnerGetsACopyOfEachListSavedOrRead",
             "TestTheChecklistCopyStaysUnderTheOutputFolder",
-            "TestTheChecklistCopyIsWrittenOnlyAsAFile"
+            "TestTheChecklistCopyIsWrittenOnlyAsAFile",
+            "TestTheChecklistsAnswerReadsBackAsItsState"
           ],
           "fuzz": [],
           "benchmarks": [],

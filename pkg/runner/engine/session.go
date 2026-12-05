@@ -2115,9 +2115,9 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 			env.Result = receipt.TextResult(lastText)
 		}
 	case session.EndToolBudget:
-		outErr = Classify(ExitBudget, fmt.Errorf("turn budget exceeded (%d tool calls)", s.p.Budgets.MaxTurns))
+		outErr = Classify(ExitBudget, limitReached(&s.p, LimitTurns, fmt.Errorf("turn budget exceeded (%d tool calls)", s.p.Budgets.MaxTurns)))
 	case session.EndCostBudget:
-		outErr = Classify(ExitBudget, fmt.Errorf("cost budget exceeded (harness reported $%.4f, budget $%.2f)", env.Usage.CostUSD, s.p.Budgets.MaxCostUSD))
+		outErr = Classify(ExitBudget, limitReached(&s.p, LimitCost, fmt.Errorf("cost budget exceeded (harness reported $%.4f, budget $%.2f)", env.Usage.CostUSD, s.p.Budgets.MaxCostUSD)))
 	case session.EndPlanLimit:
 		outErr = planLimitError(planLimit.Text, planLimit.ResetsAt)
 	case session.EndOrgPolicy:

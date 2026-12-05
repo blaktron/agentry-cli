@@ -319,3 +319,44 @@ func TestTheChecklistCopyIsWrittenOnlyAsAFile(t *testing.T) {
 		t.Fatalf("the copy was written through a link: %q", b)
 	}
 }
+
+// Every answer the checklist tool gives reads back as the state of the
+// list it holds, saved or read, and nothing else reads as one.
+func TestTheChecklistsAnswerReadsBackAsItsState(t *testing.T) {
+	s := newTestServer(t, checklistSpec(t))
+	answer, isErr := checklistCall(t, s, nil)
+	if got, ok := ReadChecklistAnswer(answer); isErr || !ok || got != (ChecklistState{}) {
+		t.Errorf("before any list: %+v %v from %q", got, ok, answer)
+	}
+	cases := []struct {
+		steps []Step
+		want  ChecklistState
+	}{
+		{[]Step{{Text: "read the code", Status: StepInProgress}, {Text: "write the report", Status: StepPending}},
+			ChecklistState{Steps: 2, Open: 2, InProgress: "read the code"}},
+		{[]Step{{Text: "read the code", Status: StepDone}, {Text: "write it: the report; then stop", Status: StepInProgress}, {Text: "check", Status: StepPending}},
+			ChecklistState{Steps: 3, Open: 2, InProgress: "write it: the report; then stop"}},
+		{[]Step{{Text: "read the code", Status: StepDone}, {Text: "write the report", Status: StepPending}},
+			ChecklistState{Steps: 2, Open: 1}},
+		{[]Step{{Text: "read the code", Status: StepDone}, {Text: "write the report", Status: StepDropped, Reason: "no time"}},
+			ChecklistState{Steps: 2}},
+	}
+	for _, c := range cases {
+		saved, isErr := checklistCall(t, s, c.steps)
+		read, readErr := checklistCall(t, s, nil)
+		for _, answer := range []string{saved, read} {
+			if got, ok := ReadChecklistAnswer(answer); isErr || readErr || !ok || got != c.want {
+				t.Errorf("%+v read as %+v %v from %q", c.steps, got, ok, answer)
+			}
+		}
+		// A reader may see the answer cut short.
+		if got, ok := ReadChecklistAnswer(saved[:strings.Index(saved, "\n")+1]); !ok || got != c.want {
+			t.Errorf("a cut answer read as %+v %v", got, ok)
+		}
+	}
+	for _, other := range []string{"", "done", "3 of 2 steps open, none in progress.", "0 of 2 steps open, none in progress.", "All 0 steps are done or dropped; give the reason for each dropped one in your answer.", "checklist: steps must be a list"} {
+		if got, ok := ReadChecklistAnswer(other); ok {
+			t.Errorf("%q read as %+v", other, got)
+		}
+	}
+}

@@ -1,0 +1,9 @@
+0s of 30m
+5s of 30m · context 10k of 1M (1%) · $0.03
+calling fs_list · 10s of 30m · context 10k of 1M (1%) · $0.03
+15s of 30m · context 10k of 1M (1%) · $0.03
+calling fs_read · 20s of 30m · context 10k of 1M (1%) · $0.03
+25s of 30m · context 10k of 1M (1%) · $0.03
+calling write_report · 35s of 30m · context 10k of 1M (1%) · $0.03
+40s of 30m · context 10k of 1M (1%) · $0.03
+50s of 30m · context 11k of 1M (1%) · $0.03
