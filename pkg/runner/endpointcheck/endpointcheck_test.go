@@ -22,6 +22,31 @@ var (
 // finishes, so the server's limit is not seen.
 var counting = sm.Text("1\n2\n3")
 
+// keeper answers a request for an answer in a schema's shape in the shape:
+// the one word the schema allows.
+var keeper = sm.Chosen(func(r sm.Request) sm.Step {
+	var body struct {
+		Format struct {
+			Schema struct {
+				Schema struct {
+					Properties struct {
+						Word struct {
+							Enum []string `json:"enum"`
+						} `json:"word"`
+					} `json:"properties"`
+				} `json:"schema"`
+			} `json:"json_schema"`
+		} `json:"response_format"`
+	}
+	if json.Unmarshal(r.Body, &body) != nil || len(body.Format.Schema.Schema.Properties.Word.Enum) != 1 {
+		return sm.Text("hello")
+	}
+	return sm.Text(`{"word":"` + body.Format.Schema.Schema.Properties.Word.Enum[0] + `"}`)
+})
+
+// ignorer answers the words of the same request and not its schema.
+var ignorer = sm.Text("hello")
+
 func check(t *testing.T, s *sm.Server) Findings {
 	t.Helper()
 	f, err := Check(context.Background(), Endpoint{BaseURL: s.URL() + "/v1", Model: "m"})
@@ -39,63 +64,78 @@ func TestTheCheckReadsEachThingAServerDoes(t *testing.T) {
 	}{
 		{
 			name:  "a server that does it all",
-			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes"), sm.Recall("reasoning_content"), counting},
+			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes"), sm.Recall("reasoning_content"), counting, ignorer},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, ReasoningField: "reasoning_content", Replay: ReplayTaken, ReplayField: "reasoning_content"},
 		},
 		{
 			name:  "calls written as text",
-			steps: []sm.Step{sm.ToolCalls(red, blue).CallsAsText(), counting},
+			steps: []sm.Step{sm.ToolCalls(red, blue).CallsAsText(), counting, ignorer},
 			want:  Findings{ToolCalls: CallsText, Replay: ReplayNotAsked},
 		},
 		{
 			name:  "one call a reply, asked twice",
-			steps: []sm.Step{sm.ToolCalls(red), sm.ToolCalls(blue), counting},
+			steps: []sm.Step{sm.ToolCalls(red), sm.ToolCalls(blue), counting, ignorer},
 			want:  Findings{ToolCalls: CallsParsed, CallIDs: true, Replay: ReplayNotAsked},
 		},
 		{
 			name:  "a model that chose one call once",
-			steps: []sm.Step{sm.ToolCalls(red), sm.ToolCalls(red, blue), counting},
+			steps: []sm.Step{sm.ToolCalls(red), sm.ToolCalls(red, blue), counting, ignorer},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, Replay: ReplayNotAsked},
 		},
 		{
 			name:  "calls without ids",
-			steps: []sm.Step{sm.ToolCalls(red, blue).WithoutCallIDs(), counting},
+			steps: []sm.Step{sm.ToolCalls(red, blue).WithoutCallIDs(), counting, ignorer},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, Replay: ReplayNotAsked},
 		},
 		{
 			name:  "no call made",
-			steps: []sm.Step{sm.Text("I will not."), counting},
+			steps: []sm.Step{sm.Text("I will not."), counting, ignorer},
 			want:  Findings{ToolCalls: CallsNone, Replay: ReplayNotAsked},
 		},
 		{
 			name:  "tools refused",
-			steps: []sm.Step{sm.Status(http.StatusInternalServerError, "tools param requires --jinja flag"), sm.Text("ready"), counting},
+			steps: []sm.Step{sm.Status(http.StatusInternalServerError, "tools param requires --jinja flag"), sm.Text("ready"), counting, ignorer},
 			want:  Findings{ToolCalls: CallsRefused, Replay: ReplayNotAsked},
 		},
 		{
 			name:  "reasoning sent in one member and read from another",
-			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes").ReasoningIn("reasoning"), sm.Recall("reasoning_content"), sm.Recall("reasoning_content"), counting},
+			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes").ReasoningIn("reasoning"), sm.Recall("reasoning_content"), sm.Recall("reasoning_content"), counting, ignorer},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, ReasoningField: "reasoning", Replay: ReplayTaken, ReplayField: "reasoning_content"},
 		},
 		{
 			name:  "a reasoning member the server refuses, and one it reads",
-			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes").ReasoningIn("reasoning"), sm.Status(http.StatusBadRequest, "unknown member reasoning"), sm.Recall("reasoning_content"), counting},
+			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes").ReasoningIn("reasoning"), sm.Status(http.StatusBadRequest, "unknown member reasoning"), sm.Recall("reasoning_content"), counting, ignorer},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, ReasoningField: "reasoning", Replay: ReplayTaken, ReplayField: "reasoning_content"},
 		},
 		{
 			name:  "every reasoning member refused",
-			steps: append(append([]sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes")}, sm.Repeat(4, sm.Status(http.StatusBadRequest, "no such member"))...), counting),
+			steps: append(append([]sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes")}, sm.Repeat(4, sm.Status(http.StatusBadRequest, "no such member"))...), counting, ignorer),
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, ReasoningField: "reasoning_content", Replay: ReplayNotAsked},
 		},
 		{
 			name:  "reasoning dropped",
-			steps: append(append([]sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes")}, sm.Repeat(4, sm.Recall(""))...), counting),
+			steps: append(append([]sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes")}, sm.Repeat(4, sm.Recall(""))...), counting, ignorer),
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, ReasoningField: "reasoning_content", Replay: ReplayDropped},
 		},
 		{
 			name:  "a low default output limit",
-			steps: []sm.Step{sm.ToolCalls(red, blue), sm.Cut("1\n2\n3").WithUsage(sm.Usage{Input: 20, Output: 256})},
+			steps: []sm.Step{sm.ToolCalls(red, blue), sm.Cut("1\n2\n3").WithUsage(sm.Usage{Input: 20, Output: 256}), ignorer},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, Replay: ReplayNotAsked, DefaultOutputLimit: 256},
+		},
+		{
+			name:  "a server that keeps to a response schema",
+			steps: []sm.Step{sm.ToolCalls(red, blue), counting, keeper},
+			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, Replay: ReplayNotAsked, StructuredOutput: true},
+		},
+		{
+			name:  "a server that refuses a response schema",
+			steps: []sm.Step{sm.ToolCalls(red, blue), counting, sm.Status(http.StatusBadRequest, "response_format is not supported")},
+			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, Replay: ReplayNotAsked},
+		},
+		{
+			name:  "a model that answers in JSON of its own",
+			steps: []sm.Step{sm.ToolCalls(red, blue), counting, sm.Text(`{"word":"hello"}`)},
+			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, Replay: ReplayNotAsked},
 		},
 	}
 	for _, field := range ReasoningFields {
@@ -105,7 +145,7 @@ func TestTheCheckReadsEachThingAServerDoes(t *testing.T) {
 			want  Findings
 		}{
 			name:  "reasoning in " + field,
-			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes").ReasoningIn(field), sm.Recall(field), counting},
+			steps: []sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes").ReasoningIn(field), sm.Recall(field), counting, ignorer},
 			want:  Findings{ToolCalls: CallsParsed, CallsTogether: true, CallIDs: true, ReasoningField: field, Replay: ReplayTaken, ReplayField: field},
 		})
 	}
@@ -128,7 +168,7 @@ func TestTheCheckReadsEachThingAServerDoes(t *testing.T) {
 }
 
 func TestTheCheckSendsOnlyItsOwnSmallRequests(t *testing.T) {
-	s := sm.New(t, append(append([]sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes")}, sm.Repeat(4, sm.Recall(""))...), counting)...)
+	s := sm.New(t, append(append([]sm.Step{sm.ToolCalls(red, blue).WithReasoning("two notes")}, sm.Repeat(4, sm.Recall(""))...), counting, keeper)...)
 	extra := json.RawMessage(`{"chat_template_kwargs":{"enable_thinking":true},"parallel_tool_calls":null}`)
 	if _, err := Check(context.Background(), Endpoint{BaseURL: s.URL() + "/v1", Model: "m", Key: "sk-local", ExtraBody: extra}); err != nil {
 		t.Fatal(err)
@@ -141,9 +181,9 @@ func TestTheCheckSendsOnlyItsOwnSmallRequests(t *testing.T) {
 		}
 	}
 	// One request for the calls, one for each reasoning member, one with
-	// no limit.
-	if len(chats) != 1+len(ReasoningFields)+1 {
-		t.Fatalf("%d chat requests, want %d", len(chats), 1+len(ReasoningFields)+1)
+	// no limit, one for an answer in a schema's shape.
+	if len(chats) != 1+len(ReasoningFields)+2 {
+		t.Fatalf("%d chat requests, want %d", len(chats), 1+len(ReasoningFields)+2)
 	}
 	for i, r := range chats {
 		if r.Model != "m" || r.Header.Get("Authorization") != "Bearer sk-local" {
@@ -154,18 +194,21 @@ func TestTheCheckSendsOnlyItsOwnSmallRequests(t *testing.T) {
 		if string(body["chat_template_kwargs"]) != `{"enable_thinking":true}` {
 			t.Errorf("request %d does not carry the run's extra body: %s", i, r.Body)
 		}
-		last := i == len(chats)-1
+		unlimited, shape := i == len(chats)-2, i == len(chats)-1
 		switch {
-		case last && (r.MaxTokens != 0 || !r.Stream):
+		case unlimited && (r.MaxTokens != 0 || !r.Stream):
 			t.Errorf("the request with no limit: max_tokens %d, stream %v", r.MaxTokens, r.Stream)
-		case !last && (r.MaxTokens <= 0 || r.MaxTokens > AnswerTokens || r.Stream):
+		case !unlimited && (r.MaxTokens <= 0 || r.MaxTokens > AnswerTokens || r.Stream):
 			t.Errorf("request %d: max_tokens %d, stream %v", i, r.MaxTokens, r.Stream)
 		}
-		if !last && (len(r.Tools) != 1 || r.Tools[0] != "note") {
+		switch {
+		case shape && len(r.Tools) != 0:
+			t.Errorf("the request for an answer in a schema's shape offers %v", r.Tools)
+		case !shape && !unlimited && (len(r.Tools) != 1 || r.Tools[0] != "note"):
 			t.Errorf("request %d offers %v", i, r.Tools)
 		}
 		for _, m := range r.Messages {
-			if m.Role == "user" && !strings.Contains(m.Text, "note") && !strings.Contains(m.Text, "numbers from 1 to 3000") {
+			if m.Role == "user" && !strings.Contains(m.Text, "note") && !strings.Contains(m.Text, "numbers from 1 to 3000") && m.Text != askShape {
 				t.Errorf("request %d asks something of its own: %q", i, m.Text)
 			}
 		}
@@ -205,6 +248,7 @@ func TestAHarnessFollowsOnlyWhatChangesItsConfiguration(t *testing.T) {
 		{Findings{ToolCalls: CallsParsed, Replay: ReplayNotAsked}, spec.EndpointSpec{OneCallAReply: true}},
 		{Findings{ToolCalls: CallsText, Replay: ReplayNotAsked}, spec.EndpointSpec{}},
 		{Findings{ToolCalls: CallsParsed, CallsTogether: true, Replay: ReplayNotAsked, DefaultOutputLimit: 300}, spec.EndpointSpec{DefaultOutputLimit: 300}},
+		{Findings{ToolCalls: CallsParsed, CallsTogether: true, Replay: ReplayNotAsked, StructuredOutput: true}, spec.EndpointSpec{StructuredOutput: true}},
 	}
 	for _, c := range cases {
 		got := ForHarness(c.f)

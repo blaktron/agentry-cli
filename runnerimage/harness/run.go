@@ -363,6 +363,12 @@ func modelClient(cfg proto.Config, client *http.Client, env Env) llm.Client {
 		}
 		return env(cfg.Model.KeyEnv)
 	}
+	// The answer's shape, where the API can take it; New warns of one it
+	// cannot.
+	answer, _ := answerFor(cfg)
+	if len(cfg.AnswerSchema) == 0 {
+		answer = nil
+	}
 	if cfg.Model.API == proto.APIChat {
 		c := &llm.Chat{
 			BaseURL:         cfg.Model.BaseURL,
@@ -373,6 +379,7 @@ func modelClient(cfg proto.Config, client *http.Client, env Env) llm.Client {
 			ReplayReasoning: cfg.Model.ReplayReasoning,
 			ReasoningField:  cfg.Model.ReasoningField,
 			CacheControl:    cfg.Model.CacheControl,
+			Answer:          answer,
 		}
 		if s := cfg.Model.Sampling; s != nil {
 			c.Temperature, c.TopP, c.TopK, c.MinP = s.Temperature, s.TopP, s.TopK, s.MinP
@@ -381,10 +388,12 @@ func modelClient(cfg proto.Config, client *http.Client, env Env) llm.Client {
 		return c
 	}
 	if cfg.Model.API == proto.APIResponses {
-		return &llm.Responses{BaseURL: cfg.Model.BaseURL, Model: cfg.Model.Name, Key: key, HTTP: client, Effort: cfg.Model.Effort}
+		return &llm.Responses{BaseURL: cfg.Model.BaseURL, Model: cfg.Model.Name, Key: key, HTTP: client, Effort: cfg.Model.Effort,
+			Answer: answer, StrictTools: cfg.Model.StrictTools}
 	}
 	if cfg.Model.API == proto.APIGemini {
-		return &llm.Gemini{BaseURL: cfg.Model.BaseURL, Model: cfg.Model.Name, Key: key, HTTP: client, Effort: cfg.Model.Effort, ShowReasoning: cfg.Model.ShowReasoning}
+		return &llm.Gemini{BaseURL: cfg.Model.BaseURL, Model: cfg.Model.Name, Key: key, HTTP: client, Effort: cfg.Model.Effort, ShowReasoning: cfg.Model.ShowReasoning,
+			Answer: answer}
 	}
 	return &llm.Anthropic{
 		BaseURL:       cfg.Model.BaseURL,
@@ -395,6 +404,8 @@ func modelClient(cfg proto.Config, client *http.Client, env Env) llm.Client {
 		ShowReasoning: cfg.Model.ShowReasoning,
 		Fallback:      cfg.Model.Fallback,
 		SystemNotes:   cfg.Model.SystemNotes,
+		Answer:        answer,
+		StrictTools:   cfg.Model.StrictTools,
 	}
 }
 

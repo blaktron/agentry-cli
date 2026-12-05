@@ -1112,6 +1112,9 @@ type EndpointSpec struct {
 	// DefaultOutputLimit is where the server ended an answer sent with no
 	// limit, in tokens, when it ended one soon enough to cut a run's.
 	DefaultOutputLimit int64 `json:"defaultOutputLimit,omitempty"`
+	// StructuredOutput: asked for an answer in the shape of a JSON Schema
+	// by response_format, the server kept to it.
+	StructuredOutput bool `json:"structuredOutput,omitempty"`
 }
 
 // SavedModelRef names a saved model: its id, which never changes, and the

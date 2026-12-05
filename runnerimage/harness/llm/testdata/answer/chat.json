@@ -1,0 +1,124 @@
+{
+  "max_tokens": 1024,
+  "messages": [
+    {
+      "role": "system",
+      "content": "Be brief."
+    },
+    {
+      "role": "user",
+      "content": "Read a."
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "id": "c1",
+          "type": "function",
+          "function": {
+            "name": "fs_read",
+            "arguments": "{\"path\":\"a\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "alpha",
+      "tool_call_id": "c1"
+    },
+    {
+      "role": "user",
+      "content": "Write the answer."
+    }
+  ],
+  "model": "local",
+  "parallel_tool_calls": true,
+  "response_format": {
+    "json_schema": {
+      "name": "answer",
+      "schema": {
+        "additionalProperties": false,
+        "description": "The findings.",
+        "properties": {
+          "findings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "severity": {
+                  "enum": [
+                    "low",
+                    "high"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "title",
+                "severity"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "findings"
+        ],
+        "type": "object"
+      },
+      "strict": true
+    },
+    "type": "json_schema"
+  },
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  },
+  "tool_choice": "none",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "fs_read",
+        "description": "Read a file.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "fs_list",
+        "description": "List a folder.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "offset": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -63,6 +63,12 @@ type Config struct {
 	// Calls sends the calls of a reply that only read together. With it
 	// left out, a reply's calls run one at a time, in the model's order.
 	Calls *Calls `json:"calls,omitempty"`
+	// AnswerSchema is the JSON Schema the run's answer must meet, sent by
+	// the API's structured output on a request that asks for the answer in
+	// words only. A schema the API cannot take is not sent, with a warning
+	// (WarnAnswerFormat). The answer is still checked by the runner. Left
+	// out, no request asks for a shape.
+	AnswerSchema json.RawMessage `json:"answerSchema,omitempty"`
 }
 
 // Calls says which of a reply's calls may be sent together.
@@ -301,6 +307,11 @@ type Model struct {
 	// every other model. Only the Messages API, and only for a model that
 	// takes such messages.
 	SystemNotes bool `json:"systemNotes,omitempty"`
+	// StrictTools sends a tool's schema strict, so the model's arguments
+	// keep to it, where the schema meets the API's rules for one: a tool
+	// whose schema does not is sent as it is. The Messages API and the
+	// Responses API only.
+	StrictTools bool `json:"strictTools,omitempty"`
 }
 
 // ReasoningFields are the members a Chat Completions server may read earlier
@@ -355,6 +366,15 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	}
 	if c.Model.SystemNotes && c.Model.API != APIAnthropic {
 		return Config{}, fmt.Errorf("harness configuration: model.systemNotes is for model.api %q", APIAnthropic)
+	}
+	if c.Model.StrictTools && c.Model.API != APIAnthropic && c.Model.API != APIResponses {
+		return Config{}, fmt.Errorf("harness configuration: model.strictTools is for model.api %q and %q", APIAnthropic, APIResponses)
+	}
+	if len(c.AnswerSchema) > 0 {
+		var schema map[string]json.RawMessage
+		if json.Unmarshal(c.AnswerSchema, &schema) != nil {
+			return Config{}, fmt.Errorf("harness configuration: answerSchema is not a JSON object")
+		}
 	}
 	switch c.Model.API {
 	case APIAnthropic, APIResponses, APIGemini:
@@ -538,6 +558,12 @@ const (
 	// two, Category what the provider named for the decline. The declined
 	// attempt's token count is a usage event of the request declined.
 	WarnFallback = "fallback"
+	// WarnAnswerFormat: the answer's schema is not sent by the API's
+	// structured output, because the API cannot take it, or the server
+	// refused a request that carried it or strict tools; the request was
+	// then sent again without either, as were those after it. Reason is
+	// AnswerUnsupported or AnswerRefused; Text says why.
+	WarnAnswerFormat = "answer_format"
 	// WarnFirstByteSlow: a request of the conversation waited far longer for
 	// the first byte of its reply than the requests before it, though it
 	// began with every message the request before it held, so the server
@@ -553,6 +579,16 @@ const (
 	CutAnswer    = "answer"
 	CutReasoning = "reasoning"
 	CutToolCall  = "tool call"
+)
+
+// Why the answer's schema is not sent (an answer_format warning's reason).
+const (
+	// AnswerUnsupported: the API's structured output cannot take the
+	// schema.
+	AnswerUnsupported = "unsupported"
+	// AnswerRefused: the server refused a request that carried the schema
+	// or strict tools.
+	AnswerRefused = "refused"
 )
 
 // NudgeQuiet is the reason of a loop_nudge warning for calls made in

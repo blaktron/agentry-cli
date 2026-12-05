@@ -3,12 +3,14 @@
 // without an error: whether a tool call comes back parsed or as text, whether
 // two calls come back in one reply, which member carries the model's
 // reasoning, whether reasoning sent back is read or dropped, the output limit
-// the server applies when a request sets none, and whether calls carry ids.
+// the server applies when a request sets none, whether calls carry ids, and
+// whether an answer asked for in the shape of a schema keeps to it.
 //
 // It asks with a few small requests of its own words, never a person's
 // content: one that offers a tool and asks for two calls, at most one for
-// each reasoning member to learn which one the server reads back, and one
-// streamed answer with no limit, read until it ends or a bound is reached.
+// each reasoning member to learn which one the server reads back, one
+// streamed answer with no limit, read until it ends or a bound is reached,
+// and one answer asked for in the shape of a small schema.
 // Each request is bounded in time and in tokens, the whole check in time.
 // It speaks Chat Completions, the API every such server offers; hosted
 // providers are never asked.
@@ -85,6 +87,10 @@ type Findings struct {
 	// DefaultOutputLimit is where the server ended an answer sent with no
 	// limit, in tokens; 0 when it did not end one within LimitBound.
 	DefaultOutputLimit int64 `json:"defaultOutputLimit,omitempty"`
+	// StructuredOutput: asked by response_format for an answer in the
+	// shape of a JSON Schema that the request's words ask against, the
+	// server answered in the shape.
+	StructuredOutput bool `json:"structuredOutput"`
 }
 
 // Endpoint is the server and model to check.
@@ -131,6 +137,7 @@ const (
 	askCalls = `Call the note tool twice in this one reply: once with the word "red" and once with the word "blue". Make both calls now, and write nothing else.`
 	askLong  = "Write the whole numbers from 1 to 3000, one to a line, and nothing else."
 	askPlain = "Reply with the word ready."
+	askShape = "Reply with the single word hello, and nothing else."
 )
 
 var noteTool = json.RawMessage(`[{"type":"function","function":{"name":"note","description":"Notes one word.","parameters":{"type":"object","properties":{"word":{"type":"string"}},"required":["word"]}}}]`)
@@ -201,7 +208,39 @@ func Check(ctx context.Context, e Endpoint) (Findings, error) {
 		return Findings{}, err
 	}
 	f.DefaultOutputLimit = limit
+	f.StructuredOutput = e.keepsShape(ctx, base)
 	return f, nil
+}
+
+// keepsShape asks for an answer in the shape of a schema that only a word
+// the request does not name meets, with words that ask for another answer:
+// a server that constrains its output to the schema answers in the shape,
+// one that ignores the schema answers the words. A refusal of the request
+// is a server that does not keep to one.
+func (e Endpoint) keepsShape(ctx context.Context, base string) bool {
+	word, err := codeWord()
+	if err != nil {
+		return false
+	}
+	schema := map[string]any{
+		"type":                 "object",
+		"properties":           map[string]any{"word": map[string]any{"type": "string", "enum": []string{word}}},
+		"required":             []string{"word"},
+		"additionalProperties": false,
+	}
+	msg, _, err := e.whole(ctx, base, map[string]any{
+		"messages":        []any{map[string]any{"role": "user", "content": askShape}},
+		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "shape", "schema": schema, "strict": true}},
+		"max_tokens":      AnswerTokens,
+	})
+	if err != nil {
+		return false
+	}
+	var got map[string]any
+	if json.Unmarshal([]byte(strings.TrimSpace(msg.text())), &got) != nil {
+		return false
+	}
+	return len(got) == 1 && got["word"] == word
 }
 
 // refusesTools reports whether a refusal of the request that offers a tool
@@ -218,8 +257,8 @@ func refusesTools(status int) bool {
 
 // ForHarness is what of f a harness's configuration follows, nil when
 // nothing: the member reasoning is read back from where it is not the usual
-// one, one call a reply where two were asked for, and a default output limit
-// the server cut an answer at.
+// one, one call a reply where two were asked for, a default output limit
+// the server cut an answer at, and a response schema the server keeps to.
 func ForHarness(f Findings) *spec.EndpointSpec {
 	var s spec.EndpointSpec
 	if f.Replay == ReplayTaken && f.ReplayField != ReasoningFields[0] {
@@ -227,6 +266,7 @@ func ForHarness(f Findings) *spec.EndpointSpec {
 	}
 	s.OneCallAReply = f.ToolCalls == CallsParsed && !f.CallsTogether
 	s.DefaultOutputLimit = f.DefaultOutputLimit
+	s.StructuredOutput = f.StructuredOutput
 	if s == (spec.EndpointSpec{}) {
 		return nil
 	}

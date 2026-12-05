@@ -183,6 +183,11 @@ func TestDecodeConfigRefuses(t *testing.T) {
 			mm := m["model"].(map[string]any)
 			mm["api"], mm["systemNotes"] = APIResponses, true
 		}),
+		"strict tools on Gemini": edit(func(m map[string]any) {
+			mm := m["model"].(map[string]any)
+			mm["api"], mm["strictTools"] = APIGemini, true
+		}),
+		"an answer schema that is not an object": edit(func(m map[string]any) { m["answerSchema"] = []string{"type"} }),
 		"a negative price for a fallback model": edit(func(m map[string]any) {
 			m["model"].(map[string]any)["otherPrices"] = map[string]any{"claude-opus-4-8": map[string]any{"input": 5, "cacheRead": 0.5, "cacheWrite": 6.25, "output": -25}}
 		}),

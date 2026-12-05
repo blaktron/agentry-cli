@@ -83,6 +83,15 @@ type Harness struct {
 	model llm.Client
 	src   ToolSource
 
+	// shaped: a request for the answer in words only asks for it in the
+	// shape of the configuration's answer schema; answerWhy says why not
+	// when there is a schema the API cannot take.
+	shaped    bool
+	answerWhy string
+	// plain: the server refused a request that carried the answer's shape
+	// or strict tools, so none carries either from then on.
+	plain bool
+
 	outMu sync.Mutex
 	out   io.Writer
 	seq   int64
@@ -147,7 +156,27 @@ type Harness struct {
 
 // New makes a harness that writes its events to out.
 func New(cfg proto.Config, model llm.Client, src ToolSource, out io.Writer) *Harness {
-	return &Harness{cfg: cfg, model: model, src: src, out: out, Now: time.Now}
+	h := &Harness{cfg: cfg, model: model, src: src, out: out, Now: time.Now}
+	if len(cfg.AnswerSchema) > 0 {
+		if _, err := answerFor(cfg); err != nil {
+			h.answerWhy = err.Error()
+		} else {
+			h.shaped = true
+		}
+	}
+	return h
+}
+
+// answerFor is the configuration's answer schema made ready for its API's
+// structured output, or why it cannot be.
+func answerFor(cfg proto.Config) (*llm.Answer, error) {
+	d := map[string]llm.Dialect{
+		proto.APIAnthropic: llm.DialectAnthropic,
+		proto.APIResponses: llm.DialectOpenAI,
+		proto.APIGemini:    llm.DialectGemini,
+		proto.APIChat:      llm.DialectChat,
+	}[cfg.Model.API]
+	return llm.PrepareAnswer(d, cfg.AnswerSchema)
 }
 
 // Start opens the conversation, creating it when it does not exist, reads
@@ -210,6 +239,10 @@ func (h *Harness) Start(ctx context.Context, conversation string) error {
 			text = fmt.Sprintf("The model takes no effort %s, so it was asked for %s.", m.EffortAsked, m.Effort)
 		}
 		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEffort, Reason: m.EffortAsked, Text: text})
+	}
+	if h.answerWhy != "" {
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnAnswerFormat, Reason: proto.AnswerUnsupported,
+			Text: "The answer's schema is not sent for the model to keep to, because the API's structured output cannot take it (" + h.answerWhy + "); the answer is asked for and checked as before."})
 	}
 	return nil
 }
@@ -463,6 +496,7 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 			Tools:     h.tools,
 			MaxTokens: h.cfg.Model.MaxOutputTokens,
 			NoCalls:   words,
+			Answer:    words && h.shaped,
 		}
 		reply, err := h.stream(ctx, req, h.delta)
 		if err != nil {

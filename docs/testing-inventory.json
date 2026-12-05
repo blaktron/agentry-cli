@@ -2275,6 +2275,19 @@
       "disposition": "retain",
       "files": [
         {
+          "path": "internal/harnesstest/answershape_test.go",
+          "tests": [
+            "TestTheAnswerIsAskedForInItsSchemasShape",
+            "TestARefusedShapeIsSentAgainPlain",
+            "TestARefusedStrictToolIsSentAgainPlain",
+            "TestASchemaTheAPICannotTakeIsNotSent"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/calltimeout_test.go",
           "tests": [
             "TestACallThatNeverReturnsIsGivenUpAtItsLimit",
@@ -5316,6 +5329,17 @@
           "tests": [
             "TestEveryMessageTheRunnerWritesIsTheRuntimes",
             "TestOnlyAClaudeModelThatTakesThemGetsSystemNotes"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/adapter/structured_test.go",
+          "tests": [
+            "TestTheProvidersStructuredOutputIsUsedWhereItHasOne",
+            "TestARunWithNoSchemaAsksForNoShape"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12470,6 +12494,23 @@
       "disposition": "retain",
       "files": [
         {
+          "path": "runnerimage/harness/llm/answer_test.go",
+          "tests": [
+            "TestAnAnswerSchemaIsSentClosedAndWithoutAnnotations",
+            "TestASchemaAnAPICannotTakeIsNotSent",
+            "TestTheRequestForTheAnswerCarriesTheAPIsStructuredOutput",
+            "TestOnlyTheRequestForTheAnswerCarriesItsShape",
+            "TestAnExtraBodysResponseFormatIsKept",
+            "TestStrictToolsStayWithinAnthropicsLimits"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "runnerimage/harness/llm/anthropic_test.go",
           "tests": [
             "TestAnthropicMarksWhatAServerCanReuse",
@@ -14452,6 +14493,16 @@
           "dependencyHints": [
             "source/file contract"
           ]
+        },
+        {
+          "path": "runnerimage/toolsrv/strict_test.go",
+          "tests": [
+            "TestEveryToolIsClassedAsStrictOrNot"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/toolsrv/swap_test.go",

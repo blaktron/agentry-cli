@@ -45,6 +45,7 @@ func schedule(policy *proto.Retry, class llm.Class) (s *proto.Retry, overloaded 
 // answered.
 func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.Delta)) (*answered, error) {
 	var tries [2]int // the ordinary schedule's attempts, the overload one's
+	req.Plain = req.Plain || h.plain
 	for {
 		// What a failed attempt wrote is part of no reply.
 		h.said.Reset()
@@ -55,6 +56,15 @@ func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.
 			return &answered{Response: reply, started: started, firstByte: first.time(), ended: h.Now()}, nil
 		}
 		var me *llm.Error
+		if errors.As(err, &me) && me.Class == llm.BadRequest && !req.Plain && (req.Answer || h.cfg.Model.StrictTools) && ctx.Err() == nil {
+			// The server may not take the answer's shape or a strict
+			// tool after all: the request goes again without either, as
+			// do the ones after it, and the run keeps the answer's check.
+			h.plain, req.Plain = true, true
+			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnAnswerFormat, Reason: proto.AnswerRefused,
+				Text: "The model's server refused a request that asked for the answer's shape or sent tools strict, so it was sent again without either, as are the requests after it: " + clip(me.Message, 200)})
+			continue
+		}
 		if h.cfg.Retry == nil || !errors.As(err, &me) || !retried(me.Class) || ctx.Err() != nil {
 			return nil, err
 		}

@@ -33,6 +33,12 @@ type Responses struct {
 	// Effort, when set, is the reasoning effort every request asks for.
 	// Empty leaves it to the model.
 	Effort string
+	// Answer, when set, is the shape a request that asks for it
+	// (Request.Answer) is answered in, by text.format. It is prepared for
+	// DialectOpenAI.
+	Answer *Answer
+	// StrictTools sends a function strict where its schema qualifies.
+	StrictTools bool
 }
 
 type (
@@ -80,6 +86,16 @@ type (
 		Include         []string    `json:"include"`
 		MaxOutputTokens int         `json:"max_output_tokens,omitempty"`
 		Reasoning       *rReasoning `json:"reasoning,omitempty"`
+		Text            *rText      `json:"text,omitempty"`
+	}
+	rText struct {
+		Format rFormat `json:"format"`
+	}
+	rFormat struct {
+		Type   string          `json:"type"`
+		Name   string          `json:"name"`
+		Schema json.RawMessage `json:"schema"`
+		Strict bool            `json:"strict"`
 	}
 	rReasoning struct {
 		Effort string `json:"effort"`
@@ -133,15 +149,24 @@ func (c *Responses) body(req Request) ([]byte, error) {
 		if len(bytes.TrimSpace(schema)) == 0 {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
-		// Not strict: a strict tool needs a schema with no optional
-		// property, which the tools' own schemas do not promise.
-		out.Tools = append(out.Tools, rTool{Type: "function", Name: t.Name, Description: t.Description, Parameters: schema})
+		// Strict where the schema qualifies: a strict function's schema
+		// must name every property as required, which many do not.
+		tool := rTool{Type: "function", Name: t.Name, Description: t.Description, Parameters: schema}
+		if c.StrictTools && !req.Plain {
+			if s, _, ok := strictSchema(DialectOpenAI, schema); ok {
+				tool.Parameters, tool.Strict = s, true
+			}
+		}
+		out.Tools = append(out.Tools, tool)
 		// The model may make calls that do not depend on each other in
 		// one reply.
 		out.Parallel = true
 	}
 	if req.NoCalls && len(out.Tools) > 0 {
 		out.Choice = "none"
+	}
+	if req.Answer && c.Answer != nil && !req.Plain {
+		out.Text = &rText{Format: rFormat{Type: "json_schema", Name: answerName, Schema: c.Answer.Schema, Strict: true}}
 	}
 	for _, m := range req.Messages {
 		out.Input = append(out.Input, responsesItems(m)...)

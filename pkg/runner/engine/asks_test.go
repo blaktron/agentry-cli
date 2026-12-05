@@ -291,15 +291,19 @@ func jsonGated(t *testing.T, g *gatedHarness) (Params, *dockerx.Fake) {
 // An answer that does not match the output schema is sent back once, in
 // words only, with the validator's words: a valid answer after it is the
 // run's result, and a second invalid one fails the run as before, with the
-// validator's last words.
+// validator's last words. The answer to the words-only ask is the one a
+// harness asks for in the schema's shape where the provider can constrain
+// it; it is checked all the same, so JSON that misses the schema still
+// fails the run.
 func TestAnAnswerThatDoesNotMatchTheSchemaIsSentBackOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		second string
 		code   int
 		err    string
 	}{
-		"then a valid answer": {second: `{"answer":42}`},
-		"then invalid again":  {second: `the answer is 42`, code: ExitOutputSchema, err: "is not valid JSON"},
+		"then a valid answer":              {second: `{"answer":42}`},
+		"then invalid again":               {second: `the answer is 42`, code: ExitOutputSchema, err: "is not valid JSON"},
+		"then JSON that misses the schema": {second: `{"answer":"42"}`, code: ExitOutputSchema, err: "does not satisfy"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := &gatedHarness{script: func(h *gatedIO) int {

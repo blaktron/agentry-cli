@@ -118,10 +118,15 @@ func findingsLines(f endpointcheck.Findings) []string {
 	if build == "" {
 		build = "not reported"
 	}
+	shape := "not found kept to: a QuickAgent's answer is not asked for in its schema's shape"
+	if f.StructuredOutput {
+		shape = "kept to: a QuickAgent's answer is asked for in its schema's shape"
+	}
 	return []string{
 		"tool calls: " + calls,
 		"reasoning: " + reasoning,
 		"output limit: " + limit,
+		"response schema: " + shape,
 		"server build: " + build + ", checked " + f.Checked.UTC().Format("2006-01-02 15:04 UTC"),
 	}
 }

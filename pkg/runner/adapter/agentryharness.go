@@ -296,6 +296,7 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 		SessionDir: spec.SessionMount,
 	}
 	agentryHarnessLongRun(&cfg, in)
+	hostedStructured(&cfg, in.Model, in.Endpoint, in.SchemaJSON)
 	file, err := cfg.Encode()
 	if err != nil {
 		return Result{}, fmt.Errorf("%s adapter: %w", AgentryHarnessAdapterName, err)
@@ -565,6 +566,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventEffortNotSent, Text: ev.Text, Raw: raw}}
 		case proto.WarnFallback:
 			return []Event{{Kind: EventModelFallback, Text: ev.Text, Raw: raw}}
+		case proto.WarnAnswerFormat:
+			return []Event{{Kind: EventAnswerShapeNotSent, Text: ev.Text, Raw: raw}}
 		}
 	case proto.TypeSteered:
 		return []Event{{Kind: EventSteered, Raw: raw}}
