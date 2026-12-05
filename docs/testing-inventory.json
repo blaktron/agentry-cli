@@ -2592,6 +2592,16 @@
           ]
         },
         {
+          "path": "internal/harnesstest/toolschanged_test.go",
+          "tests": [
+            "TestAToolListChangedMidRunReachesTheNextRequest"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/unreasoned_test.go",
           "tests": [
             "TestRepliesThatStopReasoningGoFromAMessageToASummaryAndNeverEndTheTurn",
@@ -12718,7 +12728,7 @@
             "TestASessionIsOpenedAndNamedOnEveryRequest",
             "TestASessionTheServerForgotIsOpenedAgain",
             "TestCallsThatMeetAForgottenSessionTogetherOpenOne",
-            "TestAServerOnAnOlderRevisionIsSpokenToInIt",
+            "TestTheNewestRevisionIsOfferedAndAnOlderOneSpokenWhenTheServerAnswersIt",
             "TestAServerThatNamesNoRevisionIsSpokenToInTheClients",
             "TestTheToolListIsReadPageByPage",
             "TestAToolListThatNeverEndsIsRefused",
@@ -12731,13 +12741,20 @@
             "TestAnAnswerPastTheSizeCapIsRefused",
             "TestAnAnswerThatIsNotJSONIsAnError",
             "TestAnHTTPFailureCarriesTheStatusAndTheServersWords",
-            "TestACallGivenUpIsCancelledAtTheServer"
+            "TestACallGivenUpIsCancelledAtTheServer",
+            "TestAChangedToolListIsNoticedOnACallsStream",
+            "TestAChangedToolListIsNoticedOnTheServersOwnStream",
+            "TestNoStreamIsOpenedWhenTheServerSaysNothingOfChanges",
+            "TestAServerWithNoStreamOfItsOwnIsNotAskedAgainAndAFailingOneIs",
+            "TestAStreamThatEndsBeforeItsAnswerIsTakenUpWhereItEnded",
+            "TestAStreamThatNeverAnswersIsTakenUpAFewTimesThenGivenUp"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "HTTP transport"
+            "HTTP transport",
+            "real-time wait"
           ]
         }
       ]
@@ -12903,6 +12920,18 @@
           "path": "runnerimage/harness/timing_test.go",
           "tests": [
             "TestAModelsNameIsWrittenDownOnlyWhenItIsOne"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/toolschanged_test.go",
+          "tests": [
+            "TestAChangedToolListReachesTheNextRequestAndIsSaidSo",
+            "TestAListThatSaysItChangedButDidNotChangesNothing",
+            "TestAChangedListThatCannotBeReadIsReadBeforeTheRequestAfter"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -14218,7 +14247,8 @@
           "path": "runnerimage/toolsrv/overlap_test.go",
           "tests": [
             "TestEveryToolIsClassedAsOverlappingOrAlone",
-            "TestOverlappingIsSortedAndHoldsNoToolThatWrites"
+            "TestOverlappingIsSortedAndHoldsNoToolThatWrites",
+            "TestEveryToolCarriesItsReadOnlyMark"
           ],
           "fuzz": [],
           "benchmarks": [],

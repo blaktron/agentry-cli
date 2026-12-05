@@ -81,3 +81,22 @@ func Alone() []string {
 	sort.Strings(names)
 	return names
 }
+
+// readsAlone names the tools that only read, as the protocol's read-only
+// mark means it (they change nothing of the run's files, its state or
+// anything outside it), yet run alone: each renders, scans or calls a
+// model, or hands its call an image through the server's state.
+var readsAlone = map[string]bool{
+	ToolCheckDesign:    true,
+	ToolDocumentPages:  true,
+	ToolRenderPreview:  true,
+	ToolViewReference:  true,
+	ToolDependencyScan: true,
+	ToolAIReview:       true,
+}
+
+// readOnly reports whether a tool of the server only reads: what its
+// listing marks with the protocol's readOnlyHint. Every tool whose calls
+// may overlap only reads; of those that run alone, the ones readsAlone
+// names do too.
+func readOnly(name string) bool { return overlapping[name] || readsAlone[name] }

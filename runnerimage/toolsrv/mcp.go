@@ -547,7 +547,8 @@ func (s *server) initializeResult(params json.RawMessage) map[string]any {
 
 // toolsListResult advertises exactly the granted tools in registration
 // order, the whole tool surface: what is not here does not exist
-// as far as the model can tell.
+// as far as the model can tell. Each carries the protocol's read-only
+// mark, which a client reads and the model is not sent.
 func (s *server) toolsListResult() map[string]any {
 	tools := make([]map[string]any, 0, len(s.order))
 	for _, name := range s.order {
@@ -556,6 +557,7 @@ func (s *server) toolsListResult() map[string]any {
 			"name":        d.name,
 			"description": d.description,
 			"inputSchema": d.schema,
+			"annotations": map[string]any{"readOnlyHint": d.readOnly},
 		})
 	}
 	return map[string]any{"tools": tools}

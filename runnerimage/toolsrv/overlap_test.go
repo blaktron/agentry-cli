@@ -1,11 +1,13 @@
 package toolsrv
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -97,6 +99,75 @@ func TestOverlappingIsSortedAndHoldsNoToolThatWrites(t *testing.T) {
 	for _, name := range []string{ToolFSWrite, ToolScratchWrite, ToolRunCommand, ToolWriteReport, ToolChecklist, ToolFetch, ToolViewReference, ToolTakePicture, ToolExportPDF, ToolStopBackground} {
 		if slices.Contains(got, name) {
 			t.Errorf("%s may overlap", name)
+		}
+	}
+}
+
+// changesSomething names the tools that run alone because a call changes
+// the run's files, its state or something outside it: each is listed
+// without the read-only mark.
+var changesSomething = map[string]bool{
+	ToolFSWrite:        true,
+	ToolScratchWrite:   true,
+	ToolRunCommand:     true,
+	ToolStopBackground: true,
+	ToolChecklist:      true,
+	ToolWriteReport:    true,
+	ToolExportPDF:      true,
+	ToolCropLogo:       true,
+	ToolTakePicture:    true,
+	ToolEndBlocked:     true,
+	ToolFetch:          true,
+}
+
+// Every tool of the server carries the protocol's read-only mark, as true
+// or false, and the mark agrees with the table that decides which calls
+// may overlap: a tool that may overlap only reads, and a tool that runs
+// alone is placed as one that only reads or one that changes something,
+// so a new tool is placed where it is written.
+func TestEveryToolCarriesItsReadOnlyMark(t *testing.T) {
+	for name := range alone {
+		if readsAlone[name] == changesSomething[name] {
+			t.Errorf("%s runs alone: place it in readsAlone if it only reads, else in changesSomething", name)
+		}
+	}
+	for name := range readsAlone {
+		if !alone[name] {
+			t.Errorf("%s is in readsAlone but does not run alone", name)
+		}
+	}
+	all := everyTool(t)
+	s := &server{serverState: &serverState{tools: all}, callState: &callState{}}
+	for name := range all {
+		s.order = append(s.order, name)
+	}
+	sort.Strings(s.order)
+	listed, err := json.Marshal(s.toolsListResult())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		Tools []struct {
+			Name        string `json:"name"`
+			Annotations *struct {
+				ReadOnlyHint *bool `json:"readOnlyHint"`
+			} `json:"annotations"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(listed, &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tools) != len(all) {
+		t.Fatalf("%d tools listed of %d", len(res.Tools), len(all))
+	}
+	for _, tl := range res.Tools {
+		switch {
+		case tl.Annotations == nil || tl.Annotations.ReadOnlyHint == nil:
+			t.Errorf("%s is listed without its read-only mark", tl.Name)
+		case *tl.Annotations.ReadOnlyHint != (overlapping[tl.Name] || readsAlone[tl.Name]):
+			t.Errorf("%s is listed read-only %v", tl.Name, *tl.Annotations.ReadOnlyHint)
+		case *tl.Annotations.ReadOnlyHint && changesSomething[tl.Name]:
+			t.Errorf("%s changes something and is listed read-only", tl.Name)
 		}
 	}
 }

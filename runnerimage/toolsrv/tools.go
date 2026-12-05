@@ -87,6 +87,9 @@ type toolDef struct {
 	// call answers one call as the server s, a view of the server with the
 	// call's own callState.
 	call func(s *server, args json.RawMessage) (text string, isError bool)
+	// readOnly marks a tool that only reads: its listing says so with the
+	// protocol's readOnlyHint.
+	readOnly bool
 	// personsInput marks a tool whose answer is the person's own input,
 	// served unchanged:
 	// its result goes out as an embedded text resource, which the
@@ -104,7 +107,7 @@ func (s *server) buildTools() {
 			props["fresh"] = freshProp()
 		}
 		s.order = append(s.order, name)
-		s.tools[name] = toolDef{name: name, description: desc, schema: schema, call: call}
+		s.tools[name] = toolDef{name: name, description: desc, schema: schema, call: call, readOnly: readOnly(name)}
 	}
 	// addInput registers a tool that serves the person's inputs unchanged.
 	// Under the review grant a file reaches the model only after AI Review,

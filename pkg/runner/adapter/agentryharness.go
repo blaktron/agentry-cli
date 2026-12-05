@@ -568,6 +568,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventModelFallback, Text: ev.Text, Raw: raw}}
 		case proto.WarnAnswerFormat:
 			return []Event{{Kind: EventAnswerShapeNotSent, Text: ev.Text, Raw: raw}}
+		case proto.WarnToolsChanged:
+			return []Event{{Kind: EventToolsChanged, Text: ev.Text, Raw: raw}}
 		}
 	case proto.TypeSteered:
 		return []Event{{Kind: EventSteered, Raw: raw}}

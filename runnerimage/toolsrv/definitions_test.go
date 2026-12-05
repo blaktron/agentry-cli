@@ -17,7 +17,8 @@ var updateDefinitions = flag.Bool("update", false, "rewrite the tool definitions
 var definitionPlans = []string{"puretext", "fullcaps", "fullcaps-interactive", "fullcaps-runsc"}
 
 // toolDefinitionCeilings is the most bytes the tool definitions may take in
-// each golden plan's tools/list answer, as the gateway relays it. They go
+// each golden plan's tools/list answer, as a harness sends them to the
+// model: names, descriptions and input schemas. They go
 // with every request of every run, beside the System Prompt, so a
 // description or a parameter added is paid for by tightening another: raise
 // a ceiling only with that trade made in the same change. "every-tool" is
@@ -49,7 +50,18 @@ func planDefinitions(t *testing.T, plan string) []map[string]any {
 	}
 	s := &server{serverState: &serverState{spec: &spec, tools: map[string]toolDef{}}, callState: &callState{}}
 	s.buildTools()
-	return s.toolsListResult()["tools"].([]map[string]any)
+	var out []map[string]any
+	for _, d := range s.toolsListResult()["tools"].([]map[string]any) {
+		out = append(out, modelFacing(d))
+	}
+	return out
+}
+
+// modelFacing is what of a tool's listing a harness sends the model: its
+// name, description and input schema. The listing's annotations are the
+// client's.
+func modelFacing(d map[string]any) map[string]any {
+	return map[string]any{"name": d["name"], "description": d["description"], "inputSchema": d["inputSchema"]}
 }
 
 // everyDefinition is each tool the server has, once, by name.

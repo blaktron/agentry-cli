@@ -572,6 +572,12 @@ const (
 	// the whole conversation again instead of using its cache. Nothing in
 	// the turn changes for it.
 	WarnFirstByteSlow = "first_byte_slow"
+	// WarnToolsChanged: the gateway said its tool list changed, and the
+	// harness read it again between two requests. Tools names the tools
+	// the requests carry from then on, Count how many; Text says which were
+	// added and removed. A request already made kept the tools it had, and
+	// the replies before the change go back without their reasoning.
+	WarnToolsChanged = "tools_changed"
 )
 
 // What the output limit cut off (a length_recovery warning's reason).
@@ -810,7 +816,8 @@ type Event struct {
 	// Continued says the conversation already held a message when it was
 	// opened (ready).
 	Continued bool `json:"continued,omitempty"`
-	// Tools is the names of the tools the model is offered (ready).
+	// Tools is the names of the tools the model is offered (ready, and a
+	// tools_changed warning).
 	Tools []string `json:"tools,omitempty"`
 	// Summary is the text the conversation was replaced by (a compaction
 	// warning).
