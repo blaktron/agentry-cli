@@ -5,6 +5,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strings"
 )
 
 // Reason says why a failed run stopped, in fixed words:
@@ -186,6 +187,13 @@ const (
 	// so the run has no complete answer (agent; exit 14). The run is not
 	// started again on its conversation, which would meet the same limit.
 	ReasonAnswerCut ReasonCode = "answer-cut"
+	// ReasonModelRefused: the model declined to answer, or its provider's
+	// filter withheld the reply (agent; exit 14). Detail: the area of the
+	// provider's policy the reply fell under, where it named one
+	// (RefusalCategories; RefusalOther for one this list does not hold).
+	// The run is not started again: the same conversation would be
+	// refused again. What the provider said is in the receipts.
+	ReasonModelRefused ReasonCode = "model-refused"
 	// ReasonHostRefused: a target host the person named was not reached
 	// (prepare or infra). Names: the host questions' ids; Detail: why (Host*).
 	// Never the host's name or address: those are the person's.
@@ -197,6 +205,64 @@ const (
 	// (Desktop*).
 	ReasonDesktopRefused ReasonCode = "desktop-refused"
 )
+
+// The details of ReasonModelRefused: the area of its policy a provider
+// named for a reply it refused, in its own word with hyphens for
+// underscores (Anthropic's categories, Gemini's harm categories and
+// finish reasons).
+const (
+	RefusalCyber               = "cyber"
+	RefusalBio                 = "bio"
+	RefusalFrontierLLM         = "frontier-llm"
+	RefusalReasoningExtraction = "reasoning-extraction"
+	RefusalGeneralHarms        = "general-harms"
+	RefusalHarassment          = "harassment"
+	RefusalHateSpeech          = "hate-speech"
+	RefusalSexuallyExplicit    = "sexually-explicit"
+	RefusalDangerousContent    = "dangerous-content"
+	RefusalJailbreak           = "jailbreak"
+	RefusalCivicIntegrity      = "civic-integrity"
+	RefusalProhibitedContent   = "prohibited-content"
+	// RefusalPersonalData: the reply held sensitive personal information
+	// (Gemini's SPII).
+	RefusalPersonalData           = "personal-data"
+	RefusalRecitation             = "recitation"
+	RefusalBlocklist              = "blocklist"
+	RefusalLanguage               = "language"
+	RefusalImageSafety            = "image-safety"
+	RefusalImageProhibitedContent = "image-prohibited-content"
+	RefusalImageRecitation        = "image-recitation"
+	// RefusalOther: the provider named an area this list does not hold.
+	RefusalOther = "other"
+)
+
+// RefusalCategories are ReasonModelRefused's details, in a fixed order.
+func RefusalCategories() []string {
+	return []string{
+		RefusalCyber, RefusalBio, RefusalFrontierLLM, RefusalReasoningExtraction, RefusalGeneralHarms,
+		RefusalHarassment, RefusalHateSpeech, RefusalSexuallyExplicit, RefusalDangerousContent, RefusalJailbreak, RefusalCivicIntegrity,
+		RefusalProhibitedContent, RefusalPersonalData, RefusalRecitation, RefusalBlocklist, RefusalLanguage,
+		RefusalImageSafety, RefusalImageProhibitedContent, RefusalImageRecitation, RefusalOther,
+	}
+}
+
+// RefusalCategory is the detail for a provider's own word for the area of
+// its policy a refused reply fell under: its word in the closed list,
+// RefusalOther for a word the list does not hold, and "" for none.
+func RefusalCategory(word string) string {
+	w := strings.ToLower(strings.TrimSpace(word))
+	w = strings.TrimPrefix(w, "harm_category_")
+	w = strings.ReplaceAll(w, "_", "-")
+	switch {
+	case w == "":
+		return ""
+	case w == "spii":
+		return RefusalPersonalData
+	case slices.Contains(RefusalCategories(), w):
+		return w
+	}
+	return RefusalOther
+}
 
 // The details of ReasonDesktopRefused.
 const (
@@ -376,6 +442,7 @@ var reasonCodes = map[ReasonCode]struct {
 	ReasonAnswerInReasoning: {},
 	ReasonToolCallAsText:    {},
 	ReasonAnswerCut:         {},
+	ReasonModelRefused:      {details: RefusalCategories()},
 	ReasonHostRefused: {names: namesQuestion, details: []string{
 		HostAddress, HostKeyUnknown, HostKeyChanged, HostAuth, HostCredential, HostUnreachable, HostHosted,
 	}},

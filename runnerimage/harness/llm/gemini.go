@@ -4,15 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // GeminiBaseURL is the Gemini API's own address.
@@ -33,6 +29,16 @@ type Gemini struct {
 	Key func() string
 	// HTTP sends the requests. It must not set a response timeout.
 	HTTP *http.Client
+	// Effort, when set, is the thinking level every request asks for, so
+	// the level holds through the conversation. Empty leaves it to the
+	// model.
+	Effort string
+	// ShowReasoning asks for the model's thoughts with each reply.
+	ShowReasoning bool
+	// Answer, when set, is the shape a request that asks for it
+	// (Request.Answer) is answered in, as a response JSON schema. It is
+	// prepared for DialectGemini.
+	Answer *Answer
 }
 
 type (
@@ -70,13 +76,26 @@ type (
 	gTools struct {
 		FunctionDeclarations []gDecl `json:"functionDeclarations"`
 	}
+	gToolConf struct {
+		FunctionCallingConfig struct {
+			Mode string `json:"mode"`
+		} `json:"functionCallingConfig"`
+	}
 	gConfig struct {
-		MaxOutputTokens int `json:"maxOutputTokens,omitempty"`
+		MaxOutputTokens    int             `json:"maxOutputTokens,omitempty"`
+		Thinking           *gThinking      `json:"thinkingConfig,omitempty"`
+		ResponseMimeType   string          `json:"responseMimeType,omitempty"`
+		ResponseJSONSchema json.RawMessage `json:"responseJsonSchema,omitempty"`
+	}
+	gThinking struct {
+		Level           string `json:"thinkingLevel,omitempty"`
+		IncludeThoughts bool   `json:"includeThoughts,omitempty"`
 	}
 	gRequest struct {
 		SystemInstruction *gContent  `json:"systemInstruction,omitempty"`
 		Contents          []gContent `json:"contents"`
 		Tools             []gTools   `json:"tools,omitempty"`
+		ToolConfig        *gToolConf `json:"toolConfig,omitempty"`
 		GenerationConfig  *gConfig   `json:"generationConfig,omitempty"`
 	}
 )
@@ -95,8 +114,18 @@ func (g *Gemini) body(req Request) ([]byte, error) {
 	if req.System != "" {
 		out.SystemInstruction = &gContent{Parts: []any{gPart{Text: req.System}}}
 	}
-	if req.MaxTokens > 0 {
+	if req.MaxTokens > 0 || g.Effort != "" || g.ShowReasoning {
 		out.GenerationConfig = &gConfig{MaxOutputTokens: req.MaxTokens}
+		if g.Effort != "" || g.ShowReasoning {
+			out.GenerationConfig.Thinking = &gThinking{Level: g.Effort, IncludeThoughts: g.ShowReasoning}
+		}
+	}
+	if req.Answer && g.Answer != nil && !req.Plain {
+		if out.GenerationConfig == nil {
+			out.GenerationConfig = &gConfig{}
+		}
+		out.GenerationConfig.ResponseMimeType = "application/json"
+		out.GenerationConfig.ResponseJSONSchema = g.Answer.Schema
 	}
 	if len(req.Tools) > 0 {
 		var decls []gDecl
@@ -108,6 +137,10 @@ func (g *Gemini) body(req Request) ([]byte, error) {
 			decls = append(decls, gDecl{Name: t.Name, Description: t.Description, ParametersJSONSchema: schema})
 		}
 		out.Tools = []gTools{{FunctionDeclarations: decls}}
+		if req.NoCalls {
+			out.ToolConfig = &gToolConf{}
+			out.ToolConfig.FunctionCallingConfig.Mode = "NONE"
+		}
 	}
 	// ownID says, for each call the conversation holds, whether its id is
 	// the server's, so its result is sent with the id or without.
@@ -210,11 +243,7 @@ func (g *Gemini) Stream(ctx context.Context, req Request, onDelta func(Delta)) (
 	if res.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 		e := geminiFailure(res.StatusCode, raw)
-		if s := res.Header.Get("Retry-After"); s != "" {
-			if secs, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && secs >= 0 {
-				e.RetryAfter = time.Duration(secs) * time.Second
-			}
-		}
+		e.RetryAfter = retryAfter(res.Header)
 		return nil, e
 	}
 	return g.read(ctx, res.Body, onDelta)
@@ -279,8 +308,16 @@ type gChunk struct {
 		Content struct {
 			Parts []json.RawMessage `json:"parts"`
 		} `json:"content"`
-		FinishReason string `json:"finishReason"`
+		FinishReason  string          `json:"finishReason"`
+		SafetyRatings []gSafetyRating `json:"safetyRatings"`
 	} `json:"candidates"`
+	// PromptFeedback is set when the server refused the request for what
+	// it holds, and then there is no candidate.
+	PromptFeedback *struct {
+		BlockReason        string          `json:"blockReason"`
+		BlockReasonMessage string          `json:"blockReasonMessage"`
+		SafetyRatings      []gSafetyRating `json:"safetyRatings"`
+	} `json:"promptFeedback"`
 	UsageMetadata *struct {
 		Prompt     int64 `json:"promptTokenCount"`
 		Cached     int64 `json:"cachedContentTokenCount"`
@@ -291,11 +328,45 @@ type gChunk struct {
 	Error        json.RawMessage `json:"error"`
 }
 
+// gSafetyRating is how the server rated a request or a reply in one harm
+// category, and whether that rating is what blocked it.
+type gSafetyRating struct {
+	Category string `json:"category"`
+	Blocked  bool   `json:"blocked"`
+}
+
+// geminiCategory is the area of its policy the server named for a request
+// or a reply it withheld: the harm category of the rating that blocked it,
+// or else the reason itself where that names one (PROHIBITED_CONTENT,
+// SPII, RECITATION and the like); SAFETY with no blocking rating, and
+// OTHER, name none.
+func geminiCategory(reason string, ratings []gSafetyRating) string {
+	for _, r := range ratings {
+		if r.Blocked && r.Category != "" {
+			return strings.ToLower(strings.TrimPrefix(r.Category, "HARM_CATEGORY_"))
+		}
+	}
+	switch reason {
+	case "", "SAFETY", "OTHER", "BLOCK_REASON_UNSPECIFIED":
+		return ""
+	}
+	return strings.ToLower(reason)
+}
+
+// geminiWithheld is the set of finish reasons with which the server
+// withholds a reply, or the rest of one, for what it holds.
+var geminiWithheld = map[string]bool{
+	"SAFETY": true, "RECITATION": true, "BLOCKLIST": true, "PROHIBITED_CONTENT": true, "SPII": true,
+	"IMAGE_SAFETY": true, "IMAGE_PROHIBITED_CONTENT": true, "IMAGE_RECITATION": true,
+}
+
 func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Response, error) {
 	var (
-		resp   = &Response{}
-		finish string
-		calls  int
+		resp    = &Response{}
+		finish  string
+		blocked string
+		calls   int
+		ratings []gSafetyRating
 	)
 	// Text and thoughts stream as many parts; each run of one kind becomes
 	// one part of the reply. A signed part is kept as it came.
@@ -334,6 +405,10 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 			// cached member says nothing was read from the cache.
 			resp.Usage = Usage{Input: u.Prompt - u.Cached, CacheRead: u.Cached, Output: u.Candidates + u.Thoughts, CacheReported: true}
 		}
+		if f := ch.PromptFeedback; f != nil && f.BlockReason != "" {
+			blocked, resp.Refusal = f.BlockReason, strings.TrimSpace(f.BlockReasonMessage)
+			ratings = append(ratings, f.SafetyRatings...)
+		}
 		for _, cand := range ch.Candidates {
 			for _, raw := range cand.Content.Parts {
 				var p gPart
@@ -368,12 +443,17 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 			if cand.FinishReason != "" {
 				finish = cand.FinishReason
 			}
+			ratings = append(ratings, cand.SafetyRatings...)
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return nil, transportError(ctx, err)
 	}
 	switch {
+	case finish == "" && blocked != "":
+		// The server refused the request and wrote no reply.
+		resp.Finish, resp.Stop = FinishRefusal, blocked
+		resp.Category = geminiCategory(blocked, ratings)
 	case finish == "":
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -385,16 +465,11 @@ func (g *Gemini) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*R
 		resp.Finish = FinishToolCalls
 	case finish == "STOP":
 		resp.Finish = FinishStop
+	case geminiWithheld[finish]:
+		resp.Finish, resp.Stop = FinishRefusal, finish
+		resp.Category = geminiCategory(finish, ratings)
 	default:
-		resp.Finish = FinishOther
+		resp.Finish, resp.Stop = FinishOther, finish
 	}
 	return resp, nil
-}
-
-// newCallID is an id for a call the server gave none. Results are matched
-// to calls by id across the whole conversation, so it must not repeat.
-func newCallID() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return "call_" + hex.EncodeToString(b[:])
 }

@@ -23,6 +23,11 @@ const (
 	KindUserTurn Kind = "user_turn"
 	// KindAssistantText is a streamed chunk of assistant text.
 	KindAssistantText Kind = "assistant_text"
+	// KindAssistantTextWithdrawn takes back streamed chunks of assistant
+	// text: the model request they came from failed part way and is sent
+	// again, so they are part of no reply. Text is what those chunks held,
+	// joined: the end of what has been streamed so far.
+	KindAssistantTextWithdrawn Kind = "assistant_text_withdrawn"
 	// KindAssistantTurn closes a turn: the full assistant text and stop reason.
 	KindAssistantTurn Kind = "assistant_turn"
 	// KindToolCall is one tool call the harness made through the gateway.

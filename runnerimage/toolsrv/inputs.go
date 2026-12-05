@@ -390,7 +390,7 @@ func (s *server) toolSearchInputs(raw json.RawMessage) (string, bool) {
 	if m.total == 0 {
 		return fmt.Sprintf("no input text matches %q", strings.TrimSpace(a.Query)) + tail, false
 	}
-	return searchAnswer(m.hits, m.total, s.spec.Limits.budget().less(tail)) + tail, false
+	return searchAnswer(m.hits, m.total, s.budget().less(tail)) + tail, false
 }
 
 // searchQuery holds a search's query and count to their bounds: the

@@ -4,19 +4,29 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/browser"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
+	"github.com/blaktron/agentry-cli/runnerimage/applink"
+	"github.com/blaktron/agentry-cli/runnerimage/desktoplink"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
+	"github.com/blaktron/agentry-cli/runnerimage/hostlink"
+	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 )
 
 func agentryHarnessInput() Input {
@@ -49,9 +59,16 @@ func TestAgentryHarnessCompilesAConfigurationItsHarnessReads(t *testing.T) {
 		Scrub:            &proto.Scrub{Unchanged: []string{"read_input", "search_inputs"}},
 		Loop:             &proto.Loop{Repeats: 3, CycleRepeats: 3, MaxPeriod: 4, Window: 20, Stale: 12, EscalateAfter: 2, Summaries: 1},
 		LengthRecoveries: 2,
-		ColdClear:        &proto.ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, MinBytes: 4096},
-		Compaction:       &proto.Compaction{Threshold: 0.8, Checkpoint: checkpointText, Notes: spec.ChecklistForHarness},
-		Retry:            &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300},
+		// Past the half hour the longest tool gives itself.
+		CallTimeoutSeconds: 2100,
+		ColdClear:          &proto.ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, MinBytes: 4096},
+		Compaction:         &proto.Compaction{Threshold: 0.8, Checkpoint: agentryHarnessCheckpointText, Notes: spec.ChecklistForHarness},
+		// An overloaded server on a schedule of its own: up to eight
+		// more attempts over two and a half to five and a quarter minutes.
+		Retry: &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300,
+			Capacity: &proto.Schedule{Attempts: 8, BaseSeconds: 5, MaxSeconds: 60}},
+		// The tools server's reads are sent together, eight at most.
+		Calls: &proto.Calls{MaxInFlight: 8, Overlap: toolsrv.Overlapping(), Alone: runnersAlone(), Hinted: true},
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("configuration %+v\nwant          %+v", cfg, want)
@@ -204,7 +221,7 @@ func TestAgentryHarnessRoutersAndCredits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", provider, err)
 		}
-		if cfg.Model.API != proto.APIChat || cfg.Model.BaseURL != want || cfg.Model.Sampling != nil || cfg.Model.MaxOutputTokens != 0 {
+		if cfg.Model.API != proto.APIChat || cfg.Model.BaseURL != want || cfg.Model.Sampling != nil || cfg.Model.MaxOutputTokens != 0 || cfg.Model.CacheControl {
 			t.Errorf("%s: %+v", provider, cfg.Model)
 		}
 		if r.Model != provider+"/some/model" {
@@ -226,6 +243,44 @@ func TestAgentryHarnessRoutersAndCredits(t *testing.T) {
 		}
 		if v.Name == "AGENTRY_MODEL_KEY" && !v.FromInference {
 			t.Errorf("the key is not the run's credits session: %+v", v)
+		}
+	}
+}
+
+// A Claude model reached at OpenRouter's address is sent the cache markers
+// OpenRouter passes through to Anthropic; any other model there, a Claude
+// model behind another router or server, and OpenRouter named at another
+// address are not.
+func TestAgentryHarnessMarksForCachingOnlyAClaudeModelBehindOpenRouter(t *testing.T) {
+	for _, tc := range []struct {
+		model  policy.Model
+		marked bool
+	}{
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "anthropic/claude-sonnet-5.5"}, true},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "~anthropic/claude-sonnet-latest"}, true},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "anthropic/claude-sonnet-5.5", BaseURL: "https://openrouter.ai/api/v1/"}, true},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "anthropic/claude-sonnet-5.5", BaseURL: "https://proxy.example/v1"}, false},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "openai/gpt-6-sol"}, false},
+		{policy.Model{Provider: policy.ProviderOpenRouter, Name: "google/anthropic/x"}, false},
+		{policy.Model{Provider: policy.ProviderVultr, Name: "anthropic/claude-sonnet-5.5"}, false},
+		{policy.Model{Provider: policy.ProviderHuggingFace, Name: "anthropic/claude-sonnet-5.5"}, false},
+		{policy.Model{Provider: "custom", Name: "anthropic/claude-sonnet-5.5", BaseURL: "http://localhost:8080/v1"}, false},
+		{policy.Model{Provider: "custom", Name: "anthropic/claude-sonnet-5.5", BaseURL: "https://openrouter.ai/api/v1"}, true},
+		{policy.Model{Provider: "custom", Name: "qwen/qwen3.6-35b-a3b", BaseURL: "https://openrouter.ai/api/v1"}, false},
+	} {
+		in := agentryHarnessInput()
+		tc.model.APIKeyEnv = "ROUTER_KEY"
+		in.Model = tc.model
+		r, err := (&agentryHarnessAdapter{}).Compile(in)
+		if err != nil {
+			t.Fatalf("%+v: %v", tc.model, err)
+		}
+		cfg, err := proto.DecodeConfig(bytes.NewReader(r.Files["harness.json"]))
+		if err != nil {
+			t.Fatalf("%+v: the harness would refuse what the adapter wrote: %v", tc.model, err)
+		}
+		if cfg.Model.CacheControl != tc.marked {
+			t.Errorf("%+v: cacheControl %v", tc.model, cfg.Model.CacheControl)
 		}
 	}
 }
@@ -365,8 +420,11 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	if ev := one(`{"v":1,"seq":2,"type":"text","text":"Hel"}`); ev.Kind != EventAssistantText || ev.Text != "Hel" || !ev.Delta {
 		t.Errorf("text: %+v", ev)
 	}
-	if ev := one(`{"v":1,"seq":3,"type":"reasoning","text":"private"}`); ev.Kind != EventReasoning || ev.Text != "" {
-		t.Errorf("reasoning carries no text into the run's events: %+v", ev)
+	// Reasoning is never the result, so the event carries none of it. What
+	// the model reasoned stays in the raw line, which the run's event
+	// receipt keeps masked, as the default harness's adapter does too.
+	if ev := one(`{"v":1,"seq":3,"type":"reasoning","text":"private"}`); ev.Kind != EventReasoning || ev.Text != "" || !strings.Contains(string(ev.Raw), `"text":"private"`) {
+		t.Errorf("reasoning: %+v", ev)
 	}
 	if ev := one(`{"v":1,"seq":4,"type":"tool_call","callId":"c1","tool":"fs_read","arguments":{"path":"a"}}`); ev.Kind != EventToolCall || ev.Tool != "fs_read" || ev.Text != "fs_read" || ev.CallID != "c1" {
 		t.Errorf("tool call: %+v", ev)
@@ -416,9 +474,35 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	if ev := one(`{"v":1,"seq":8,"type":"turn_end","reason":"max_steps"}`); ev.Kind != EventError {
 		t.Errorf("the step limit: %+v", ev)
 	}
+	// A reply the server ended for a reason the harness does not know is
+	// the run's failure, in the server's word.
+	if ev := one(`{"v":2,"seq":8,"type":"turn_end","reason":"stop_reason","stopReason":"pause_turn","text":"Half"}`); ev.Kind != EventError || !strings.Contains(ev.Text, `"pause_turn"`) {
+		t.Errorf("an ending the harness does not know: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":8,"type":"turn_end","reason":"stop_reason"}`); ev.Kind != EventError || !strings.Contains(ev.Text, "gave no reason") {
+		t.Errorf("an ending the server gave no reason for: %+v", ev)
+	}
+	// So is a turn in which the model's reply held nothing twice in a row.
+	// It ends the run: nothing in its words is a failure to wait out.
+	ev = one(`{"v":2,"seq":8,"type":"turn_end","reason":"empty"}`)
+	if _, passing := TransientModelFailure(ev.Text); ev.Kind != EventError || !strings.Contains(ev.Text, "the model returned nothing") || passing || AtCapacity(ev.Text) {
+		t.Errorf("a turn of empty replies: %+v", ev)
+	}
+	// A refused turn's failure is its error event, said once; its end
+	// tells the engine why, in the closed list's word for the category.
+	for line, want := range map[string]string{
+		`{"v":2,"seq":9,"type":"turn_end","reason":"refused"}`:                                   "",
+		`{"v":2,"seq":9,"type":"turn_end","reason":"refused","category":"reasoning_extraction"}`: "reasoning-extraction",
+		`{"v":2,"seq":9,"type":"turn_end","reason":"refused","category":"weapons"}`:              "other",
+	} {
+		if ev := one(line); ev.Kind != EventModelRefused || ev.Text != want {
+			t.Errorf("%s: %+v, want a refusal in %q", line, ev, want)
+		}
+	}
 	for _, line := range []string{
 		`{"v":1,"seq":1,"type":"ready","tools":["fs_read"]}`,
 		`{"v":1,"seq":9,"type":"turn_end","reason":"answered","text":"Hello"}`,
+		// A warning of a later version, which this adapter has no name for.
 		`{"v":1,"seq":9,"type":"warning","code":"something"}`,
 		`{"v":1,"seq":9,"type":"usage"}`,
 		`{"v":2,"seq":9,"type":"a type of a later version"}`,
@@ -427,6 +511,18 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	} {
 		if ev := one(line); ev.Kind != EventOther {
 			t.Errorf("%s: %+v, want other", line, ev)
+		}
+	}
+	// The warning that comes before a turn the server ended, and an empty
+	// reply the model was asked again after, are said and fail nothing:
+	// the turn's end carries the failure, and an empty reply is no empty
+	// answer of the run's.
+	for _, line := range []string{
+		`{"v":2,"seq":9,"type":"warning","code":"stop_reason","stopReason":"pause_turn","text":"The model's server ended a reply"}`,
+		`{"v":2,"seq":9,"type":"warning","code":"empty_reply","count":1,"text":"A reply of the model held no text and no tool call"}`,
+	} {
+		if ev := one(line); ev.Kind == EventError || ev.Kind == EventEmptyAnswer || ev.Kind == EventOther || ev.Text == "" {
+			t.Errorf("%s: %+v", line, ev)
 		}
 	}
 	if evs := a.Events([]byte("  \n")); len(evs) != 0 {
@@ -472,6 +568,33 @@ func TestAgentryHarnessErrorsSayWhatTheEngineActsOn(t *testing.T) {
 			t.Errorf("%s\nis read as a failure to wait out: %q", line, s)
 		}
 	}
+	// A refusal ends the run whatever its words are: nothing in them is
+	// read as a failure to wait out.
+	for _, words := range []string{
+		"the model's provider refused the reply (\"refusal\")",
+		"the model's provider refused the reply: I can't help with a server that is overloaded or with HTTP 503 and rate limits.",
+	} {
+		line, _ := json.Marshal(proto.Event{V: 2, Seq: 1, Type: proto.TypeError, Class: proto.ClassRefusal, Text: words})
+		ev, s := text(string(line))
+		if _, ok := TransientModelFailure(s); ev.Kind != EventError || ok || AtCapacity(s) || !strings.Contains(s, "provider refused") {
+			t.Errorf("a refusal that said %q is read as %q", words, s)
+		}
+	}
+	// The category it named is said in the closed list's word, and only
+	// that: a word outside the list is other.
+	for category, want := range map[string]string{
+		"":                              "the model's provider refused to answer;",
+		"cyber":                         "the model's provider refused to answer (category cyber);",
+		"frontier_llm":                  "the model's provider refused to answer (category frontier-llm);",
+		"dangerous_content":             "the model's provider refused to answer (category dangerous-content);",
+		"overloaded; try again in 60 s": "the model's provider refused to answer (category other);",
+	} {
+		line, _ := json.Marshal(proto.Event{V: 2, Seq: 1, Type: proto.TypeError, Class: proto.ClassRefusal, Category: category, Text: "the model's provider refused the reply"})
+		ev, s := text(string(line))
+		if _, ok := TransientModelFailure(s); ev.Kind != EventError || ok || AtCapacity(s) || !strings.HasPrefix(s, want) {
+			t.Errorf("a refusal in category %q is read as %q", category, s)
+		}
+	}
 	ev, s = text(`{"v":1,"seq":1,"type":"error","class":"credits","status":400,"text":"Your credit balance is too low to access the Anthropic API."}`)
 	if ev.Kind != EventOutOfCredits || !strings.Contains(s, "credit balance is too low") {
 		t.Errorf("no credits: %+v", ev)
@@ -510,9 +633,25 @@ func TestAgentryHarnessLongRunEvents(t *testing.T) {
 	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"retry","class":"capacity","status":529,"count":1,"text":"The model request failed…"}`); ev.Kind != EventModelRetry {
 		t.Errorf("a retry: %+v", ev)
 	}
-	// A summary that could not be made changed nothing the engine counts.
-	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"compaction_failed","reason":"threshold","text":"…"}`); ev.Kind != EventOther {
-		t.Errorf("a failed compaction: %+v", ev)
+	// A summary that could not be made is said with why one was wanted.
+	for _, reason := range []string{"threshold", "overflow", "request", "loop"} {
+		if ev := one(`{"v":2,"seq":5,"type":"warning","code":"compaction_failed","reason":"` + reason + `","text":"The conversation could not be summarised, so it was left as it was."}`); ev.Kind != EventCompactionFailed || ev.Text != reason {
+			t.Errorf("a failed compaction for %s: %+v", reason, ev)
+		}
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"compaction_failed","text":"The conversation could not be summarised."}`); ev.Kind != EventCompactionFailed || ev.Text != "The conversation could not be summarised." {
+		t.Errorf("a failed compaction with no reason: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"command_refused","reason":"prompt","text":"The command \"prompt\" was not taken: a turn is under way."}`); ev.Kind != EventCommandRefused || ev.Text != `The command "prompt" was not taken: a turn is under way.` {
+		t.Errorf("a refused command: %+v", ev)
+	}
+	// A reply with nothing in it is asked for again: no empty answer, which
+	// would tell the engine the run's answer was empty.
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"empty_reply","count":1,"text":"The model's reply held no text and no call, so it was asked again."}`); ev.Kind != EventEmptyReply || !strings.Contains(ev.Text, "asked again") {
+		t.Errorf("an empty reply: %+v", ev)
+	}
+	if ev := one(`{"v":2,"seq":5,"type":"warning","code":"stop_reason","stopReason":"pause_turn","text":"The model's server ended a reply for \"pause_turn\", so the reply was not taken for an answer and the turn ended there."}`); ev.Kind != EventStopReason || !strings.Contains(ev.Text, `"pause_turn"`) {
+		t.Errorf("a reply ended for a reason the harness does not know: %+v", ev)
 	}
 	// The conversation's size after a summary, with no request's tokens.
 	ev := one(`{"v":2,"seq":6,"type":"usage","usage":{"input":0,"cacheRead":0,"cacheWrite":0,"output":0,"contextTokens":812,"contextLimit":32768,"compacted":true,"costUsd":0.04}}`)
@@ -557,8 +696,33 @@ func TestAgentryHarnessFramesTheRunnersCommands(t *testing.T) {
 	if c := read(g.EndingAnswer("Your checklist has open steps:\n- one (pending)")); c.Type != proto.CmdContinue || c.Text != "Your checklist has open steps:\n- one (pending)" {
 		t.Errorf("an answer to go on: %+v", c)
 	}
+	if c := read(g.EndingAnswer("Go on.")); c.NoCalls {
+		t.Errorf("an answer to go on forbids calls: %+v", c)
+	}
+	if c := read(g.WordsAnswer("Correct the output.")); c.Type != proto.CmdContinue || c.Text != "Correct the output." || !c.NoCalls {
+		t.Errorf("an answer to go on in words only: %+v", c)
+	}
 	if c := read(g.EndingAnswer("")); c.Type != proto.CmdAccept || c.Text != "" {
 		t.Errorf("an answer to end: %+v", c)
+	}
+	w, ok := a.(WindsDown)
+	if !ok {
+		t.Fatal("the adapter's harness takes a message mid-turn, and the adapter does not say so")
+	}
+	if c := read(w.SteerCommand("Time is short.")); c.Type != proto.CmdSteer || c.Text != "Time is short." || !c.Runtime {
+		t.Errorf("the notice: %+v", c)
+	}
+	last := w.LastAskCommands("Answer now.")
+	cut := bytes.IndexByte(last, '\n') + 1
+	if c := read(last[:cut]); c.Type != proto.CmdInterrupt {
+		t.Errorf("the stop before the last ask: %+v", c)
+	}
+	if c := read(last[cut:]); c != (proto.Command{Type: proto.CmdPrompt, Text: "Answer now.", NoCalls: true}) {
+		t.Errorf("the last ask: %+v", c)
+	}
+	// The harness's word that the runner stopped its turn.
+	if evs := a.Events([]byte(`{"type":"turn_end","reason":"interrupted","v":2,"seq":9}`)); len(evs) != 1 || evs[0].Kind != EventTurnStopped {
+		t.Errorf("a stopped turn reads as %+v", evs)
 	}
 }
 
@@ -611,20 +775,27 @@ func TestAgentryHarnessLongRunSettings(t *testing.T) {
 // hold, so a refresh of the catalogue changes none of them.
 func TestAgentryHarnessProviderGoldens(t *testing.T) {
 	cases := map[string]policy.Model{
-		"anthropic":   {Provider: policy.ProviderAnthropic, Name: "fixture-model", APIKeyEnv: "FIXTURE_API_KEY"},
-		"openai":      {Provider: policy.ProviderOpenAI, Name: "fixture-model", APIKeyEnv: "FIXTURE_API_KEY"},
-		"google":      {Provider: "google", Name: "fixture-model", APIKeyEnv: "FIXTURE_API_KEY"},
+		"anthropic":   {Provider: policy.ProviderAnthropic, Name: "claude-sonnet-5-5", APIKeyEnv: "FIXTURE_API_KEY"},
+		"openai":      {Provider: policy.ProviderOpenAI, Name: "gpt-6-sol", APIKeyEnv: "FIXTURE_API_KEY"},
+		"google":      {Provider: "google", Name: "gemini-4-carbon", APIKeyEnv: "FIXTURE_API_KEY"},
 		"custom":      {Provider: "custom", Name: "Qwen3.6-35B-A3B", BaseURL: "http://agentry-host.internal:1234/v1", APIKeyEnv: "FIXTURE_API_KEY", ContextWindow: 65536},
 		"openrouter":  {Provider: policy.ProviderOpenRouter, Name: "fixture/model", APIKeyEnv: "OPENROUTER_API_KEY"},
 		"huggingface": {Provider: policy.ProviderHuggingFace, Name: "fixture/model", APIKeyEnv: "HF_TOKEN"},
 		"poe":         {Provider: policy.ProviderPoe, Name: "fixture-model", APIKeyEnv: "POE_API_KEY"},
 		"vultr":       {Provider: policy.ProviderVultr, Name: "fixture-model", APIKeyEnv: "VULTR_INFERENCE_API_KEY"},
 		"agentry":     {Provider: policy.ProviderAgentry, Name: "fixture-model", BaseURL: "https://registry.example/api/v1/x/inference/v1"},
+		// A server of the person's own that the endpoint check found
+		// reads reasoning back from another member, sends one call a
+		// reply, and cuts an answer with no limit short.
+		"custom-checked": {Provider: "custom", Name: "Kimi-K2.6", BaseURL: "http://agentry-host.internal:1234/v1", APIKeyEnv: "FIXTURE_API_KEY", ContextWindow: 65536},
+	}
+	found := map[string]*spec.EndpointSpec{
+		"custom-checked": {ReplayField: "reasoning", OneCallAReply: true, DefaultOutputLimit: 512},
 	}
 	for name, m := range cases {
 		t.Run(name, func(t *testing.T) {
 			in := agentryHarnessInput()
-			in.Model = m
+			in.Model, in.Endpoint = m, found[name]
 			r, err := (&agentryHarnessAdapter{}).Compile(in)
 			if err != nil {
 				t.Fatal(err)
@@ -651,5 +822,211 @@ func TestAgentryHarnessProviderGoldens(t *testing.T) {
 				t.Errorf("%s differs from what the adapter renders (run with -update and read the diff):\n%s", path, got)
 			}
 		})
+	}
+}
+
+// TestAServersFindingsChangeOnlyWhatTheyName holds each finding of the
+// endpoint check to the one setting it moves, and to none on a hosted model.
+func TestAServersFindingsChangeOnlyWhatTheyName(t *testing.T) {
+	own := policy.Model{Provider: "custom", Name: "Kimi-K2.6", BaseURL: "http://agentry-host.internal:1234/v1", APIKeyEnv: "FIXTURE_API_KEY", ContextWindow: 65536}
+	compile := func(m policy.Model, found *spec.EndpointSpec) proto.Model {
+		t.Helper()
+		in := agentryHarnessInput()
+		in.Model, in.Endpoint = m, found
+		r, err := (&agentryHarnessAdapter{}).Compile(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := proto.DecodeConfig(bytes.NewReader(r.Files["harness.json"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Model
+	}
+	bare := compile(own, nil)
+	if bare.ReasoningField != "" || bare.MaxOutputTokens != 0 || len(bare.ExtraBody) != 0 || !bare.ReplayReasoning {
+		t.Fatalf("with nothing found: %+v", bare)
+	}
+	if got := compile(own, &spec.EndpointSpec{ReplayField: "thinking"}); got.ReasoningField != "thinking" || got.MaxOutputTokens != 0 || len(got.ExtraBody) != 0 {
+		t.Errorf("a member read back: %+v", got)
+	}
+	if got := compile(own, &spec.EndpointSpec{ReplayField: "reasoning_content"}); got.ReasoningField != "" {
+		t.Errorf("the usual member is named: %+v", got)
+	}
+	noReplay := own
+	noReplay.Name = "gpt-oss-120b"
+	if got := compile(noReplay, &spec.EndpointSpec{ReplayField: "thinking"}); got.ReasoningField != "" {
+		t.Errorf("a member named for a model whose reasoning is not sent back: %+v", got)
+	}
+	if got := compile(own, &spec.EndpointSpec{OneCallAReply: true}); !jsonEqual(got.ExtraBody, `{"parallel_tool_calls":false}`) {
+		t.Errorf("one call a reply: %s", got.ExtraBody)
+	}
+	if got := compile(own, &spec.EndpointSpec{DefaultOutputLimit: 512}); got.MaxOutputTokens != 16384 {
+		t.Errorf("a short default limit: %d", got.MaxOutputTokens)
+	}
+	if got := compile(own, &spec.EndpointSpec{DefaultOutputLimit: 20000}); got.MaxOutputTokens != 0 {
+		t.Errorf("a default limit past the usual cap: %d", got.MaxOutputTokens)
+	}
+	set := own
+	set.MaxOutputTokens = 2000
+	if got := compile(set, &spec.EndpointSpec{DefaultOutputLimit: 512}); got.MaxOutputTokens != 2000 {
+		t.Errorf("the person's own limit: %d", got.MaxOutputTokens)
+	}
+	hosted := policy.Model{Provider: policy.ProviderOpenRouter, Name: "fixture/model", APIKeyEnv: "OPENROUTER_API_KEY"}
+	if got, want := compile(hosted, &spec.EndpointSpec{ReplayField: "thinking", OneCallAReply: true, DefaultOutputLimit: 512}), compile(hosted, nil); !reflect.DeepEqual(got, want) {
+		t.Errorf("a hosted model follows findings: %+v", got)
+	}
+}
+
+func jsonEqual(got json.RawMessage, want string) bool {
+	var a, b any
+	return json.Unmarshal(got, &a) == nil && json.Unmarshal([]byte(want), &b) == nil && reflect.DeepEqual(a, b)
+}
+
+// The harness's limit for one tool call is past the longest limit a tool of
+// the runner's own sets for itself, with room to spare, so no such tool is
+// cut short by it.
+func TestTheHarnesssCallLimitIsPastEveryToolsOwn(t *testing.T) {
+	limit := agentryHarnessCallTimeout * time.Second
+	for name, own := range map[string]time.Duration{
+		"a call the application answers": applink.CallTimeout,
+		"a call the desktop answers":     desktoplink.CallTimeout,
+		"a command on a target host":     hostlink.MaxRunTimeout * time.Second,
+	} {
+		if limit < own+time.Minute {
+			t.Errorf("%s may take %s, and the harness waits %s for a call", name, own, limit)
+		}
+	}
+}
+
+// Every warning the harness's protocol names reaches the engine as an event
+// of its own kind, with words: a code added to the protocol and not to the
+// adapter fails here, instead of passing unread as an event of no kind.
+func TestEveryWarningOfTheHarnessIsAnEventOfItsOwn(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "..", "runnerimage", "harness", "proto", "proto.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := map[string]string{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "Warn") || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Errorf("proto.%s is not a string written out, so this test cannot read it", name.Name)
+					continue
+				}
+				codes[name.Name], _ = strconv.Unquote(lit.Value)
+			}
+		}
+	}
+	if len(codes) < 9 {
+		t.Fatalf("the protocol's warning codes were not found: %v", codes)
+	}
+	a := &agentryHarnessAdapter{}
+	kinds := map[EventKind]string{}
+	for name, code := range codes {
+		line, _ := json.Marshal(proto.Event{V: proto.Version, Seq: 1, Type: proto.TypeWarning, Code: code, Reason: "threshold", Text: "What the harness says of it."})
+		evs := a.Events(line)
+		if len(evs) != 1 || evs[0].Kind == EventOther || evs[0].Text == "" {
+			t.Errorf("proto.%s (%q) reaches the engine as %+v", name, code, evs)
+			continue
+		}
+		if other, seen := kinds[evs[0].Kind]; seen {
+			t.Errorf("proto.%s and proto.%s are both %s", name, other, evs[0].Kind)
+		}
+		kinds[evs[0].Kind] = name
+	}
+}
+
+// The runner's own tools that run alone stay alone whatever the gateway's
+// list marks them: every tools server tool not classed to overlap, and
+// every tool of the browser, the host link, the app link and the desktop
+// computer. A declared server's
+// marked tools may overlap.
+func TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked(t *testing.T) {
+	r, err := (&agentryHarnessAdapter{}).Compile(agentryHarnessInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := proto.DecodeConfig(bytes.NewReader(r.Files["harness.json"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Calls == nil || !cfg.Calls.Hinted {
+		t.Fatalf("the calls block does not read the gateway's marks: %+v", cfg.Calls)
+	}
+	alone := map[string]bool{}
+	for _, name := range cfg.Calls.Alone {
+		alone[name] = true
+	}
+	for _, name := range slices.Concat(toolsrv.Alone(), browser.Tools(false), hostlink.Tools,
+		applink.Tools(applink.Compose(applink.Parts()...)), desktoplink.ComputerToolNames()) {
+		if !alone[name] && !slices.Contains(cfg.Calls.Overlap, name) {
+			t.Errorf("%s is not kept alone", name)
+		}
+	}
+	for _, name := range cfg.Calls.Overlap {
+		if alone[name] {
+			t.Errorf("%s is both overlapping and alone", name)
+		}
+	}
+}
+
+// Replies that stop carrying reasoning are a streak only for a model on a
+// server of the person's own whose family reasons.
+func TestOnlyAModelThatReasonsIsWatchedForReasoningThatStops(t *testing.T) {
+	unreasoned := func(m policy.Model) int {
+		t.Helper()
+		in := agentryHarnessInput()
+		in.Model = m
+		r, err := (&agentryHarnessAdapter{}).Compile(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := proto.DecodeConfig(bytes.NewReader(r.Files["harness.json"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Loop.Unreasoned
+	}
+	own := func(name string) policy.Model {
+		return policy.Model{Provider: "custom", Name: name, BaseURL: "http://agentry-host.internal:1234/v1", ContextWindow: 65536}
+	}
+	for _, name := range []string{"Qwen3.6-35B-A3B", "Qwen3.5-27B", "NVIDIA-Nemotron-3-Nano-30B-A3B", "Kimi-K2.6", "deepseek-v4.1"} {
+		if got := unreasoned(own(name)); got != agentryHarnessOwnUnreasoned {
+			t.Errorf("%s, which reasons: %d", name, got)
+		}
+	}
+	for _, m := range []policy.Model{
+		own("gemma-4-31b-it"), own("Qwen3-Coder-Next"), own("llama-4-scout"),
+		{Provider: policy.ProviderAnthropic, Name: "claude-sonnet-5-5", APIKeyEnv: "K"},
+		{Provider: policy.ProviderOpenRouter, Name: "qwen/qwen3.6-35b-a3b", APIKeyEnv: "K"},
+	} {
+		if got := unreasoned(m); got != 0 {
+			t.Errorf("%s on %s, which does not reason or is hosted: %d", m.Name, m.Provider, got)
+		}
+	}
+}
+
+// The Agentry harness puts the task and the checklist back after a summary
+// from its own record, so its summary asks only for the rest, in fewer words
+// than Docker Agent's.
+func TestTheAgentryHarnessesCheckpointAsksForLessThanDockerAgents(t *testing.T) {
+	if len(agentryHarnessCheckpointText) > len(checkpointText) {
+		t.Errorf("the checkpoint takes %d bytes, more than Docker Agent's %d", len(agentryHarnessCheckpointText), len(checkpointText))
+	}
+	for _, kept := range []string{"the task", "checklist"} {
+		if strings.Contains(agentryHarnessCheckpointText, kept) {
+			t.Errorf("the checkpoint asks for %s, which the harness puts back itself", kept)
+		}
 	}
 }

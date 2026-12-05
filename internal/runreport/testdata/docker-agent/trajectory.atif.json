@@ -1,0 +1,138 @@
+{
+  "schema_version": "ATIF-v1.8",
+  "session_id": "c4e94f39f66f4fb4",
+  "agent": {
+    "name": "docker-agent",
+    "version": "docker-agent:test",
+    "model_name": "anthropic/claude-sonnet-5-5"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "timestamp": "2026-10-30T21:26:27.000000Z",
+      "source": "user",
+      "message": "please make the report\n"
+    },
+    {
+      "step_id": 2,
+      "source": "agent",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_0126y73dxwycwY6AWh3p9xoF",
+          "function_name": "fs_read",
+          "arguments": {},
+          "extra": {
+            "arguments_recorded": false
+          }
+        },
+        {
+          "tool_call_id": "toolu_012otguMEm9bvnEiQwNFTv2U",
+          "function_name": "fs_list",
+          "arguments": {},
+          "extra": {
+            "arguments_recorded": false
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_0126y73dxwycwY6AWh3p9xoF",
+            "content": "hello from the workspace\n"
+          },
+          {
+            "source_call_id": "toolu_012otguMEm9bvnEiQwNFTv2U",
+            "content": "SKILL.md\t372\nagent.yaml\t409\nnotes.txt\t25"
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 9632,
+        "completion_tokens": 76,
+        "cost_usd": 0.024838
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 3,
+      "source": "agent",
+      "message": "",
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_01632k2CFNRDfTCa9drbiKVM",
+          "function_name": "write_report",
+          "arguments": {},
+          "extra": {
+            "arguments_recorded": false
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "toolu_01632k2CFNRDfTCa9drbiKVM",
+            "content": "report written: reports/hello.md (71 bytes); marked as a deliverable: Hello report"
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 9799,
+        "completion_tokens": 155,
+        "cost_usd": 0.002939
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 4,
+      "source": "system",
+      "message": "Loop nudge 1: 5 consecutive identical calls to shell; the agent was told to reach its goal another way.",
+      "extra": {
+        "notice": "loop_nudge"
+      }
+    },
+    {
+      "step_id": 5,
+      "source": "agent",
+      "message": "hello from the workspace",
+      "metrics": {
+        "prompt_tokens": 9989,
+        "completion_tokens": 9,
+        "cost_usd": 0.001549
+      },
+      "llm_call_count": 1
+    }
+  ],
+  "notes": "Not in the run's record, so not in this trajectory: the tools' definitions (a run's record names the tools a reply called, not how each was described to the model); the calls' arguments (this run was made by the harness docker-agent, and what agentry reads of its events holds no arguments; each call's arguments are written as {}); the model's reasoning (this run was made by the harness docker-agent, and what agentry reads of its events holds no reasoning); when each request was sent (the run's events give no time for a request).",
+  "final_metrics": {
+    "total_prompt_tokens": 29420,
+    "total_completion_tokens": 240,
+    "total_cost_usd": 0.029326,
+    "total_steps": 5
+  },
+  "extra": {
+    "agentry_run": {
+      "mode": "autonomous",
+      "not_in_record": [
+        {
+          "what": "the tools' definitions",
+          "why": "a run's record names the tools a reply called, not how each was described to the model"
+        },
+        {
+          "what": "the calls' arguments",
+          "why": "this run was made by the harness docker-agent, and what agentry reads of its events holds no arguments; each call's arguments are written as {}"
+        },
+        {
+          "what": "the model's reasoning",
+          "why": "this run was made by the harness docker-agent, and what agentry reads of its events holds no reasoning"
+        },
+        {
+          "what": "when each request was sent",
+          "why": "the run's events give no time for a request"
+        }
+      ],
+      "outcome": "ok",
+      "quickagent": "example/hello-report@1.0.0"
+    }
+  }
+}

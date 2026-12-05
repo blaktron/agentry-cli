@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/endpointcheck"
 	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/pkg/runner/inference"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelcheck"
@@ -53,6 +54,11 @@ func modelCheckers(cmd *cobra.Command, home string, pol *policy.Policy, policyPa
 		},
 		ListModels:         listModelsToCheck,
 		ProbeContextWindow: probeContextWindow,
+		Endpoint: func(ctx context.Context, m policy.Model, key string) (endpointcheck.Findings, error) {
+			// agentry models check asks the server again, as after a change
+			// to its settings; a save uses what is kept for it.
+			return endpointFindings(ctx, narration(cmd), m, key, cmd.Name() == "check")
+		},
 		ChatGPTModels: func(context.Context) ([]string, error) {
 			_, models, err := chatgptModels(cmd, home)
 			return models, err
@@ -129,6 +135,13 @@ func checkSavedModel(cmd *cobra.Command, pol *policy.Policy, policyPath string, 
 	case view.OwnEndpoint() && sm.ContextWindow == 0:
 		_, _ = fmt.Fprintln(errOut, "warning: "+setup.UnknownWindowSentence(sm.Model))
 	}
+	switch {
+	case res.Endpoint != nil:
+		_, _ = fmt.Fprintln(errOut, "endpoint check:")
+		sayEndpointFindings(errOut, *res.Endpoint, view)
+	case res.EndpointError != "":
+		_, _ = fmt.Fprintln(errOut, "endpoint check: could not ask the server: "+res.EndpointError)
+	}
 	return res, nil
 }
 
@@ -142,6 +155,10 @@ type savedModelOut struct {
 	Default       bool   `json:"default,omitempty"`
 	// Resolved is the id a Claude alias resolved to at the check.
 	Resolved string `json:"resolved,omitempty"`
+	// Endpoint is what the endpoint check last found a server of the
+	// person's own does for the model, and Warnings what a run says of it.
+	Endpoint *endpointcheck.Findings `json:"endpoint,omitempty"`
+	Warnings []string                `json:"endpointWarnings,omitempty"`
 }
 
 func modelOut(sm policy.SavedModel, def string) savedModelOut {
@@ -172,8 +189,11 @@ func newModelsCmd() *cobra.Command {
 			"This computer keeps up to 10. The first one saved is the default, which a run uses unless it\n" +
 			"names another. Every save is checked first: the provider's own model list must offer the id\n" +
 			"(a Claude subscription is sent one short message instead, which counts toward its usage), and\n" +
-			"a provider that cannot be reached refuses the save with the reason. A model a schedule names\n" +
-			"is not removed until the schedule is moved to another (--move-to).",
+			"a provider that cannot be reached refuses the save with the reason. A model on a server of your\n" +
+			"own is also asked, with a few small requests, what the server does with tool calls, reasoning and\n" +
+			"output limits; list and check show it, and a run on the Agentry harness follows it and warns of\n" +
+			"a setting to look at. A model a schedule names is not removed until the schedule is moved to\n" +
+			"another (--move-to).",
 	}
 	cmd.AddCommand(newModelsListCmd(), newModelsAddCmd(), newModelsEditCmd(), newModelsRemoveCmd(), newModelsDefaultCmd(), newModelsCheckCmd())
 	return cmd
@@ -194,12 +214,19 @@ func newModelsListCmd() *cobra.Command {
 			if flags.jsonOut {
 				rows := make([]savedModelOut, 0, len(models))
 				for _, sm := range models {
-					rows = append(rows, modelOut(sm, def))
+					out := modelOut(sm, def)
+					if view, f, ok := keptFindings(pol, sm); ok {
+						out.Endpoint, out.Warnings = &f, endpointWarnings(f, view)
+					}
+					rows = append(rows, out)
 				}
 				return emitJSON(cmd.OutOrStdout(), map[string]any{"default": def, "max": policy.MaxSavedModels, "models": rows})
 			}
 			for _, sm := range models {
 				sayModel(cmd.OutOrStdout(), sm, def, "")
+				if view, f, ok := keptFindings(pol, sm); ok {
+					sayEndpointFindings(cmd.OutOrStdout(), f, view)
+				}
 			}
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%d of %d saved models\n", len(models), policy.MaxSavedModels)
 			return nil
@@ -386,10 +413,22 @@ func newModelsCheckCmd() *cobra.Command {
 			if flags.jsonOut {
 				out := modelOut(sm, pol.DefaultModel().ID)
 				out.Resolved = res.Resolved
-				return emitJSON(cmd.OutOrStdout(), map[string]any{"model": out, "ok": true, "contextWindow": res.ContextWindow, "warning": res.Warning})
+				if res.Endpoint != nil {
+					view, _ := pol.ModelView(sm)
+					out.Endpoint, out.Warnings = res.Endpoint, endpointWarnings(*res.Endpoint, view)
+				}
+				body := map[string]any{"model": out, "ok": true, "contextWindow": res.ContextWindow, "warning": res.Warning}
+				if res.EndpointError != "" {
+					body["endpointError"] = res.EndpointError
+				}
+				return emitJSON(cmd.OutOrStdout(), body)
 			}
 			_, _ = fmt.Fprint(cmd.OutOrStdout(), "ok: ")
 			sayModel(cmd.OutOrStdout(), sm, pol.DefaultModel().ID, res.Resolved)
+			if res.Endpoint != nil {
+				view, _ := pol.ModelView(sm)
+				sayEndpointFindings(cmd.OutOrStdout(), *res.Endpoint, view)
+			}
 			return nil
 		},
 	}

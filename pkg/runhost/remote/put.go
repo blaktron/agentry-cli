@@ -79,7 +79,7 @@ func Prepare(pol *policy.Policy, ref string, renewedHere func(vendor string) boo
 	}
 	providers, _, _ := pol.SavedModels()
 	pr := providers[sm.Provider]
-	doc := PutModel{ID: sm.ID, Name: sm.Name, ProviderID: sm.Provider, Model: sm.Model, ContextWindow: sm.ContextWindow,
+	doc := PutModel{ID: sm.ID, Name: sm.Name, ProviderID: sm.Provider, Model: sm.Model, ContextWindow: sm.ContextWindow, Effort: sm.Effort,
 		Provider: ModelProvider{Name: pr.Name, APIKeyEnv: m.APIKeyEnv, APIKeyKind: m.APIKeyKind, BaseURL: m.BaseURL, ProxyAllow: m.ProxyAllow}}
 	if doc.Provider.ProxyAllow == nil {
 		doc.Provider.ProxyAllow = []string{}

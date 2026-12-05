@@ -131,6 +131,10 @@ func agentryHarnessContainer(t *testing.T, model *scriptedmodel.Server, g *scrip
 		cfg["model"].(map[string]any)["baseUrl"] = model.URL()
 		cfg["gateway"].(map[string]any)["url"] = g.srv.URL + "/mcp"
 		cfg["sessionDir"] = store
+		if retry, ok := cfg["retry"].(map[string]any); ok {
+			// A request sent again is sent at once.
+			retry["baseSeconds"] = 0
+		}
 		edited, _ := json.Marshal(cfg)
 		path := filepath.Join(t.TempDir(), "harness.json")
 		if err := os.WriteFile(path, edited, 0o600); err != nil {
@@ -684,5 +688,127 @@ func TestTheSessionProtocolSteersATurnOnTheRunnersOwnHarness(t *testing.T) {
 	d.wait()
 	if d.err != nil || d.env == nil || d.env.Usage.UserTurns != 2 {
 		t.Fatalf("env %+v, err %v", d.env, d.err)
+	}
+}
+
+// shown is the assistant text a client of the session shows as it arrives:
+// the chunks joined, less the ones taken back.
+func shown(t *testing.T, evs []session.Event) string {
+	t.Helper()
+	text := ""
+	for _, ev := range evs {
+		switch ev.Kind {
+		case session.KindAssistantText:
+			text += ev.Text
+		case session.KindAssistantTextWithdrawn:
+			kept, ok := strings.CutSuffix(text, ev.Text)
+			if !ok {
+				t.Errorf("the text taken back, %q, is not the end of what was sent, %q", ev.Text, text)
+			}
+			text = kept
+		}
+	}
+	return text
+}
+
+// A reply whose connection closes half way through is asked for again, and
+// the session takes back the chunks it had sent on: a client that shows the
+// text as it arrives shows the reply once, the transcript holds it once,
+// and what is taken back is worded as it was sent, a masked value masked.
+func TestASessionTakesBackWhatABrokenReplyStreamed(t *testing.T) {
+	const before, answer = "Reading the note first.", "The whole answer."
+	// The first half, which is what arrives, holds the value whole.
+	const broken = "The token is sekret-value-1234. " + "That is all the note has to say."
+	model := scriptedmodel.New(t,
+		scriptedmodel.ToolCalls(scriptedmodel.Call{ID: "c1", Name: "fs_read", Arguments: `{"path":"notes.txt"}`}).WithText(before),
+		scriptedmodel.Drop(broken),
+		scriptedmodel.Text(answer),
+	)
+	g := newScriptedGateway(t, "fs_read")
+	g.call = func(context.Context, string) string { return "hello from the workspace" }
+	s, p, _ := startAgentryHarnessSession(t, model, g, "fs_read")
+	get, done := collect(s)
+	ctx := context.Background()
+	if err := s.Send(ctx, "what does the note say?"); err != nil {
+		t.Fatalf("the turn: %v", err)
+	}
+	env, err := s.End(ctx, false)
+	<-done
+	if err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	if n := len(model.Requests()); n != 3 {
+		t.Fatalf("%d requests, want 3: the broken one sent again", n)
+	}
+
+	evs := get()
+	var sent, back []string
+	for _, ev := range evs {
+		switch ev.Kind {
+		case session.KindAssistantText:
+			sent = append(sent, ev.Text)
+		case session.KindAssistantTextWithdrawn:
+			back = append(back, ev.Text)
+		case session.KindAssistantTurn:
+			if ev.Text != answer {
+				t.Errorf("the turn's whole text: %q", ev.Text)
+			}
+		case session.KindError:
+			t.Errorf("an error event: %+v", ev)
+		}
+		if strings.Contains(ev.Text, "sekret-value-1234") || strings.Contains(string(ev.Raw), "sekret-value-1234") {
+			t.Errorf("an event carries the secret: %+v", ev)
+		}
+	}
+	if all := strings.Join(sent, ""); !strings.Contains(all, "The token is ") || !strings.HasSuffix(all, answer) {
+		t.Fatalf("the script did not play out: the chunks sent on read %q", all)
+	}
+	// One event takes back the broken reply's chunks, and none of the
+	// reply before it, which was whole.
+	if len(back) != 1 || !strings.HasPrefix(back[0], "The token is ") || strings.Contains(back[0], before) {
+		t.Errorf("taken back: %q", back)
+	}
+	if got := shown(t, evs); got != before+answer {
+		t.Errorf("a client that shows the text as it arrives shows %q, want %q", got, before+answer)
+	}
+	if string(env.Result) != `"`+answer+`"` {
+		t.Errorf("result: %s", env.Result)
+	}
+	transcript, err := os.ReadFile(filepath.Join(p.OutDir, "receipts", "transcript.md")) //nolint:gosec // the test's own run directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(transcript), "The token is") || strings.Count(string(transcript), answer) != 1 {
+		t.Errorf("the transcript:\n%s", transcript)
+	}
+}
+
+// What the harness says it did, and has no count in the envelope for, is an
+// event of the session's with its words, as its other warnings are: here a
+// reply with nothing in it that the model was asked again after.
+func TestASessionSaysWhatItsHarnessDidInItsOwnWords(t *testing.T) {
+	model := scriptedmodel.New(t, scriptedmodel.Text(""), scriptedmodel.Text("The note says hello."))
+	g := newScriptedGateway(t, "fs_read")
+	s, _, _ := startAgentryHarnessSession(t, model, g, "fs_read")
+	get, done := collect(s)
+	ctx := context.Background()
+	if err := s.Send(ctx, "what does the note say?"); err != nil {
+		t.Fatalf("the turn: %v", err)
+	}
+	if _, err := s.End(ctx, true); err != nil {
+		t.Fatalf("end: %v", err)
+	}
+	<-done
+	var said []string
+	for _, ev := range get() {
+		if ev.Kind == session.KindOther && strings.Contains(ev.Text, "held no text and no tool call") {
+			said = append(said, ev.Text)
+		}
+		if ev.Kind == session.KindError {
+			t.Errorf("an empty reply the model was asked again after is no error: %s", ev.Text)
+		}
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "asked again") {
+		t.Errorf("the session said of the empty reply: %q", said)
 	}
 }

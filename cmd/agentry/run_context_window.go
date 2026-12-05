@@ -30,17 +30,9 @@ func runContextWindow(ctx context.Context, w io.Writer, pol *policy.Policy) stri
 	if m.ContextWindow != 0 || !m.OwnEndpoint() || strings.TrimSpace(m.Name) == "" {
 		return ""
 	}
-	key := strings.TrimSpace(os.Getenv(m.APIKeyEnv))
-	if key == "" && m.APIKeySource == modelkey.SourceKeyring {
-		// A keychain that cannot be read leaves the probe keyless; the run's
-		// own resolution meets the same answer and says so.
-		if v, err := engine.KeyringValue(modelkey.Account(m.KeyProvider())); err == nil {
-			key = strings.TrimSpace(v)
-		}
-	}
 	ctx, cancel := context.WithTimeout(ctx, setup.ContextProbeBudget)
 	defer cancel()
-	found, err := probeContextWindow(ctx, m.BaseURL, m.Name, key)
+	found, err := probeContextWindow(ctx, m.BaseURL, m.Name, runModelKey(m))
 	switch {
 	case err != nil:
 		_, _ = fmt.Fprintf(w, "context window of %s: could not ask the endpoint: %v\n", m.Name, err)
@@ -53,4 +45,19 @@ func runContextWindow(ctx context.Context, w io.Writer, pol *policy.Policy) stri
 	}
 	_, _ = fmt.Fprintf(w, "context window of %s: unknown, the endpoint did not report one; the run goes on with the limits for an unknown window (record it with `agentry setup --context-window`)\n", m.Name)
 	return ""
+}
+
+// runModelKey is the key a run's model is asked with before the run: the
+// variable the policy names, else the keychain entry it names, read through
+// the run's own memoised lookup so the run's resolution later reads the same
+// value without asking again. A keychain that cannot be read leaves it
+// keyless; the run's own resolution meets the same answer and says so.
+func runModelKey(m policy.Model) string {
+	key := strings.TrimSpace(os.Getenv(m.APIKeyEnv))
+	if key == "" && m.APIKeySource == modelkey.SourceKeyring {
+		if v, err := engine.KeyringValue(modelkey.Account(m.KeyProvider())); err == nil {
+			key = strings.TrimSpace(v)
+		}
+	}
+	return key
 }

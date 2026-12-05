@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // q is s as a JSON string.
@@ -65,6 +66,8 @@ func (s Step) playAnthropic(x *exchange) {
 	}
 	stop := "end_turn"
 	switch {
+	case s.stop != "":
+		stop = s.stop
 	case s.filtered:
 		stop = "refusal"
 	case s.cut:
@@ -75,6 +78,23 @@ func (s Step) playAnthropic(x *exchange) {
 	usage := s.anthropicUsage()
 	id := fmt.Sprintf("msg_%d", x.n)
 	signature := fmt.Sprintf("signature-%d", x.n)
+	// A request a model declined names, at its start, the model that
+	// answered when the decline came before anything was written, and the
+	// model asked for otherwise.
+	served, started := x.req.Model, x.req.Model
+	if f := s.fallback; f != nil {
+		if !x.req.Stream {
+			x.unsupported("fallback in a whole message")
+			return
+		}
+		served = s.model
+		if served == "" {
+			served = "claude-opus-4-8"
+		}
+		if f.Partial == "" && f.Reasoning == "" {
+			started = served
+		}
+	}
 
 	if !x.req.Stream && s.kind == kindReply {
 		var blocks []string
@@ -98,8 +118,12 @@ func (s Step) playAnthropic(x *exchange) {
 	}
 
 	x.sse()
+	first := s.usage
+	if f := s.fallback; f != nil && started == x.req.Model {
+		first = f.Declined
+	}
 	x.event("message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":%s}}`,
-		q(id), q(x.req.Model), fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":0}`, s.usage.Input, s.usage.CacheWrite, s.usage.CacheRead)))
+		q(id), q(started), fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":0}`, first.Input, first.CacheWrite, first.CacheRead)))
 	s.garble(x)
 
 	index := 0
@@ -114,6 +138,24 @@ func (s Step) playAnthropic(x *exchange) {
 		index++
 	}
 
+	if f := s.fallback; f != nil {
+		if f.Reasoning != "" {
+			block(`{"type":"thinking","thinking":"","signature":""}`,
+				`{"type":"thinking_delta","thinking":`+q(f.Reasoning)+`}`,
+				`{"type":"signature_delta","signature":`+q("declined-"+signature)+`}`)
+			end()
+		}
+		if f.Partial != "" {
+			block(`{"type":"text","text":""}`, `{"type":"text_delta","text":`+q(f.Partial)+`}`)
+			end()
+		}
+		category := "null"
+		if f.Category != "" {
+			category = q(f.Category)
+		}
+		block(fmt.Sprintf(`{"type":"fallback","from":{"model":%s},"to":{"model":%s},"trigger":{"type":"refusal","category":%s}}`, q(x.req.Model), q(served), category))
+		end()
+	}
 	if s.reasoning != "" {
 		a, b := halves(s.reasoning)
 		block(`{"type":"thinking","thinking":"","signature":""}`,
@@ -139,7 +181,18 @@ func (s Step) playAnthropic(x *exchange) {
 		block(start, `{"type":"input_json_delta","partial_json":`+q(a)+`}`, `{"type":"input_json_delta","partial_json":`+q(b)+`}`)
 		end()
 	}
-	x.event("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%s,"stop_sequence":null},"usage":{"output_tokens":%d}}`, q(stop), s.usage.Output))
+	details, iterations := "", ""
+	if stop == "refusal" {
+		details = `,"stop_details":` + s.stopDetails()
+	}
+	if f := s.fallback; f != nil {
+		count := func(u Usage) string {
+			return fmt.Sprintf(`"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d`, u.Input, u.CacheWrite, u.CacheRead, u.Output)
+		}
+		iterations = fmt.Sprintf(`,"iterations":[{"type":"message","model":%s,%s},{"type":"fallback_message","model":%s,%s}]`,
+			q(x.req.Model), count(f.Declined), q(served), count(s.usage))
+	}
+	x.event("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%s,"stop_sequence":null%s},"usage":{"output_tokens":%d%s}}`, q(stop), details, s.usage.Output, iterations))
 	x.event("message_stop", `{"type":"message_stop"}`)
 }
 
@@ -150,6 +203,8 @@ func (s Step) playAnthropic(x *exchange) {
 func (s Step) playChat(x *exchange) {
 	finish := "stop"
 	switch {
+	case s.stop != "":
+		finish = s.stop
 	case s.filtered:
 		finish = "content_filter"
 	case s.cut:
@@ -167,10 +222,17 @@ func (s Step) playChat(x *exchange) {
 		return `"id":` + q(callID("call", x, i, c)) + `,`
 	}
 
+	if s.callsAsText {
+		s.text += callsText(s.calls)
+		s.calls = nil
+		if finish == "tool_calls" {
+			finish = "stop"
+		}
+	}
 	if !x.req.Stream && s.kind == kindReply {
 		msg := `"role":"assistant","content":` + q(s.text)
 		if s.reasoning != "" {
-			msg += `,"reasoning_content":` + q(s.reasoning)
+			msg += `,` + s.reasoningMember(s.reasoning)
 		}
 		var calls []string
 		for i, c := range s.calls {
@@ -191,11 +253,14 @@ func (s Step) playChat(x *exchange) {
 
 	x.sse()
 	chunk(`{"role":"assistant","content":""}`, "null")
+	if s.held > 0 && !s.keepAlive(x, func(t string) { chunk(`{"content":`+q(t)+`}`, "null") }) {
+		return
+	}
 	s.garble(x)
 	if s.reasoning != "" {
 		a, b := halves(s.reasoning)
-		chunk(`{"reasoning_content":`+q(a)+`}`, "null")
-		chunk(`{"reasoning_content":`+q(b)+`}`, "null")
+		chunk(`{`+s.reasoningMember(a)+`}`, "null")
+		chunk(`{`+s.reasoningMember(b)+`}`, "null")
 	}
 	if s.text != "" {
 		a, b := halves(s.text)
@@ -218,6 +283,32 @@ func (s Step) playChat(x *exchange) {
 		x.event("", fmt.Sprintf(`{"id":%s,"object":"chat.completion.chunk","created":0,"model":%s,"choices":[],"usage":%s}`, q(id), q(x.req.Model), usage))
 	}
 	x.event("", "[DONE]")
+}
+
+// reasoningMember is a Chat Completions message member carrying text as
+// the step's reasoning, in the member the step names.
+func (s Step) reasoningMember(text string) string {
+	switch s.reasoningField {
+	case "", "reasoning_content":
+		return `"reasoning_content":` + q(text)
+	case "reasoning_details":
+		return `"reasoning_details":[{"type":"reasoning.text","text":` + q(text) + `}]`
+	}
+	return q(s.reasoningField) + `:` + q(text)
+}
+
+// callsText is calls written as text, the way a chat template asks a model
+// to write them.
+func callsText(calls []Call) string {
+	var b strings.Builder
+	for _, c := range calls {
+		args := c.Arguments
+		if args == "" {
+			args = "{}"
+		}
+		fmt.Fprintf(&b, "<tool_call>{\"name\":%s,\"arguments\":%s}</tool_call>", q(c.Name), args)
+	}
+	return b.String()
 }
 
 func join(parts []string) string {
@@ -263,6 +354,8 @@ func (s Step) playResponses(x *exchange) {
 	}
 	status, details := "completed", "null"
 	switch {
+	case s.stop != "":
+		status, details = "incomplete", `{"reason":`+q(s.stop)+`}`
 	case s.filtered:
 		status, details = "incomplete", `{"reason":"content_filter"}`
 	case s.cut:
@@ -316,7 +409,7 @@ func (s Step) playResponses(x *exchange) {
 		send("response.output_item.done", fmt.Sprintf(`"output_index":%d,"item":%s`, index, callItem(i, c)))
 		index++
 	}
-	if s.cut || s.filtered {
+	if s.cut || s.filtered || s.stop != "" {
 		send("response.incomplete", `"response":`+response)
 		return
 	}
@@ -349,6 +442,8 @@ func geminiError(status int, message string) string {
 func (s Step) playGemini(x *exchange) {
 	finish := "STOP"
 	switch {
+	case s.stop != "":
+		finish = s.stop
 	case s.filtered:
 		finish = "SAFETY"
 	case s.cut:
@@ -389,6 +484,9 @@ func (s Step) playGemini(x *exchange) {
 		return fmt.Sprintf(`{"candidates":[{"content":%s,"index":0%s}]%s,"modelVersion":%s}`, content, tail, "", q(x.req.Model))
 	}
 	last := fmt.Sprintf(`,"finishReason":%s`, q(finish))
+	if s.filtered {
+		last += s.geminiBlocked()
+	}
 
 	if !x.req.Stream && s.kind == kindReply {
 		x.json(http.StatusOK, fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[%s]},"index":0%s}],"usageMetadata":%s,"modelVersion":%s}`, join(parts), last, usage, q(x.req.Model)))
@@ -398,9 +496,14 @@ func (s Step) playGemini(x *exchange) {
 	x.sse()
 	s.garble(x)
 	if s.broken() {
-		// The first part arrives, and then nothing more of the reply.
-		if len(parts) > 0 {
-			x.event("", chunk(parts[0], ""))
+		// A reply with text breaks off half way through it, after its
+		// reasoning. One with none breaks off after its first part.
+		arrive := min(1, len(parts))
+		if s.text != "" && s.reasoning != "" {
+			arrive = 3
+		}
+		for _, p := range parts[:arrive] {
+			x.event("", chunk(p, ""))
 		}
 		s.breakOff(x)
 		return

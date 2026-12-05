@@ -2,10 +2,24 @@
   "command": {
     "callId": "string, optional",
     "conversation": "string, optional",
+    "noCalls": "bool, optional",
+    "runtime": "bool, optional",
     "text": "string, optional",
     "type": "string"
   },
   "config": {
+    "answerSchema": "json, optional",
+    "callTimeoutSeconds": "int, optional",
+    "calls": {
+      "alone": [
+        "string"
+      ],
+      "hinted": "bool, optional",
+      "maxInFlight": "int",
+      "overlap": [
+        "string"
+      ]
+    },
     "coldClear": {
       "afterSeconds": "int",
       "browserTools": [
@@ -34,23 +48,37 @@
       "repeats": "int",
       "stale": "int, optional",
       "summaries": "int, optional",
+      "unreasoned": "int, optional",
       "window": "int, optional"
     },
     "maxSteps": "int, optional",
     "model": {
       "api": "string",
       "baseUrl": "string, optional",
+      "cacheControl": "bool, optional",
       "contextWindow": "int, optional",
+      "effort": "string, optional",
+      "effortAsked": "string, optional",
       "extraBody": "json, optional",
+      "fallback": "bool, optional",
       "keyEnv": "string, optional",
       "maxOutputTokens": "int, optional",
       "name": "string",
+      "otherPrices": {
+        "*": {
+          "cacheRead": "float64",
+          "cacheWrite": "float64",
+          "input": "float64",
+          "output": "float64"
+        }
+      },
       "prices": {
         "cacheRead": "float64",
         "cacheWrite": "float64",
         "input": "float64",
         "output": "float64"
       },
+      "reasoningField": "string, optional",
       "replayReasoning": "bool, optional",
       "sampling": {
         "minP": "float64, optional",
@@ -59,7 +87,10 @@
         "temperature": "float64, optional",
         "topK": "int64, optional",
         "topP": "float64, optional"
-      }
+      },
+      "showReasoning": "bool, optional",
+      "strictTools": "bool, optional",
+      "systemNotes": "bool, optional"
     },
     "results": {
       "maxBytes": "int"
@@ -67,6 +98,11 @@
     "retry": {
       "attempts": "int",
       "baseSeconds": "int",
+      "capacity": {
+        "attempts": "int",
+        "baseSeconds": "int",
+        "maxSeconds": "int"
+      },
       "idleSeconds": "int, optional",
       "maxSeconds": "int"
     },
@@ -82,6 +118,7 @@
   "event": {
     "arguments": "json, optional",
     "callId": "string, optional",
+    "category": "string, optional",
     "class": "string, optional",
     "code": "string, optional",
     "continued": "bool, optional",
@@ -89,12 +126,16 @@
     "count": "int, optional",
     "durationMs": "int64, optional",
     "failed": "bool, optional",
+    "from": "string, optional",
     "reason": "string, optional",
     "retryAfterSeconds": "int, optional",
     "seq": "int64",
     "status": "int, optional",
+    "stopReason": "string, optional",
+    "streak": "string, optional",
     "summary": "string, optional",
     "text": "string, optional",
+    "to": "string, optional",
     "tool": "string, optional",
     "tools": [
       "string"
@@ -117,7 +158,8 @@
       "request": "string, optional",
       "started": "string, optional"
     },
-    "v": "int"
+    "v": "int",
+    "waitMs": "int, optional"
   },
   "values": {
     "command.type": [
@@ -142,6 +184,7 @@
       "server",
       "gateway",
       "loop",
+      "refusal",
       "harness"
     ],
     "event.code": [
@@ -151,7 +194,11 @@
       "compaction",
       "compaction_failed",
       "retry",
-      "command_refused"
+      "empty_reply",
+      "stop_reason",
+      "command_refused",
+      "effort",
+      "fallback"
     ],
     "event.reason": [
       "answered",
@@ -159,7 +206,10 @@
       "error",
       "max_steps",
       "loop",
-      "interrupted"
+      "interrupted",
+      "refused",
+      "empty",
+      "stop_reason"
     ],
     "event.type": [
       "ready",
@@ -180,6 +230,10 @@
       "chat-completions",
       "openai-responses",
       "gemini"
+    ],
+    "usage.request": [
+      "summary",
+      "declined"
     ],
     "warning.reason.compaction": [
       "threshold",

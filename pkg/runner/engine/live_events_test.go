@@ -9,6 +9,7 @@ import (
 
 	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
+	"github.com/blaktron/agentry-cli/pkg/runner/status"
 )
 
 // toolRunFake is a run whose agent calls a tool, is answered with the run's
@@ -227,5 +228,37 @@ func TestALiveToolResultLeftOutIsMarkedRedacted(t *testing.T) {
 	c.consume(strings.NewReader(`{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"gateway","tool":"read_input","status":"completed","result":{"content":[{"type":"resource","resource":{"uri":"agentry://inputs","mimeType":"text/plain","text":"module example.com/m\n"}}]}}}` + "\n"))
 	if len(got) != 1 || got[0].Kind != adapter.EventToolResult || got[0].Tool != "read_input" || got[0].Text != "" || !got[0].Redacted {
 		t.Fatalf("events = %+v, want one read_input result, no text, redacted", got)
+	}
+}
+
+// A status line built from the events a driver is handed holds nothing
+// the run's masking took out, though the step in progress and the tool's
+// name carry the run's secret.
+func TestAStatusLineFromTheLiveEventsHoldsNoSecret(t *testing.T) {
+	p, f := fixture(t)
+	happyFake(f)
+	const secret = "sekret-value-1234"
+	answer := `Saved. 1 of 2 steps open; in progress: send ` + secret + `\n\n- [x] plan\n- [>] send ` + secret
+	f.Foreground["-agent"].Stdout = strings.Join([]string{
+		`{"type":"tool_call","tool_call":{"id":"call_1","function":{"name":"checklist","arguments":"{}"}}}`,
+		`{"type":"tool_call_response","tool_call_id":"call_1","response":"` + answer + `","result":{"output":"` + answer + `"}}`,
+		`{"type":"tool_call","tool_call":{"id":"call_2","function":{"name":"fs_` + secret + `","arguments":"{}"}}}`,
+		`{"type":"stream_stopped","usage":{"input_tokens":100,"output_tokens":40,"cost":0.05}}`,
+	}, "\n") + "\n"
+	p.SecretOverrides = map[string]string{"TOKEN": secret}
+	tracker := status.New(0)
+	p.OnEvent = tracker.Event
+	if _, err := Run(context.Background(), f, p); err != nil {
+		t.Logf("run: %v", err)
+	}
+	s := tracker.Snapshot()
+	shown := append([]string{s.Line(0)}, s.Failure()...)
+	if s.Checklist == nil || s.LastTool == "" {
+		t.Fatalf("the events reached the status as %+v", s)
+	}
+	for _, line := range shown {
+		if strings.Contains(line, secret) {
+			t.Errorf("the run's secret reached the status: %q", line)
+		}
 	}
 }

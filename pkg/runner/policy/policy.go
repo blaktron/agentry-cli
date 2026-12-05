@@ -864,6 +864,12 @@ type Model struct {
 	// endpoint of the person's own: by default the lesser of the family's
 	// output length and a quarter of the window. 0 = that default.
 	MaxOutputTokens int64 `yaml:"maxOutputTokens,omitempty"`
+	// Effort is how hard a hosted model reasons before it answers, on the
+	// runner's own harness: one of Efforts, from least to most. Empty is
+	// DefaultEffort. A model that takes fewer levels is sent the highest it
+	// takes that is not above this one; a model that takes none is sent
+	// nothing.
+	Effort string `yaml:"effort,omitempty"`
 	// ProxyAllow is the llm-proxy CONNECT allowlist (host:port). This is
 	// the ONLY egress the agent container has; it must cover the
 	// model endpoint and nothing else.
@@ -884,6 +890,12 @@ type Sampling struct {
 	PresencePenalty   *float64 `yaml:"presencePenalty,omitempty"`
 	RepetitionPenalty *float64 `yaml:"repetitionPenalty,omitempty"`
 }
+
+// Efforts are the levels model.effort takes, from least reasoning to most.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// DefaultEffort is the effort of a model block that names none.
+const DefaultEffort = "high"
 
 // MaxOutputTokensLimit bounds model.maxOutputTokens: no answer is longer
 // than a window, and a number past it is a mistake.
@@ -1755,6 +1767,10 @@ model:
   #   model the harness cannot look up (custom endpoints): without it a
   #   long run cannot compact and fails when the endpoint refuses it as
   #   too long; setup fills it from the endpoint where the server says
+  # effort: high   # how hard a hosted model reasons on the runner's own
+  #   harness: low, medium, high (the default), xhigh or max; a model
+  #   that takes fewer levels gets the nearest below, one that takes none
+  #   gets nothing
   # The llm-proxy CONNECT allowlist: the agent container can reach these
   # host:port pairs and nothing else. Keep it to model endpoints.
   proxyAllow:
@@ -1980,6 +1996,9 @@ func checkModelBlock(field string, m Model) error {
 	}
 	if m.MaxOutputTokens < 0 || m.MaxOutputTokens > MaxOutputTokensLimit {
 		return fmt.Errorf("%s.maxOutputTokens %d is outside 0 to %d", field, m.MaxOutputTokens, MaxOutputTokensLimit)
+	}
+	if m.Effort != "" && !slices.Contains(Efforts, m.Effort) {
+		return fmt.Errorf("%s.effort %q is not one of %s (or leave it out, for %s)", field, m.Effort, strings.Join(Efforts, ", "), DefaultEffort)
 	}
 	if m.Provider == ProviderAgentry {
 		if _, err := AgentryRegistry(m); err != nil {

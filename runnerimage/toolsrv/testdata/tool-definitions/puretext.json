@@ -1,0 +1,408 @@
+[
+  {
+    "description": "List the read-only input files provided for this run, one a line: its path, the type of file it is, its size in bytes, whether it could be read (read, or unread with the reason), the size of its text and the views read_input can read it in. A document, PDF or image was turned into text before the run; code, markup and data are as uploaded. Omit path (or pass \".\") for every input, or pass a directory for what is under it; empty when no inputs were provided. A long listing stops at the result limit and says the offset to continue from.",
+    "inputSchema": {
+      "properties": {
+        "offset": {
+          "description": "number of entries to skip, to read on from where a listing that stopped at the result limit says to continue (default 0)",
+          "type": "integer"
+        },
+        "path": {
+          "description": "inputs-relative directory to list; empty or \".\" is the inputs root",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_inputs"
+  },
+  {
+    "description": "Read one of the run's provided input files (read-only), in the view list_inputs marks as its default unless view says which: \"text\" is the text decoded from a document, PDF or image before the run (HTML as Markdown), \"original\" the file as uploaded (a binary file as a page of base64, with its size and type). One page at a time: a partial page ends with its byte count and the offset to continue from.",
+    "inputSchema": {
+      "properties": {
+        "fresh": {
+          "description": "true to serve the page again though this turn read it unchanged (otherwise answered \"unchanged\")",
+          "type": "boolean"
+        },
+        "maxBytes": {
+          "description": "cap on returned bytes; the server limit still applies",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "byte offset to start reading from (default 0)",
+          "type": "integer"
+        },
+        "path": {
+          "description": "inputs-relative slash path of the file",
+          "type": "string"
+        },
+        "paths": {
+          "description": "several paths at once in place of path, at most 10; each read as path is, under its own heading",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "view": {
+          "description": "which view of the file: \"text\" (a document's decoded text, HTML as Markdown) or \"original\" (the file as uploaded, a binary one as base64); default: the view list_inputs marks for that file, which says which views each file has",
+          "enum": [
+            "text",
+            "original"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "read_input"
+  },
+  {
+    "description": "Search the run's input files for a word or phrase, without regard to case, each in its default view (the one list_inputs marks) unless view says which; a document, PDF or image is searched in its text unless view is \"original\". Returns each matching line as path:line: excerpt; read the file with read_input for more. For a regular expression, use grep.",
+    "inputSchema": {
+      "properties": {
+        "maxResults": {
+          "description": "most matching lines to return (default 20, at most 100)",
+          "type": "integer"
+        },
+        "path": {
+          "description": "inputs-relative file or directory to search; empty or \".\" searches every input",
+          "type": "string"
+        },
+        "query": {
+          "description": "the word or phrase to find, matched without regard to case",
+          "type": "string"
+        },
+        "view": {
+          "description": "which view of the file: \"text\" (a document's decoded text, HTML as Markdown) or \"original\" (the file as uploaded, a binary one as base64); default: the view list_inputs marks for that file, which says which views each file has",
+          "enum": [
+            "text",
+            "original"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "search_inputs"
+  },
+  {
+    "description": "List one directory level of this run's scratch folder: directories as \"name/\", files as \"name\u003cTAB\u003esize\". Omit path (or pass \".\") for its root. The folder starts empty. A long listing stops at the result limit and says the offset to continue from.",
+    "inputSchema": {
+      "properties": {
+        "offset": {
+          "description": "number of entries to skip, to read on from where a listing that stopped at the result limit says to continue (default 0)",
+          "type": "integer"
+        },
+        "path": {
+          "description": "scratch-relative directory to list; empty or \".\" is the scratch folder itself",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "scratch_list"
+  },
+  {
+    "description": "Read a file from this run's scratch folder, one page at a time: a partial page ends with its byte count and the offset to continue from. A text file is read as text; a binary file (one fetch saved: an image, a PDF, an archive) as a page of base64 with its size and detected type. view says which: \"text\" or \"original\"; by default the file decides.",
+    "inputSchema": {
+      "properties": {
+        "fresh": {
+          "description": "true to serve the page again though this turn read it unchanged (otherwise answered \"unchanged\")",
+          "type": "boolean"
+        },
+        "maxBytes": {
+          "description": "cap on returned bytes; the server limit still applies",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "byte offset to start reading from (default 0)",
+          "type": "integer"
+        },
+        "path": {
+          "description": "scratch-relative slash path of the file",
+          "type": "string"
+        },
+        "paths": {
+          "description": "several paths at once in place of path, at most 10; each read as path is, under its own heading",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "view": {
+          "description": "\"text\" reads a text file as text; \"original\" reads the file's bytes, a binary file as base64; default: text for a text file, original for a binary one",
+          "enum": [
+            "text",
+            "original"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "scratch_read"
+  },
+  {
+    "description": "Write a file in this run's scratch folder, for notes and working files, creating parent directories; set append to extend a file. The folder is private to the run and deleted when it ends: nothing in it reaches the person, so write the result with write_report.",
+    "inputSchema": {
+      "properties": {
+        "append": {
+          "description": "append to the file instead of replacing it",
+          "type": "boolean"
+        },
+        "content": {
+          "description": "file content (text)",
+          "type": "string"
+        },
+        "path": {
+          "description": "scratch-relative slash path of the file to write",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "type": "object"
+    },
+    "name": "scratch_write"
+  },
+  {
+    "description": "Search the text files in this run's scratch folder for a word or phrase, without regard to case: a file fetch saved, or one you wrote. Returns each matching line as path:line: excerpt; read the file with scratch_read for more. A binary file is not searched. For a regular expression, use grep.",
+    "inputSchema": {
+      "properties": {
+        "maxResults": {
+          "description": "most matching lines to return (default 20, at most 100)",
+          "type": "integer"
+        },
+        "path": {
+          "description": "scratch-relative file or directory to search; empty or \".\" searches the whole folder",
+          "type": "string"
+        },
+        "query": {
+          "description": "the word or phrase to find, matched without regard to case",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "name": "scratch_search"
+  },
+  {
+    "description": "Keep this run's checklist: the steps of your task, in order. Pass steps to replace the whole list; call it without steps to read the list. Each step has text and a status: pending, in_progress, done or dropped. At most one step is in_progress, and a dropped step needs a reason. Every answer shows the list and how many steps are still open. The list is kept in checklist.md, a working note and never a deliverable.",
+    "inputSchema": {
+      "properties": {
+        "steps": {
+          "description": "the whole list, in order, replacing the one kept (at most 100 steps); omit it to read the list",
+          "items": {
+            "properties": {
+              "reason": {
+                "description": "why the step was dropped, one line; only for a dropped step",
+                "type": "string"
+              },
+              "status": {
+                "description": "pending, in_progress (at most one step), done, or dropped (with a reason)",
+                "enum": [
+                  "pending",
+                  "in_progress",
+                  "done",
+                  "dropped"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "description": "the step, one line, something you can check is done",
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "name": "checklist"
+  },
+  {
+    "description": "Search the contents of files with a regular expression (ripgrep), in one area at a time: /inputs (your inputs), /scratch (the scratch folder). output \"files\" (the default) lists the files that match, \"content\" gives each matching line as path:line: text (with context lines as path-line- text), \"count\" the matching lines per file. Paths come back as this run sees them; read a file with the area's own tool: read_input with the path after /inputs/, knowledge_read with the path after /knowledge/\u003cpack\u003e/wiki/ (or doc:\u003cthe path after sources/\u003e), scratch_read or fs_read with the path after /scratch/ or /workspace/. Hidden files and files an ignore file names are searched; .git is not. A long answer pages: pass offset to read on, or narrow path, glob or type.",
+    "inputSchema": {
+      "properties": {
+        "context": {
+          "description": "lines of context before and after each match, at most 5; with no output named, context shows the content",
+          "type": "integer"
+        },
+        "fixedStrings": {
+          "description": "match the pattern as literal text, not a regular expression",
+          "type": "boolean"
+        },
+        "glob": {
+          "description": "search only files whose path matches this glob (\"*.md\", \"wiki/**/*.md\"); a leading ! leaves matching files out",
+          "type": "string"
+        },
+        "ignoreCase": {
+          "description": "match without regard to case",
+          "type": "boolean"
+        },
+        "maxResults": {
+          "description": "most result lines to return (default 100, at most 2000)",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "result line to start from, for the next page (default 0)",
+          "type": "integer"
+        },
+        "output": {
+          "description": "\"files\" (the default) lists the files that match; \"content\" gives each matching line as path:line: text; \"count\" gives the matching lines per file",
+          "enum": [
+            "files",
+            "content",
+            "count"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "description": "where to search, as this run sees it: \"/inputs\", \"/knowledge/\u003cpack\u003e\", \"/scratch\" or \"/workspace\" (when it is granted), or a folder or file beneath one",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "a regular expression (ripgrep's syntax: Rust's regex, no look-around or back-references), in which { } ( ) [ ] . * + ? | ^ $ \\ are syntax and need a backslash to match themselves; with fixedStrings, the literal text, the better way to search for JSON or code as written",
+          "type": "string"
+        },
+        "patterns": {
+          "description": "several patterns at once in place of pattern, at most 10; each searched as pattern is, under its own heading",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": {
+          "description": "search only files of this ripgrep type (\"md\", \"py\", \"go\", \"json\", \"html\")",
+          "type": "string"
+        },
+        "view": {
+          "description": "which view of the file: \"text\" (a document's decoded text, HTML as Markdown) or \"original\" (the file as uploaded, a binary one as base64); default: the view list_inputs marks for that file, which says which views each file has",
+          "enum": [
+            "text",
+            "original"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "grep"
+  },
+  {
+    "description": "List the files whose path matches a glob (ripgrep's globs: * within a folder, ** across folders), in one area at a time: /inputs (your inputs), /scratch (the scratch folder). Paths come back sorted, as this run sees them, to read with the area's own tool. A long listing pages: pass offset to read on.",
+    "inputSchema": {
+      "properties": {
+        "maxResults": {
+          "description": "most paths to return (default 100, at most 2000)",
+          "type": "integer"
+        },
+        "offset": {
+          "description": "path to start from, for the next page (default 0)",
+          "type": "integer"
+        },
+        "path": {
+          "description": "where to list, as this run sees it: \"/inputs\", \"/knowledge/\u003cpack\u003e\", \"/scratch\" or \"/workspace\" (when it is granted), or a folder beneath one",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "the glob a file's path must match, relative to path (\"**/*.md\", \"*.csv\", \"wiki/**/billing*\")",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pattern",
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "glob"
+  },
+  {
+    "description": "Write a report file under the run's output folder (reports/). This is the only file channel that survives the run; set append to extend an existing report. Set deliverable to true, with a title, on the file the person asked this run for: the run's results are listed by the files marked.",
+    "inputSchema": {
+      "properties": {
+        "append": {
+          "description": "append to the report instead of replacing it",
+          "type": "boolean"
+        },
+        "content": {
+          "description": "report content (text)",
+          "type": "string"
+        },
+        "deliverable": {
+          "description": "true when this file is what the person asked this run for, so that it is listed first among the run's results; leave it out for a working note, a draft or data you only used along the way",
+          "type": "boolean"
+        },
+        "path": {
+          "description": "report path relative to the reports/ output folder",
+          "type": "string"
+        },
+        "title": {
+          "description": "a deliverable's short name, one line of plain text of at most 120 characters (default: the file's name); a title alone marks the file as a deliverable",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "type": "object"
+    },
+    "name": "write_report"
+  },
+  {
+    "description": "Turn a Markdown file you wrote into a PDF in reports/, laid out in the person's report design. source is the Markdown: reports/\u003cpath\u003e for one written with write_report, scratch/\u003cpath\u003e for one in the scratch folder. path is the PDF under reports/ (default: the source's name with .pdf). form is the document's shape: report (the default; its first heading, when it opens the file, is drawn as the title, and a long titled report gets a cover page), letter (its first heading is the letterhead and each short line is kept, for addresses and a signature) or memo (its first heading is the title, and To:, From:, Cc:, Date:, Subject: or Re: lines opening the body become the memo's header). Images are drawn when they are local PNG or JPEG files, named relative to the Markdown file or as /scratch/…, /inputs/… or /out/reports/…; any other image, a web address included, is drawn as its alt text. You cannot choose the design: its colours, fonts and layout are the person's. Set deliverable to true, with a title, when the PDF is what the person asked this run for.",
+    "inputSchema": {
+      "properties": {
+        "deliverable": {
+          "description": "true when this file is what the person asked this run for, so that it is listed first among the run's results; leave it out for a working note, a draft or data you only used along the way",
+          "type": "boolean"
+        },
+        "form": {
+          "description": "the document's shape: report (the default), letter or memo",
+          "enum": [
+            "report",
+            "letter",
+            "memo"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "description": "the PDF's path under reports/, ending in .pdf (default: the source's name with .pdf)",
+          "type": "string"
+        },
+        "source": {
+          "description": "the Markdown file: reports/\u003cpath\u003e or scratch/\u003cpath\u003e",
+          "type": "string"
+        },
+        "title": {
+          "description": "a deliverable's short name, one line of plain text of at most 120 characters (default: the file's name); a title alone marks the file as a deliverable",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "name": "export_pdf"
+  }
+]

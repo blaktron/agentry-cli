@@ -161,9 +161,27 @@ type Envelope struct {
 	// after its first tool call, in order, each with its reason and the
 	// message the harness was given: a harness that asks before it ends a
 	// turn was told on its running process, and any other was started again
-	// on its stored conversation. At most two per run, all reasons together.
-	// Absent when there were none.
+	// on its stored conversation. The runner's own harness is asked at most
+	// two times for each reason and four in all, and its answer is sent
+	// back once more when it does not match the output schema; any other
+	// harness at most two times, all reasons together. Absent when there
+	// were none.
 	Restarts []Restart `json:"restarts,omitempty"`
+	// WindDown is how an autonomous run with a time limit was told its
+	// time was running out: whether its harness could be told while it
+	// worked, when it was told a fifth of the time was left, and when its
+	// turn was stopped and it was asked for its answer with no tool call.
+	// A run whose harness cannot be told runs to its limit and is stopped
+	// there. Absent for a run with no time limit and for a session.
+	WindDown *WindDown `json:"windDown,omitempty"`
+}
+
+// WindDown is a run's wind-down as its envelope records it. The times are
+// RFC 3339, absent for what did not happen.
+type WindDown struct {
+	Available bool   `json:"available"`
+	NoticeAt  string `json:"noticeAt,omitempty"`
+	AskedAt   string `json:"askedAt,omitempty"`
 }
 
 // The reasons a harness is started again on its conversation.
@@ -172,6 +190,9 @@ const (
 	RestartEmptyAnswer   = "empty_answer"
 	RestartReasoningOnly = "reasoning_only_answer"
 	RestartLoopDetected  = "loop_detected"
+	// RestartSchemaRepair: the answer did not match the package's output
+	// schema, and was sent back once to be corrected.
+	RestartSchemaRepair = "schema_repair"
 )
 
 // Restart is one time the harness was told to go on with a run it was about

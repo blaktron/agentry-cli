@@ -4,6 +4,8 @@ package llm
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -32,6 +34,11 @@ const (
 	Call Kind = "call"
 	// Result is a tool call's result.
 	Result Kind = "result"
+	// Fallback marks where the server sent the request on to another model
+	// after the one asked declined it. Meta holds the server's own record
+	// of it, which goes back in place; a client whose server did not
+	// write it sends nothing for it.
+	Fallback Kind = "fallback"
 )
 
 // Part is one piece of a message.
@@ -49,6 +56,10 @@ type Part struct {
 
 	// Failed marks a result that is an error.
 	Failed bool `json:"failed,omitempty"`
+	// Runtime marks a text the agent runtime wrote to the model in its own
+	// name, not the person's words. A client whose API takes a system
+	// message inside the conversation may send it as one.
+	Runtime bool `json:"runtime,omitempty"`
 	// Images are the images a result carries.
 	Images []Image `json:"images,omitempty"`
 
@@ -83,6 +94,15 @@ type Request struct {
 	Messages  []Message
 	Tools     []Tool
 	MaxTokens int
+	// NoCalls asks for an answer in words only: the tools stay declared,
+	// so the conversation's earlier calls still read, but none may be made.
+	NoCalls bool
+	// Answer asks for the reply in the shape of the client's Answer, by
+	// the API's structured output, where the client has one.
+	Answer bool
+	// Plain sends the request with neither the answer's shape nor strict
+	// tools, for a server that refused them.
+	Plain bool
 }
 
 // Finish is why a reply ended.
@@ -96,7 +116,11 @@ const (
 	FinishToolCalls Finish = "tool_calls"
 	// FinishLength: the reply stopped at the output limit.
 	FinishLength Finish = "length"
-	// FinishOther: the server ended the reply for a reason of its own.
+	// FinishRefusal: the model declined to answer, or its server's content
+	// filter stopped the reply.
+	FinishRefusal Finish = "refusal"
+	// FinishOther: the server ended the reply for a reason this client
+	// does not know.
 	FinishOther Finish = "other"
 )
 
@@ -119,11 +143,38 @@ type Response struct {
 	// Parts is the reply in order: reasoning, text and calls.
 	Parts  []Part
 	Finish Finish
-	Usage  Usage
+	// Stop is the server's own word for why the reply ended, set when
+	// Finish is FinishRefusal or FinishOther and the server gave one. A
+	// refusal told in words alone has none.
+	Stop string
+	// Refusal is what the server said with a reply it refused, empty when
+	// it said nothing. It is not the reply's text and is in none of its
+	// parts.
+	Refusal string
+	// Category is the area of its policy the server named for a reply it
+	// refused, in its own word in lower case; empty when it named none.
+	Category string
+	// Declined are the attempts at the request that a model declined
+	// before another model answered it in its place, on the server's own
+	// fallback, in order. Usage and Model are those of the attempt that
+	// answered.
+	Declined []Attempt
+	Usage    Usage
 	// Model is the model that answered, as its server named it: the id a
 	// router or an alias resolved to, which need not be the one asked for.
 	// Empty when the server named none.
 	Model string
+}
+
+// Attempt is one model's attempt at a request that it declined.
+type Attempt struct {
+	// Model is the model that declined, as its server named it.
+	Model string
+	// Category is the area of its policy the server named for the
+	// decline, as Response.Category; empty when it named none.
+	Category string
+	// Usage is the attempt's token count, zero when the server gave none.
+	Usage Usage
 }
 
 // Delta is a piece of a reply as it streams: Text or Reasoning.
@@ -174,4 +225,13 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("model request failed (%s, HTTP %d): %s", e.Class, e.Status, e.Message)
 	}
 	return fmt.Sprintf("model request failed (%s): %s", e.Class, e.Message)
+}
+
+// newCallID is an id for a call the server gave none. It goes back to the
+// server with every later request of the conversation, where it has to name
+// this call and no other, so it must not repeat.
+func newCallID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "call_" + hex.EncodeToString(b[:])
 }

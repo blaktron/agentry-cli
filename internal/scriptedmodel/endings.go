@@ -23,6 +23,41 @@ func Refused(words string) Step { return Step{kind: kindRefusal, text: words} }
 // ending for a filter and a refusal, the stop reason refusal.
 func Filtered(text string) Step { return Step{kind: kindReply, text: text, filtered: true} }
 
+// InCategory names the area of its policy the server gives for a refusal
+// or a filtered reply: the Anthropic API's stop_details category, and on
+// the Gemini API a safety rating that blocked it in that harm category
+// (HARM_CATEGORY_…), with the block or finish reason SAFETY. The other
+// APIs name none, and leave it out.
+func (s Step) InCategory(category string) Step { s.category = category; return s }
+
+// Fallback is a model's decline of a request that the server sent on to
+// another model, which answered: what the Anthropic API reports with a
+// fallback block and the count of each attempt.
+type Fallback struct {
+	// Category is the area of its policy the server names for the
+	// decline; empty names none.
+	Category string
+	// Declined is the declined attempt's token count.
+	Declined Usage
+	// Partial and Reasoning are what the declining model wrote before it
+	// declined: text the answering model carries on from, and reasoning
+	// that is the declining model's alone. Both empty, it declined before
+	// it wrote anything.
+	Partial, Reasoning string
+}
+
+// FellBack makes the reply the answer of the model the step names (Model),
+// or claude-opus-4-8, after the model asked declined the request and the
+// server sent it on: a stream on the Anthropic API alone.
+func (s Step) FellBack(f Fallback) Step { s.fallback = &f; return s }
+
+// EndedFor ends a reply for a reason of the server's own, which is sent as
+// the API's word for why a reply ended: the Anthropic stop reason, the
+// finish reason of Chat Completions and of the Gemini API, and the reason a
+// reply of the Responses API is incomplete. The reply's text and calls are
+// sent whole before it.
+func (s Step) EndedFor(reason string) Step { s.stop = reason; return s }
+
 // Overloaded starts a stream, sends text, and then reports in the stream
 // that the server is overloaded, as each API does once it has answered 200.
 // A request that asks for no stream has no reply to break off: it is
@@ -52,6 +87,39 @@ func (s Step) Garbled() Step { s.garbled = true; return s }
 // Anthropic and Responses APIs cannot leave one out: there the step answers
 // 500 and fails the test.
 func (s Step) WithoutCallIDs() Step { s.noCallIDs = true; return s }
+
+// ReasoningIn sends a Chat Completions reply's reasoning in the member
+// field, as servers name it differently: reasoning_content, reasoning,
+// thinking, or reasoning_details (a list of reasoning.text items). The other
+// APIs have one place for reasoning and ignore it.
+func (s Step) ReasoningIn(field string) Step { s.reasoningField = field; return s }
+
+// CallsAsText writes a Chat Completions reply's calls into its text, each as
+// <tool_call>{"name":…,"arguments":…}</tool_call>, and sends no
+// tool_calls, as a server does whose tool-call parsing is off. The reply
+// ends as text does.
+func (s Step) CallsAsText() Step { s.callsAsText = true; return s }
+
+// Recall is a Chat Completions server whose chat template reads an earlier
+// reply's reasoning from the member field alone: the reply is the text of
+// the reasoning the conversation's last assistant message carried there.
+// Reasoning sent in any other member is dropped, as a template drops what it
+// does not read, and the reply then says it does not know.
+func Recall(field string) Step {
+	return Chosen(func(r Request) Step {
+		for i := len(r.Messages) - 1; i >= 0; i-- {
+			m := r.Messages[i]
+			if m.Role != "assistant" {
+				continue
+			}
+			if m.ReasoningField == field && m.Reasoning != "" {
+				return Text(m.Reasoning)
+			}
+			break
+		}
+		return Text("I do not know.")
+	})
+}
 
 // broken says the script breaks the reply's stream off part way.
 func (s Step) broken() bool {
@@ -125,15 +193,15 @@ func (s Step) refuseAnthropic(x *exchange) {
 	id := fmt.Sprintf("msg_%d", x.n)
 	usage := s.anthropicUsage()
 	if !x.req.Stream {
-		x.json(http.StatusOK, fmt.Sprintf(`{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":"refusal","stop_sequence":null,"usage":%s}`,
-			q(id), q(x.req.Model), usage))
+		x.json(http.StatusOK, fmt.Sprintf(`{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":"refusal","stop_sequence":null,"stop_details":%s,"usage":%s}`,
+			q(id), q(x.req.Model), s.stopDetails(), usage))
 		return
 	}
 	x.sse()
 	x.event("message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":%s}}`,
 		q(id), q(x.req.Model), usage))
 	s.garble(x)
-	x.event("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null},"usage":{"output_tokens":%d}}`, s.usage.Output))
+	x.event("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":"refusal","stop_sequence":null,"stop_details":%s},"usage":{"output_tokens":%d}}`, s.stopDetails(), s.usage.Output))
 	x.event("message_stop", `{"type":"message_stop"}`)
 }
 
@@ -187,9 +255,35 @@ func (s Step) refuseResponses(x *exchange) {
 	send("response.completed", `"response":`+response)
 }
 
+// stopDetails is the Anthropic API's account of a refusal: its category,
+// or none, and the step's words as its explanation.
+func (s Step) stopDetails() string {
+	category, explanation := "null", "null"
+	if s.category != "" {
+		category = q(s.category)
+	}
+	if s.kind == kindRefusal && s.text != "" {
+		explanation = q(s.text)
+	}
+	return fmt.Sprintf(`{"type":"refusal","category":%s,"explanation":%s}`, category, explanation)
+}
+
+// geminiBlocked is the safety ratings member of a Gemini answer the step
+// blocks in its category, and nothing when it names none.
+func (s Step) geminiBlocked() string {
+	if s.category == "" {
+		return ""
+	}
+	return fmt.Sprintf(`,"safetyRatings":[{"category":"HARM_CATEGORY_HARASSMENT","probability":"NEGLIGIBLE"},{"category":%s,"probability":"HIGH","blocked":true}]`, q(s.category))
+}
+
 func (s Step) refuseGemini(x *exchange) {
-	body := fmt.Sprintf(`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT","blockReasonMessage":%s},"usageMetadata":{"promptTokenCount":%d,"totalTokenCount":%d},"modelVersion":%s}`,
-		q(s.text), s.usage.Input+s.usage.CacheRead, s.usage.Input+s.usage.CacheRead, q(x.req.Model))
+	reason := "PROHIBITED_CONTENT"
+	if s.category != "" {
+		reason = "SAFETY"
+	}
+	body := fmt.Sprintf(`{"promptFeedback":{"blockReason":%s,"blockReasonMessage":%s%s},"usageMetadata":{"promptTokenCount":%d,"totalTokenCount":%d},"modelVersion":%s}`,
+		q(reason), q(s.text), s.geminiBlocked(), s.usage.Input+s.usage.CacheRead, s.usage.Input+s.usage.CacheRead, q(x.req.Model))
 	if !x.req.Stream {
 		x.json(http.StatusOK, body)
 		return

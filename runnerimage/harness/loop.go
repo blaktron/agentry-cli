@@ -115,10 +115,25 @@ type streak struct {
 	// quiet is how many calls in a row came with no word of reasoning or
 	// text, when that is what was found. Nothing was repeated.
 	quiet int
+	// unreasoned is how many replies in a row made calls with no
+	// reasoning, from a model that had reasoned, when that is what was
+	// found. Nothing was repeated.
+	unreasoned int
 }
 
 // found reports whether there is a streak.
-func (s streak) found() bool { return s.times > 0 || s.quiet > 0 }
+func (s streak) found() bool { return s.times > 0 || s.quiet > 0 || s.unreasoned > 0 }
+
+// kind names the streak as a loop compaction's warning does.
+func (s streak) kind() string {
+	switch {
+	case s.unreasoned > 0:
+		return proto.NudgeUnreasoned
+	case s.quiet > 0:
+		return proto.NudgeQuiet
+	}
+	return proto.StreakRepeats
+}
 
 // repeats reports whether the streak is of repeated calls.
 func (s streak) repeats() bool { return s.times > 0 }
@@ -220,6 +235,13 @@ const runtimeNote = "Note from the agent runtime, not the user: "
 func nudgeText(s streak, earlier int, last bool) string {
 	var b strings.Builder
 	b.WriteString(runtimeNote)
+	if s.unreasoned > 0 {
+		fmt.Fprintf(&b, "your last %d replies made calls with no reasoning before them, though you reasoned earlier in this conversation. "+
+			"Think before the next call: what have you established so far, what is still open, and which one step would settle it? "+
+			"Bring your checklist or notes up to date with that. "+
+			"If nothing is still open, or it cannot be found, stop looking and write what the task asks for with what you have, saying what could not be checked.", s.unreasoned)
+		return b.String()
+	}
 	if !s.repeats() {
 		fmt.Fprintf(&b, "you have made %d calls in a row without a word about what they showed or what you are looking for. "+
 			"Stop and think before the next call: what have you established so far, what is still open, and which one step would settle it? "+
@@ -256,7 +278,10 @@ func nudgeText(s streak, earlier int, last bool) string {
 // replaced a conversation it kept repeating calls in.
 func loopSummaryNote(s streak) string {
 	why := "you kept repeating calls (" + joinNames(s.names()) + ") that returned nothing new, after being told. Do not go back to them. "
-	if !s.repeats() {
+	switch {
+	case s.unreasoned > 0:
+		why = "you went on making calls without reasoning about them, after being told. Think before each call from here on. "
+	case !s.repeats():
 		why = "you kept making call after call without taking stock of what they showed, after being told. "
 	}
 	return runtimeNote + "the conversation was replaced by the summary above because " + why +

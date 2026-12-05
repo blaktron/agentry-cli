@@ -1,0 +1,17 @@
+{"kind":"header","at":"2026-12-04T11:05:22.698119382Z","version":1,"conversation":"repeated-ids"}
+{"kind":"frame","at":"2026-12-04T11:05:22.710068354Z","frame":"a0d78aa87d0778f79a519b827c67ba92d10d1beb71d387d24ea6b9c9f509f187"}
+{"kind":"user","at":"2026-12-04T11:05:22.714913454Z","text":"Read a.txt and say what it holds."}
+{"kind":"assistant","at":"2026-12-04T11:05:22.720632776Z","parts":[{"kind":"call","callId":"call_1","name":"fs_read","arguments":"{\"path\":\"one.txt\"}"}],"finish":"tool_calls"}
+{"kind":"usage","at":"2026-12-04T11:05:22.72527518Z","usage":{"Input":0,"CacheRead":0,"CacheWrite":0,"Output":0,"CacheReported":true},"model":"local-test","started":"2026-12-04T11:05:22.719647851Z","firstByte":"2026-12-04T11:05:22.720446471Z","ended":"2026-12-04T11:05:22.720632163Z"}
+{"kind":"call","at":"2026-12-04T11:05:22.731615741Z","callId":"call_1"}
+{"kind":"result","at":"2026-12-04T11:05:22.735786416Z","callId":"call_1","result":{"kind":"result","text":"the contents of one.txt","callId":"call_1","name":"fs_read"},"durationMs":0}
+{"kind":"assistant","at":"2026-12-04T11:05:22.739863367Z","parts":[{"kind":"call","callId":"call_1","name":"fs_read","arguments":"{\"path\":\"two.txt\"}"}],"finish":"tool_calls"}
+{"kind":"usage","at":"2026-12-04T11:05:22.746361496Z","usage":{"Input":0,"CacheRead":0,"CacheWrite":0,"Output":0,"CacheReported":true},"model":"local-test","started":"2026-12-04T11:05:22.73928349Z","firstByte":"2026-12-04T11:05:22.739726215Z","ended":"2026-12-04T11:05:22.739862903Z"}
+{"kind":"call","at":"2026-12-04T11:05:22.749926381Z","callId":"call_1"}
+{"kind":"result","at":"2026-12-04T11:05:22.754798876Z","callId":"call_1","result":{"kind":"result","text":"the contents of two.txt","callId":"call_1","name":"fs_read"},"durationMs":0}
+{"kind":"assistant","at":"2026-12-04T11:05:22.758711894Z","parts":[{"kind":"call","callId":"call_1","name":"fs_read","arguments":"{\"path\":\"three.txt\"}"}],"finish":"tool_calls"}
+{"kind":"usage","at":"2026-12-04T11:05:22.761220228Z","usage":{"Input":0,"CacheRead":0,"CacheWrite":0,"Output":0,"CacheReported":true},"model":"local-test","started":"2026-12-04T11:05:22.758093475Z","firstByte":"2026-12-04T11:05:22.758536271Z","ended":"2026-12-04T11:05:22.758711265Z"}
+{"kind":"call","at":"2026-12-04T11:05:22.763799693Z","callId":"call_1"}
+{"kind":"result","at":"2026-12-04T11:05:22.766574083Z","callId":"call_1","result":{"kind":"result","text":"the contents of three.txt","callId":"call_1","name":"fs_read"},"durationMs":0}
+{"kind":"assistant","at":"2026-12-04T11:05:22.769703397Z","parts":[{"kind":"text","text":"Three files read."}],"finish":"stop"}
+{"kind":"usage","at":"2026-12-04T11:05:22.772182477Z","usage":{"Input":0,"CacheRead":0,"CacheWrite":0,"Output":0,"CacheReported":true},"model":"local-test","started":"2026-12-04T11:05:22.769151893Z","firstByte":"2026-12-04T11:05:22.769603992Z","ended":"2026-12-04T11:05:22.76970281Z"}

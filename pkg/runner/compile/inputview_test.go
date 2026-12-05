@@ -87,7 +87,7 @@ func TestTheInputsParagraphSaysTheReleasesView(t *testing.T) {
 		if strings.Contains(tc.prompt, tc.not) {
 			t.Errorf("%s: should not say %q", name, tc.not)
 		}
-		if !strings.Contains(tc.prompt, `read it with view "original"`) || !strings.Contains(tc.prompt, `view "text" reads HTML as Markdown`) {
+		if !strings.Contains(tc.prompt, `View "original" gives the file itself`) || !strings.Contains(tc.prompt, `view "text" reads a web page's HTML as Markdown`) {
 			t.Errorf("%s: the paragraph lost how to ask for each view", name)
 		}
 	}

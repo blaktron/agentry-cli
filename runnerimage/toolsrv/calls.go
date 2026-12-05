@@ -97,10 +97,12 @@ func (s *server) toolEndBlocked(args json.RawMessage) (string, bool) {
 // recordCall appends one tool call's outcome; end_blocked records its own.
 func (s *server) recordCall(tool string, ok bool) {
 	fault := s.callFault && !ok
-	s.callFault = false
+	s.callFault, s.callRecorded = false, true
 	if tool == ToolEndBlocked {
 		return
 	}
+	s.book.Lock()
+	defer s.book.Unlock()
 	if err := s.appendCall(CallEntry{Tool: tool, OK: ok, Fault: fault}); err != nil {
 		s.logf("calls ledger: %v", err)
 	}
@@ -136,9 +138,10 @@ func (s *server) startCalls() {
 	}
 }
 
-// appendCall writes one line, opening the ledger for each: calls are
-// handled one at a time, and a file held open across the run would outlive
-// a teardown that removed it.
+// appendCall writes one line, opening the ledger for each: a file held
+// open across the run would outlive a teardown that removed it. Calls
+// answered side by side write their lines under the book lock (recordCall);
+// the start line and end_blocked's are written while no other call runs.
 func (s *server) appendCall(e CallEntry) error {
 	l := s.spec.Calls.Ledger
 	if l == "" {

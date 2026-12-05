@@ -286,7 +286,7 @@ func runhostPutSavedModel(ctx context.Context, in io.Reader, fw *runhost.FrameWr
 		// of its own.
 		doc.ID = ""
 	}
-	sm, err := pol.PutModel(doc.ProviderID, pr, policy.SavedModel{ID: doc.ID, Name: doc.Name, Model: doc.Model, ContextWindow: doc.ContextWindow})
+	sm, err := pol.PutModel(doc.ProviderID, pr, policy.SavedModel{ID: doc.ID, Name: doc.Name, Model: doc.Model, ContextWindow: doc.ContextWindow, Effort: doc.Effort})
 	if err != nil {
 		return engine.ExitUsage, fmt.Errorf("this runhost: %w", err)
 	}
@@ -347,6 +347,8 @@ func runhostPutSavedModel(ctx context.Context, in io.Reader, fw *runhost.FrameWr
 var runhostModelCheckers = func(cmd *cobra.Command, home string, pol *policy.Policy, path string) modelcheck.Checkers {
 	c := modelCheckers(cmd, home, pol, path)
 	c.Key = runhostStoredKey
+	// The runhost's own runs ask its servers what they do, at run time.
+	c.Endpoint = nil
 	c.Credits = func(ctx context.Context, m policy.Model) error {
 		cl := runhostCreditsClient(m)
 		if cl == nil {

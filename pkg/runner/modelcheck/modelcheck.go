@@ -7,8 +7,10 @@
 //     the id (setup.ListModels, which follows no redirect, takes http or
 //     https alone, bounds the time and the size, and scrubs the key from
 //     every error);
-//   - an endpoint of the person's own: the same listing, and its context
-//     window as the endpoint reports it;
+//   - an endpoint of the person's own: the same listing, its context
+//     window as the endpoint reports it, and what the server does with tool
+//     calls, reasoning and output limits (endpointcheck), which is told and
+//     never refuses the save;
 //   - a ChatGPT plan: the plan's own model list;
 //   - a Copilot plan: Copilot CLI's own model list, with auto, which it never
 //     lists, always taken;
@@ -30,6 +32,7 @@ import (
 	"strings"
 
 	"github.com/blaktron/agentry-cli/pkg/mcpauth"
+	"github.com/blaktron/agentry-cli/pkg/runner/endpointcheck"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelsignin"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/setup"
@@ -81,6 +84,11 @@ type Result struct {
 	// Warning is the plain-http sentence for an endpoint the key reaches
 	// unencrypted.
 	Warning string
+	// Endpoint is what the endpoint check found a server of the person's
+	// own does; nil when it was not asked, with EndpointError saying why
+	// where it could not be.
+	Endpoint      *endpointcheck.Findings
+	EndpointError string
 }
 
 // ClaudeAnswer is Claude Code's answer to the check's one message.
@@ -115,6 +123,9 @@ type Checkers struct {
 	Claude func(ctx context.Context, model string) (ClaudeAnswer, error)
 	// Credits opens a credits session for m and ends it.
 	Credits func(ctx context.Context, m policy.Model) error
+	// Endpoint is what a server of the person's own does for m, kept or
+	// asked now; nil asks nothing.
+	Endpoint func(ctx context.Context, m policy.Model, key string) (endpointcheck.Findings, error)
 }
 
 // Check checks the model m reads as (policy.Policy.ModelView).
@@ -198,6 +209,13 @@ func checkListed(ctx context.Context, c Checkers, m policy.Model) (Result, error
 		cancel()
 		if err == nil && w.Tokens > 0 && policy.CheckContextWindow(w.Tokens) == nil {
 			res.ContextWindow, res.Source = w.Tokens, w.Source
+		}
+	}
+	if m.OwnEndpoint() && c.Endpoint != nil {
+		if found, err := c.Endpoint(ctx, m, key); err != nil {
+			res.EndpointError = err.Error()
+		} else {
+			res.Endpoint = &found
 		}
 	}
 	return res, nil

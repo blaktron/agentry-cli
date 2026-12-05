@@ -9,8 +9,11 @@ package proto
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -32,6 +35,11 @@ type Config struct {
 	// limit of the harness's own; the runner's budgets still apply.
 	MaxSteps int `json:"maxSteps,omitempty"`
 
+	// CallTimeoutSeconds is how long the harness waits for one tool call's
+	// result. A call past it is cancelled at the gateway and answered to
+	// the model as timed out, and the turn goes on. Zero sets no limit.
+	CallTimeoutSeconds int `json:"callTimeoutSeconds,omitempty"`
+
 	// Each block below switches on one thing the harness does on a long
 	// run. A block left out is a thing it does not do.
 
@@ -52,7 +60,44 @@ type Config struct {
 	Compaction *Compaction `json:"compaction,omitempty"`
 	// Retry sends a model request again after a failure that may pass.
 	Retry *Retry `json:"retry,omitempty"`
+	// Calls sends the calls of a reply that only read together. With it
+	// left out, a reply's calls run one at a time, in the model's order.
+	Calls *Calls `json:"calls,omitempty"`
+	// AnswerSchema is the JSON Schema the run's answer must meet, sent by
+	// the API's structured output on a request that asks for the answer in
+	// words only. A schema the API cannot take is not sent, with a warning
+	// (WarnAnswerFormat). The answer is still checked by the runner. Left
+	// out, no request asks for a shape.
+	AnswerSchema json.RawMessage `json:"answerSchema,omitempty"`
 }
+
+// Calls says which of a reply's calls may be sent together.
+//
+// A call either may overlap others or runs alone. Calls that may overlap
+// and follow one another in a reply are sent together, at most MaxInFlight
+// of them unanswered at once. A call that runs alone starts after every call
+// before it in the reply has returned, and no later call starts until it
+// has. Whatever order the results come back in, the model is sent them in
+// the order it made the calls.
+type Calls struct {
+	// MaxInFlight is the most calls sent and not yet answered at once.
+	MaxInFlight int `json:"maxInFlight"`
+	// Overlap names the tools whose calls may overlap others: tools that
+	// only read.
+	Overlap []string `json:"overlap,omitempty"`
+	// Alone names tools whose calls run alone whatever the gateway's list
+	// marks them: tools whose handlers are known to change something or to
+	// hold one thing at a time.
+	Alone []string `json:"alone,omitempty"`
+	// Hinted says what becomes of a tool named in neither list: with it, a
+	// tool the gateway lists as read-only (annotations.readOnlyHint) may
+	// overlap others; without it, or unmarked, it runs alone.
+	Hinted bool `json:"hinted,omitempty"`
+}
+
+// MaxInFlight is the most calls a configuration may let be unanswered at
+// once.
+const MaxInFlight = 64
 
 // Results is the result policy.
 type Results struct {
@@ -91,6 +136,12 @@ type Loop struct {
 	// that never does is left alone. Zero looks for none. Such a streak
 	// is answered like any other, but never ends a turn.
 	Quiet int `json:"quiet,omitempty"`
+	// Unreasoned is how many replies in a row that make calls and hold no
+	// reasoning are a streak, once the model has reasoned in the turn: a
+	// model that reasons and then stops has often lost its thread, before
+	// any repeated call shows it. Zero looks for none. Such a streak is
+	// answered like any other, but never ends a turn.
+	Unreasoned int `json:"unreasoned,omitempty"`
 	// EscalateAfter is how many answers in a row are a message. The next
 	// streak is answered with a summary that replaces the conversation, so
 	// the model starts again from its notes, and the count begins again.
@@ -144,14 +195,31 @@ type Retry struct {
 	// Attempts is how many times a failed request is sent again.
 	Attempts int `json:"attempts"`
 	// BaseSeconds is the wait before the first of them; each later wait is
-	// twice the one before, and none is longer than MaxSeconds. A wait the
-	// server asks for is kept instead when it is no longer than MaxSeconds;
-	// a longer one ends the retries.
+	// twice the one before, and none is longer than MaxSeconds. Each is
+	// then shortened by chance to no less than half of itself, so that
+	// requests which failed together are not sent again together. A wait
+	// the server asks for is kept whole instead when it is no longer than
+	// MaxSeconds; a longer one ends the retries.
 	BaseSeconds int `json:"baseSeconds"`
 	MaxSeconds  int `json:"maxSeconds"`
 	// IdleSeconds ends a request whose reply has sent nothing for this
 	// long, as a failure of the connection. Zero sets no limit.
 	IdleSeconds int `json:"idleSeconds,omitempty"`
+	// Capacity is the schedule for a server that answered that it is
+	// overloaded or unavailable, which passes in minutes where a rate
+	// limit or a broken connection passes in seconds: it stands in for
+	// Attempts, BaseSeconds and MaxSeconds for those failures, whose
+	// attempts are counted apart from the others. Absent, an overloaded
+	// server is retried on the schedule above.
+	Capacity *Schedule `json:"capacity,omitempty"`
+}
+
+// Schedule is a retry schedule of its own, read as Retry's figures of the
+// same names are.
+type Schedule struct {
+	Attempts    int `json:"attempts"`
+	BaseSeconds int `json:"baseSeconds"`
+	MaxSeconds  int `json:"maxSeconds"`
 }
 
 // Wire APIs a model is reached by.
@@ -195,10 +263,60 @@ type Model struct {
 	// assistant message, for a model whose template expects it. Chat
 	// Completions only; the Anthropic API always takes its own back.
 	ReplayReasoning bool `json:"replayReasoning,omitempty"`
+	// ReasoningField is the member reasoning is sent back in, for a
+	// server that reads it from another than reasoning_content: one of
+	// ReasoningFields. Empty is reasoning_content. Chat Completions only.
+	ReasoningField string `json:"reasoningField,omitempty"`
+	// CacheControl marks each request for Anthropic's prompt caching, for
+	// a router that passes the markers through to a Claude model: the
+	// system prompt's end, and the conversation's latest block by the
+	// router's automatic caching. Chat Completions only.
+	CacheControl bool `json:"cacheControl,omitempty"`
+	// Effort asks the model to reason before it answers, at this level in
+	// its API's own word: the Messages API's adaptive thinking at an
+	// output_config effort, the Responses API's reasoning effort, Gemini's
+	// thinking level. Empty asks for nothing. Not Chat Completions.
+	Effort string `json:"effort,omitempty"`
+	// EffortAsked is the level the run's policy named, when the model is
+	// sent another or none; the harness says so at the start of the run.
+	EffortAsked string `json:"effortAsked,omitempty"`
+	// ShowReasoning asks for the model's reasoning in words, where the
+	// server returns none unless asked: a summary on the Messages API, the
+	// thoughts on Gemini. It is recorded with the reply. Neither Chat
+	// Completions nor Responses.
+	ShowReasoning bool `json:"showReasoning,omitempty"`
 	// Prices is what the model's provider charges, when the runner knows.
 	// With it the harness reports what the conversation has cost.
 	Prices *Prices `json:"prices,omitempty"`
+	// Fallback asks the model's provider to send a request the model
+	// declines on to the model the provider recommends for what it was
+	// declined for, where it has one: the Messages API's own fallback.
+	// Each such answer is reported as a fallback warning. Only the
+	// Messages API.
+	Fallback bool `json:"fallback,omitempty"`
+	// OtherPrices is what the provider charges for the models it may
+	// answer with in this one's place, by the model's id as the provider
+	// names it. A request one of them answered is costed at its prices;
+	// one answered by a model named nowhere, at Prices.
+	OtherPrices map[string]Prices `json:"otherPrices,omitempty"`
+	// SystemNotes sends the runtime's own messages to the model as system
+	// messages inside the conversation, the channel the model reads as its
+	// operator's, where the request allows one there: after a user message
+	// that holds something else, and before the model's reply. Elsewhere
+	// they go in the user message, opened with the runtime's mark, as on
+	// every other model. Only the Messages API, and only for a model that
+	// takes such messages.
+	SystemNotes bool `json:"systemNotes,omitempty"`
+	// StrictTools sends a tool's schema strict, so the model's arguments
+	// keep to it, where the schema meets the API's rules for one: a tool
+	// whose schema does not is sent as it is. The Messages API and the
+	// Responses API only.
+	StrictTools bool `json:"strictTools,omitempty"`
 }
+
+// ReasoningFields are the members a Chat Completions server may read earlier
+// reasoning from.
+var ReasoningFields = []string{"reasoning_content", "reasoning", "thinking", "reasoning_details"}
 
 // Prices is a model's prices in US dollars a million tokens.
 type Prices struct {
@@ -243,17 +361,42 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	if c.Version != Version {
 		return Config{}, fmt.Errorf("harness configuration: version %d, this harness reads version %d", c.Version, Version)
 	}
+	if c.Model.Fallback && c.Model.API != APIAnthropic {
+		return Config{}, fmt.Errorf("harness configuration: model.fallback is for model.api %q", APIAnthropic)
+	}
+	if c.Model.SystemNotes && c.Model.API != APIAnthropic {
+		return Config{}, fmt.Errorf("harness configuration: model.systemNotes is for model.api %q", APIAnthropic)
+	}
+	if c.Model.StrictTools && c.Model.API != APIAnthropic && c.Model.API != APIResponses {
+		return Config{}, fmt.Errorf("harness configuration: model.strictTools is for model.api %q and %q", APIAnthropic, APIResponses)
+	}
+	if len(c.AnswerSchema) > 0 {
+		var schema map[string]json.RawMessage
+		if json.Unmarshal(c.AnswerSchema, &schema) != nil {
+			return Config{}, fmt.Errorf("harness configuration: answerSchema is not a JSON object")
+		}
+	}
 	switch c.Model.API {
 	case APIAnthropic, APIResponses, APIGemini:
 		switch {
+		case !validEffort(c.Model.Effort) || !validEffort(c.Model.EffortAsked):
+			return Config{}, fmt.Errorf("harness configuration: model.effort and model.effortAsked are each one of %s, or empty", strings.Join(Efforts, ", "))
+		case c.Model.ShowReasoning && c.Model.API == APIResponses:
+			return Config{}, fmt.Errorf("harness configuration: model.showReasoning is for model.api %q and %q", APIAnthropic, APIGemini)
 		case c.Model.KeyEnv == "":
 			return Config{}, fmt.Errorf("harness configuration: model.keyEnv is empty")
-		case c.Model.Sampling != nil || len(c.Model.ExtraBody) > 0 || c.Model.ReplayReasoning:
-			return Config{}, fmt.Errorf("harness configuration: model.sampling, model.extraBody and model.replayReasoning are for model.api %q", APIChat)
+		case c.Model.Sampling != nil || len(c.Model.ExtraBody) > 0 || c.Model.ReplayReasoning || c.Model.ReasoningField != "" || c.Model.CacheControl:
+			return Config{}, fmt.Errorf("harness configuration: model.sampling, model.extraBody, model.replayReasoning, model.reasoningField and model.cacheControl are for model.api %q", APIChat)
 		}
 	case APIChat:
+		if c.Model.Effort != "" || c.Model.ShowReasoning {
+			return Config{}, fmt.Errorf("harness configuration: model.effort and model.showReasoning are not for model.api %q", APIChat)
+		}
 		if c.Model.BaseURL == "" {
 			return Config{}, fmt.Errorf("harness configuration: model.baseUrl is empty, and model.api %q has no address of its own", APIChat)
+		}
+		if f := c.Model.ReasoningField; f != "" && !slices.Contains(ReasoningFields, f) {
+			return Config{}, fmt.Errorf("harness configuration: model.reasoningField %q is not one of %s", f, strings.Join(ReasoningFields, ", "))
 		}
 		if len(c.Model.ExtraBody) > 0 {
 			var obj map[string]json.RawMessage
@@ -267,6 +410,10 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	switch {
 	case c.Model.Prices != nil && (c.Model.Prices.Input < 0 || c.Model.Prices.CacheRead < 0 || c.Model.Prices.CacheWrite < 0 || c.Model.Prices.Output < 0):
 		return Config{}, fmt.Errorf("harness configuration: model.prices holds a negative price")
+	case slices.ContainsFunc(slices.Collect(maps.Values(c.Model.OtherPrices)), func(p Prices) bool {
+		return p.Input < 0 || p.CacheRead < 0 || p.CacheWrite < 0 || p.Output < 0
+	}):
+		return Config{}, fmt.Errorf("harness configuration: model.otherPrices holds a negative price")
 	case c.Model.Name == "":
 		return Config{}, fmt.Errorf("harness configuration: model.name is empty")
 	case c.Model.MaxOutputTokens < 0 || c.Model.MaxOutputTokens == 0 && c.Model.API == APIAnthropic:
@@ -277,16 +424,16 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("harness configuration: gateway.tokenEnv is empty")
 	case c.SessionDir == "":
 		return Config{}, fmt.Errorf("harness configuration: sessionDir is empty")
-	case c.MaxSteps < 0 || c.LengthRecoveries < 0:
-		return Config{}, fmt.Errorf("harness configuration: maxSteps and lengthRecoveries must not be negative")
+	case c.MaxSteps < 0 || c.LengthRecoveries < 0 || c.CallTimeoutSeconds < 0:
+		return Config{}, fmt.Errorf("harness configuration: maxSteps, lengthRecoveries and callTimeoutSeconds must not be negative")
 	case c.Results != nil && c.Results.MaxBytes < MinResultBytes:
 		return Config{}, fmt.Errorf("harness configuration: results.maxBytes must be at least %d", MinResultBytes)
 	case c.Loop != nil && (c.Loop.Repeats < 2 || c.Loop.CycleRepeats < 0 || c.Loop.CycleRepeats == 1 || c.Loop.MaxPeriod < 0 || c.Loop.CycleRepeats > 0 && c.Loop.MaxPeriod < 2):
 		return Config{}, fmt.Errorf("harness configuration: loop.repeats and loop.cycleRepeats count at least 2 repeats, and loop.maxPeriod at least 2 calls")
 	case c.Loop != nil && (c.Loop.Window < 0 || c.Loop.Stale < 0 || c.Loop.Stale > c.Loop.Window || (c.Loop.Stale == 0) != (c.Loop.Window == 0) || c.Loop.Window > 0 && c.Loop.Stale < 2):
 		return Config{}, fmt.Errorf("harness configuration: loop.stale counts at least 2 and at most loop.window calls, and the two are set together")
-	case c.Loop != nil && (c.Loop.EscalateAfter < 0 || c.Loop.Summaries < 0 || c.Loop.Quiet < 0):
-		return Config{}, fmt.Errorf("harness configuration: loop.escalateAfter, loop.summaries and loop.quiet must not be negative")
+	case c.Loop != nil && (c.Loop.EscalateAfter < 0 || c.Loop.Summaries < 0 || c.Loop.Quiet < 0 || c.Loop.Unreasoned < 0):
+		return Config{}, fmt.Errorf("harness configuration: loop.escalateAfter, loop.summaries, loop.quiet and loop.unreasoned must not be negative")
 	case c.ColdClear != nil && (c.ColdClear.AfterSeconds <= 0 || c.ColdClear.KeepTurns < 0 || c.ColdClear.KeepBrowser < 0 || c.ColdClear.MinBytes < 0):
 		return Config{}, fmt.Errorf("harness configuration: coldClear.afterSeconds must be positive, and keepTurns, keepBrowser and minBytes not negative")
 	case c.Compaction != nil && (c.Compaction.Threshold <= 0 || c.Compaction.Threshold >= 1):
@@ -295,8 +442,14 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("harness configuration: compaction.maxTokens must not be negative")
 	case c.Compaction != nil && strings.ContainsAny(c.Compaction.Notes, "\r\n"):
 		return Config{}, fmt.Errorf("harness configuration: compaction.notes must be one line")
+	case c.Calls != nil && (c.Calls.MaxInFlight < 1 || c.Calls.MaxInFlight > MaxInFlight):
+		return Config{}, fmt.Errorf("harness configuration: calls.maxInFlight must be from 1 to %d", MaxInFlight)
+	case c.Calls != nil && slices.ContainsFunc(c.Calls.Alone, func(t string) bool { return slices.Contains(c.Calls.Overlap, t) }):
+		return Config{}, errors.New("harness configuration: a tool is named in both calls.overlap and calls.alone")
 	case c.Retry != nil && (c.Retry.Attempts < 0 || c.Retry.BaseSeconds < 0 || c.Retry.MaxSeconds < c.Retry.BaseSeconds || c.Retry.IdleSeconds < 0):
 		return Config{}, fmt.Errorf("harness configuration: retry holds a negative figure, or maxSeconds below baseSeconds")
+	case c.Retry != nil && c.Retry.Capacity != nil && (c.Retry.Capacity.Attempts < 0 || c.Retry.Capacity.BaseSeconds < 0 || c.Retry.Capacity.MaxSeconds < c.Retry.Capacity.BaseSeconds):
+		return Config{}, fmt.Errorf("harness configuration: retry.capacity holds a negative figure, or maxSeconds below baseSeconds")
 	}
 	return c, nil
 }
@@ -357,7 +510,9 @@ const (
 	// WarnLoopNudge: the model repeated a call and was told to reach its
 	// goal another way. Tool names the call, Count how often it repeated.
 	// With the reason NudgeQuiet it made Count calls in a row without a
-	// word of reasoning or text, and was told to take stock.
+	// word of reasoning or text, and was told to take stock; with
+	// NudgeUnreasoned it gave Count replies in a row with calls and no
+	// reasoning, after it had reasoned, and was told to think again.
 	WarnLoopNudge = "loop_nudge"
 	// WarnLengthRecovery: a reply cut off at the output limit was taken out
 	// of what the model is sent, and the model was told. Reason is what was
@@ -367,18 +522,62 @@ const (
 	// is how many.
 	WarnColdClear = "cold_clear"
 	// WarnCompaction: the conversation was replaced by a summary. Reason is
-	// why, one of the Compaction constants.
+	// why, one of the Compaction constants. Streak, with CompactionLoop, is
+	// the kind of streak that set it off: StreakRepeats, NudgeQuiet or
+	// NudgeUnreasoned.
 	WarnCompaction = "compaction"
 	// WarnCompactionFailed: a summary could not be made, and the
 	// conversation was left as it was. Reason is why one was wanted.
 	WarnCompactionFailed = "compaction_failed"
 	// WarnRetry: a model request failed and is sent again. Class is the
-	// failure's, Count the attempt.
+	// failure's, Count the attempt, WaitMs the wait before it is sent, and
+	// RetryAfterSeconds what the server asked for when it asked. What the
+	// failed request streamed is part of no reply: the text and reasoning
+	// events written since the last usage or turn_end event, or since the
+	// first event when there is neither, are taken back. The request sent
+	// again writes its own.
 	WarnRetry = "retry"
+	// WarnEmptyReply: a reply of the model held no text and no call. Count
+	// is how many such replies have now followed one another. After the
+	// first the model is asked again; the second ends the turn.
+	WarnEmptyReply = "empty_reply"
+	// WarnStopReason: the model's server ended a reply for a reason the
+	// harness does not know. StopReason is the server's word for it. The
+	// turn ends there, with the same word.
+	WarnStopReason = "stop_reason"
 	// WarnCommandRefused: a command of the runner's could not be taken as
 	// things stood (a prompt while a turn is under way, an answer to nothing
 	// asked). Reason is the command's type. The session goes on.
 	WarnCommandRefused = "command_refused"
+	// WarnEffort: the model is not sent the effort the run's policy named,
+	// because it takes no such level. Reason is the policy's level; Text
+	// says what the model is sent instead, if anything.
+	WarnEffort = "effort"
+	// WarnFallback: the model declined a request, and its provider sent
+	// the request on to another model in its place. From and To name the
+	// two, Category what the provider named for the decline. The declined
+	// attempt's token count is a usage event of the request declined.
+	WarnFallback = "fallback"
+	// WarnAnswerFormat: the answer's schema is not sent by the API's
+	// structured output, because the API cannot take it, or the server
+	// refused a request that carried it or strict tools; the request was
+	// then sent again without either, as were those after it. Reason is
+	// AnswerUnsupported or AnswerRefused; Text says why.
+	WarnAnswerFormat = "answer_format"
+	// WarnFirstByteSlow: a request of the conversation waited far longer for
+	// the first byte of its reply than the requests before it, though it
+	// began with every message the request before it held, so the server
+	// had that much of it read already. WaitMs is this request's wait,
+	// Count the usual wait in milliseconds. The server is likely reading
+	// the whole conversation again instead of using its cache. Nothing in
+	// the turn changes for it.
+	WarnFirstByteSlow = "first_byte_slow"
+	// WarnToolsChanged: the gateway said its tool list changed, and the
+	// harness read it again between two requests. Tools names the tools
+	// the requests carry from then on, Count how many; Text says which were
+	// added and removed. A request already made kept the tools it had, and
+	// the replies before the change go back without their reasoning.
+	WarnToolsChanged = "tools_changed"
 )
 
 // What the output limit cut off (a length_recovery warning's reason).
@@ -388,9 +587,26 @@ const (
 	CutToolCall  = "tool call"
 )
 
+// Why the answer's schema is not sent (an answer_format warning's reason).
+const (
+	// AnswerUnsupported: the API's structured output cannot take the
+	// schema.
+	AnswerUnsupported = "unsupported"
+	// AnswerRefused: the server refused a request that carried the schema
+	// or strict tools.
+	AnswerRefused = "refused"
+)
+
 // NudgeQuiet is the reason of a loop_nudge warning for calls made in
 // silence, with nothing repeated.
 const NudgeQuiet = "quiet"
+
+// NudgeUnreasoned is the reason of a loop_nudge warning for replies with
+// calls and no reasoning, from a model that had reasoned.
+const NudgeUnreasoned = "unreasoned"
+
+// StreakRepeats is the streak of a loop compaction set off by repeated calls.
+const StreakRepeats = "repeats"
 
 // Why a conversation was summarised (a compaction warning's reason).
 const (
@@ -400,8 +616,8 @@ const (
 	CompactionOverflow = "overflow"
 	// CompactionRequest: the runner asked for it with a compact command.
 	CompactionRequest = "request"
-	// CompactionLoop: the model kept repeating calls, or making call after
-	// call without a word, after it was told.
+	// CompactionLoop: the model kept repeating calls, making call after
+	// call without a word, or calling without reasoning, after it was told.
 	CompactionLoop = "loop"
 )
 
@@ -415,17 +631,19 @@ const (
 	// message to the model.
 	CmdContinue = "continue"
 
-	// The commands below are a session's: the serve mode reads them, and
-	// the one-shot mode takes none of them.
+	// The commands below are a session's: the serve mode reads them. The
+	// one-shot mode takes steer and interrupt too, and after a turn it
+	// stopped, one more prompt.
 
 	// CmdOpen opens the conversation named Conversation, creating it when
 	// there is none, and is answered with a ready event or an error. It is
 	// taken between turns only. A session's first command is an open.
 	CmdOpen = "open"
-	// CmdSteer adds Text to the conversation as the runner's message while
-	// a turn is under way: after the results of the calls being run, or
-	// when the model next answers with no call. Between turns it is kept
-	// and goes ahead of the next prompt.
+	// CmdSteer adds Text to the conversation as the person's message, or
+	// with Runtime as the runtime's own, while a turn is under way: after
+	// the results of the calls being run, or when the model next answers
+	// with no call. Between turns it is kept and goes ahead of the next
+	// prompt.
 	CmdSteer = "steer"
 	// CmdInterrupt stops the turn under way. Every call left open is given
 	// a result that says so, and the turn ends as interrupted. With no turn
@@ -452,6 +670,15 @@ type Command struct {
 	Conversation string `json:"conversation,omitempty"`
 	// CallID names the call a permit or a deny answers.
 	CallID string `json:"callId,omitempty"`
+	// NoCalls asks for an answer in words only. On a prompt it makes the
+	// prompt the runner's last ask: Text is the runtime's and not the
+	// person's, and the turn ends on that answer (the one-shot mode takes
+	// it after a turn it stopped). On a continue, the model answers Text
+	// with no tool call, and the turn ends on that answer.
+	NoCalls bool `json:"noCalls,omitempty"`
+	// Runtime, on a steer, says Text is the runtime's own message to the
+	// model, not the person's: it reaches the model as the runtime's.
+	Runtime bool `json:"runtime,omitempty"`
 }
 
 // Why a turn ended.
@@ -470,6 +697,17 @@ const (
 	// EndInterrupted: the runner stopped the turn. Text is what the model
 	// had written of the reply it was stopped in.
 	EndInterrupted = "interrupted"
+	// EndRefused: the model declined to answer, or its server's content
+	// filter stopped the reply; an error event of the class refusal
+	// precedes it.
+	EndRefused = "refused"
+	// EndEmpty: the model's reply held no text and no call, and so did its
+	// reply when it was asked again.
+	EndEmpty = "empty"
+	// EndStopReason: the model's server ended the reply for a reason the
+	// harness does not know. StopReason is the server's word for it, and
+	// Text what the model had written.
+	EndStopReason = "stop_reason"
 )
 
 // Classes of error.
@@ -495,6 +733,10 @@ const (
 	// ClassLoop: the model kept repeating calls after it was told and
 	// after the conversation was summarised.
 	ClassLoop = "loop"
+	// ClassRefusal: the model declined to answer, or its server's content
+	// filter stopped the reply. Text holds the server's words where it
+	// gave any.
+	ClassRefusal = "refusal"
 	// ClassHarness: a fault of the harness's own.
 	ClassHarness = "harness"
 )
@@ -542,29 +784,57 @@ type Event struct {
 	Count int    `json:"count,omitempty"`
 	// Class is an error's class, one of the Class constants. Status is
 	// the HTTP status the server answered with, zero when there was none.
-	// RetryAfterSeconds is the wait the server asked for.
+	// RetryAfterSeconds is the wait the server asked for, a part of a
+	// second counted as a whole one, and zero when it asked for none.
+	// WaitMs, on a retry warning, is the wait before the request is sent
+	// again: the server's, or the harness's own; on a first_byte_slow
+	// warning, how long the request waited for its first byte.
 	Class             string `json:"class,omitempty"`
 	Status            int    `json:"status,omitempty"`
 	RetryAfterSeconds int    `json:"retryAfterSeconds,omitempty"`
+	WaitMs            int    `json:"waitMs,omitempty"`
 
 	// Reason says why a turn ended, one of the End constants, or what a
 	// warning's code says it is.
 	Reason string `json:"reason,omitempty"`
+	// StopReason is the model's server's own word for why a reply ended,
+	// where the harness does not know the word (a stop_reason warning,
+	// and the turn_end of a turn that ended for it).
+	StopReason string `json:"stopReason,omitempty"`
+	// Category is the area of its policy the model's provider named for a
+	// reply it refused, in its own word in lower case: on the error of
+	// class refusal and the turn_end of a turn that ended refused, and on
+	// a fallback warning, for what the model that declined declined.
+	// Absent when the provider named none.
+	Category string `json:"category,omitempty"`
+	// From and To are the model that declined a request and the model its
+	// provider sent it on to, which answered it (a fallback warning).
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
 	// Conversation is the id of the conversation (ready, turn_end).
 	Conversation string `json:"conversation,omitempty"`
 	// Continued says the conversation already held a message when it was
 	// opened (ready).
 	Continued bool `json:"continued,omitempty"`
-	// Tools is the names of the tools the model is offered (ready).
+	// Tools is the names of the tools the model is offered (ready, and a
+	// tools_changed warning).
 	Tools []string `json:"tools,omitempty"`
 	// Summary is the text the conversation was replaced by (a compaction
 	// warning).
 	Summary string `json:"summary,omitempty"`
+	// Streak is the kind of streak a loop compaction answered (a
+	// compaction warning whose reason is CompactionLoop).
+	Streak string `json:"streak,omitempty"`
 }
 
 // RequestSummary marks the token count of a request that asked the model
 // for a summary of the conversation (a usage event's request).
 const RequestSummary = "summary"
+
+// RequestDeclined marks the token count of an attempt at a request that its
+// model declined, before another model answered the request in its place
+// (a usage event's request).
+const RequestDeclined = "declined"
 
 // Usage is the token count of one model request.
 type Usage struct {
@@ -611,4 +881,12 @@ type Usage struct {
 	// harness started again on a conversation goes on from what the
 	// earlier requests cost.
 	CostUSD float64 `json:"costUsd,omitempty"`
+}
+
+// Efforts are the levels model.effort takes, from least reasoning to most.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// validEffort says whether e is empty or one of Efforts.
+func validEffort(e string) bool {
+	return e == "" || slices.Contains(Efforts, e)
 }

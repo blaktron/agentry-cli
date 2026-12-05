@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -28,13 +30,26 @@ type Responses struct {
 	Key func() string
 	// HTTP sends the requests. It must not set a response timeout.
 	HTTP *http.Client
+	// Effort, when set, is the reasoning effort every request asks for.
+	// Empty leaves it to the model.
+	Effort string
+	// Answer, when set, is the shape a request that asks for it
+	// (Request.Answer) is answered in, by text.format. It is prepared for
+	// DialectOpenAI.
+	Answer *Answer
+	// StrictTools sends a function strict where its schema qualifies.
+	StrictTools bool
 }
 
 type (
 	rContent struct {
-		Type     string `json:"type"`
-		Text     string `json:"text,omitempty"`
-		ImageURL string `json:"image_url,omitempty"`
+		Type       string       `json:"type"`
+		Text       string       `json:"text,omitempty"`
+		ImageURL   string       `json:"image_url,omitempty"`
+		Breakpoint *rBreakpoint `json:"prompt_cache_breakpoint,omitempty"`
+	}
+	rBreakpoint struct {
+		Mode string `json:"mode"`
 	}
 	rMessage struct {
 		Type    string     `json:"type"`
@@ -60,16 +75,53 @@ type (
 		Strict      bool            `json:"strict"`
 	}
 	rRequest struct {
-		Model           string   `json:"model"`
-		Instructions    string   `json:"instructions,omitempty"`
-		Input           []any    `json:"input"`
-		Tools           []rTool  `json:"tools,omitempty"`
-		Stream          bool     `json:"stream"`
-		Store           bool     `json:"store"`
-		Include         []string `json:"include"`
-		MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
+		Model           string      `json:"model"`
+		Instructions    string      `json:"instructions,omitempty"`
+		Input           []any       `json:"input"`
+		Tools           []rTool     `json:"tools,omitempty"`
+		Choice          string      `json:"tool_choice,omitempty"`
+		Parallel        bool        `json:"parallel_tool_calls,omitempty"`
+		Stream          bool        `json:"stream"`
+		Store           bool        `json:"store"`
+		Include         []string    `json:"include"`
+		MaxOutputTokens int         `json:"max_output_tokens,omitempty"`
+		Reasoning       *rReasoning `json:"reasoning,omitempty"`
+		Text            *rText      `json:"text,omitempty"`
+	}
+	rText struct {
+		Format rFormat `json:"format"`
+	}
+	rFormat struct {
+		Type   string          `json:"type"`
+		Name   string          `json:"name"`
+		Schema json.RawMessage `json:"schema"`
+		Strict bool            `json:"strict"`
+	}
+	rReasoning struct {
+		Effort string `json:"effort"`
 	}
 )
+
+// gptVersion reads the version from a GPT model's id: gpt-5.6-terra is
+// 5.6, gpt-6-sol 6.0.
+var gptVersion = regexp.MustCompile(`^gpt-(\d+)(?:\.(\d+))?(?:-|$)`)
+
+// breakpoints reports whether the server takes explicit cache breakpoints:
+// OpenAI's own API, for gpt-5.6 and later. What another model or an
+// OpenAI-compatible server does with one is not documented, so they are
+// sent none.
+func (c *Responses) breakpoints() bool {
+	if base := strings.TrimRight(c.BaseURL, "/"); base != "" && base != OpenAIBaseURL {
+		return false
+	}
+	m := gptVersion.FindStringSubmatch(c.Model)
+	if m == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	return major > 5 || major == 5 && minor >= 6
+}
 
 func (c *Responses) body(req Request) ([]byte, error) {
 	out := rRequest{
@@ -77,14 +129,44 @@ func (c *Responses) body(req Request) ([]byte, error) {
 		Include: []string{"reasoning.encrypted_content"}, MaxOutputTokens: req.MaxTokens,
 		Input: []any{},
 	}
+	if c.Effort != "" {
+		out.Reasoning = &rReasoning{Effort: c.Effort}
+	}
+	if c.breakpoints() && req.System != "" {
+		// The system prompt opens the input as a developer message whose
+		// end is a breakpoint, because OpenAI documents the instructions
+		// member as read outside the cached prefix on its newer models.
+		// The tools come before the input, so the breakpoint covers them;
+		// the conversation is left to the breakpoint the API's default
+		// mode sets at the latest message.
+		out.Instructions = ""
+		out.Input = append(out.Input, rMessage{Type: "message", Role: "developer", Content: []rContent{{
+			Type: "input_text", Text: req.System, Breakpoint: &rBreakpoint{Mode: "explicit"},
+		}}})
+	}
 	for _, t := range req.Tools {
 		schema := t.Schema
 		if len(bytes.TrimSpace(schema)) == 0 {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
-		// Not strict: a strict tool needs a schema with no optional
-		// property, which the tools' own schemas do not promise.
-		out.Tools = append(out.Tools, rTool{Type: "function", Name: t.Name, Description: t.Description, Parameters: schema})
+		// Strict where the schema qualifies: a strict function's schema
+		// must name every property as required, which many do not.
+		tool := rTool{Type: "function", Name: t.Name, Description: t.Description, Parameters: schema}
+		if c.StrictTools && !req.Plain {
+			if s, _, ok := strictSchema(DialectOpenAI, schema); ok {
+				tool.Parameters, tool.Strict = s, true
+			}
+		}
+		out.Tools = append(out.Tools, tool)
+		// The model may make calls that do not depend on each other in
+		// one reply.
+		out.Parallel = true
+	}
+	if req.NoCalls && len(out.Tools) > 0 {
+		out.Choice = "none"
+	}
+	if req.Answer && c.Answer != nil && !req.Plain {
+		out.Text = &rText{Format: rFormat{Type: "json_schema", Name: answerName, Schema: c.Answer.Schema, Strict: true}}
 	}
 	for _, m := range req.Messages {
 		out.Input = append(out.Input, responsesItems(m)...)
@@ -200,7 +282,8 @@ type rEvent struct {
 			// Details, and its count, are nil on a server that says
 			// nothing of its cache.
 			Details *struct {
-				Cached *int64 `json:"cached_tokens"`
+				Cached  *int64 `json:"cached_tokens"`
+				Written int64  `json:"cache_write_tokens"`
 			} `json:"input_tokens_details"`
 			Output int64 `json:"output_tokens"`
 		} `json:"usage"`
@@ -214,6 +297,7 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 	resp := &Response{}
 	ended := false
 	calls := 0
+	var refusal strings.Builder
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
 	for sc.Scan() && !ended {
@@ -246,8 +330,9 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 				Name    string `json:"name"`
 				Args    string `json:"arguments"`
 				Content []struct {
-					Type string `json:"type"`
-					Text string `json:"text"`
+					Type    string `json:"type"`
+					Text    string `json:"text"`
+					Refusal string `json:"refusal"`
 				} `json:"content"`
 				Summary []struct {
 					Text string `json:"text"`
@@ -260,8 +345,15 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 			case "message":
 				var text strings.Builder
 				for _, part := range item.Content {
-					if part.Type == "output_text" {
+					switch part.Type {
+					case "output_text":
 						text.WriteString(part.Text)
+					case "refusal":
+						// Words the model declines with: not its answer.
+						if refusal.Len() > 0 && part.Refusal != "" {
+							refusal.WriteString("\n")
+						}
+						refusal.WriteString(part.Refusal)
 					}
 				}
 				if text.Len() > 0 {
@@ -289,11 +381,23 @@ func (c *Responses) read(ctx context.Context, r io.Reader, onDelta func(Delta)) 
 				resp.Usage.Input -= *d.Cached
 				resp.Usage.CacheRead, resp.Usage.CacheReported = *d.Cached, true
 			}
+			// Input written to the cache is counted in the input, as what
+			// is read from it is, and priced apart.
+			if d := u.Details; d != nil && d.Written > 0 {
+				resp.Usage.Input -= d.Written
+				resp.Usage.CacheWrite = d.Written
+			}
+			resp.Refusal = strings.TrimSpace(refusal.String())
+			reason := ev.Response.IncompleteDetails.Reason
 			switch {
-			case ev.Type == "response.incomplete" && ev.Response.IncompleteDetails.Reason == "max_output_tokens":
+			case ev.Type == "response.incomplete" && reason == "max_output_tokens":
 				resp.Finish = FinishLength
+			case ev.Type == "response.incomplete" && reason == "content_filter":
+				resp.Finish, resp.Stop = FinishRefusal, reason
 			case ev.Type == "response.incomplete":
-				resp.Finish = FinishOther
+				resp.Finish, resp.Stop = FinishOther, reason
+			case resp.Refusal != "":
+				resp.Finish = FinishRefusal
 			case calls > 0:
 				resp.Finish = FinishToolCalls
 			default:

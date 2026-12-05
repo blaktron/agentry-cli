@@ -278,8 +278,11 @@ type Model struct {
 	BaseURL    string `json:"baseUrl,omitempty"`
 	// ContextWindow is the policy's model.contextWindow: the harness sizes a
 	// model of the operator's own endpoint from it.
-	ContextWindow int64    `json:"contextWindow,omitempty"`
-	ProxyAllow    []string `json:"proxyAllow"`
+	ContextWindow int64 `json:"contextWindow,omitempty"`
+	// Effort is the policy's model.effort: how hard a hosted model reasons
+	// on the runner's own harness.
+	Effort     string   `json:"effort,omitempty"`
+	ProxyAllow []string `json:"proxyAllow"`
 	// SavedModelID and SavedModelName are the saved model the run is on, as
 	// the receipt names it; empty for a model with no saved model.
 	SavedModelID   string `json:"savedModelId,omitempty"`
@@ -288,7 +291,7 @@ type Model struct {
 
 // ModelOf is the job's model for the device policy's m.
 func ModelOf(m policy.Model) Model {
-	return Model{Provider: m.Provider, ProviderID: m.ProviderID, Name: m.Name, APIKeyEnv: m.APIKeyEnv, APIKeyKind: m.APIKeyKind, BaseURL: m.BaseURL, ContextWindow: m.ContextWindow, ProxyAllow: m.ProxyAllow}
+	return Model{Provider: m.Provider, ProviderID: m.ProviderID, Name: m.Name, APIKeyEnv: m.APIKeyEnv, APIKeyKind: m.APIKeyKind, BaseURL: m.BaseURL, ContextWindow: m.ContextWindow, Effort: m.Effort, ProxyAllow: m.ProxyAllow}
 }
 
 // ModelOfSaved is the job's model for the saved model sm, which reads as
@@ -307,7 +310,7 @@ func (m Model) Policy() policy.Model {
 	if m.PaysWithCredits() || m.SignIn() || m.TakesNoKey() {
 		source = ""
 	}
-	return policy.Model{Provider: m.Provider, ProviderID: m.ProviderID, Name: m.Name, APIKeyEnv: m.APIKeyEnv, APIKeySource: source, APIKeyKind: m.APIKeyKind, BaseURL: m.BaseURL, ContextWindow: m.ContextWindow, ProxyAllow: m.ProxyAllow}
+	return policy.Model{Provider: m.Provider, ProviderID: m.ProviderID, Name: m.Name, APIKeyEnv: m.APIKeyEnv, APIKeySource: source, APIKeyKind: m.APIKeyKind, BaseURL: m.BaseURL, ContextWindow: m.ContextWindow, Effort: m.Effort, ProxyAllow: m.ProxyAllow}
 }
 
 // Saved is the model as a policy's saved model and its provider: the
@@ -327,7 +330,7 @@ func (m Model) Saved() (id string, pr policy.Provider, sm policy.SavedModel, ok 
 	if name == "" {
 		name = m.SavedModelID
 	}
-	return id, pr, policy.SavedModel{ID: m.SavedModelID, Name: name, Provider: id, Model: m.Name, ContextWindow: m.ContextWindow}, true
+	return id, pr, policy.SavedModel{ID: m.SavedModelID, Name: name, Provider: id, Model: m.Name, ContextWindow: m.ContextWindow, Effort: m.Effort}, true
 }
 
 // TakesNoKey says whether the model is an endpoint of the person's own that

@@ -152,7 +152,11 @@ func Serve(ctx context.Context, args []string, stdin io.Reader, stdout, stderr i
 					_ = h.Compact(workCtx)
 				}()
 			case proto.CmdSteer:
-				h.Steer(cmd.Text)
+				if cmd.Runtime {
+					h.Notice(cmd.Text)
+				} else {
+					h.Steer(cmd.Text)
+				}
 			case proto.CmdInterrupt:
 				// A turn that has written its turn_end is past stopping,
 				// and is not waited for here: an interrupt may come at
@@ -161,11 +165,11 @@ func Serve(ctx context.Context, args []string, stdin io.Reader, stdout, stderr i
 					stop(ErrStopped)
 				}
 			case proto.CmdAccept, proto.CmdContinue:
-				text := ""
+				var e Ending
 				if cmd.Type == proto.CmdContinue {
-					text = cmd.Text
+					e = Ending{Text: cmd.Text, NoCalls: cmd.NoCalls}
 				}
-				if !s.answerEnding(text) {
+				if !s.answerEnding(e) {
 					s.refuse(cmd, "no turn is waiting to end")
 				}
 			case proto.CmdPermit, proto.CmdDeny:
@@ -190,11 +194,11 @@ type server struct {
 	mu sync.Mutex
 	// ending receives the answer to the turn_ending event last written, nil
 	// when none is waited for.
-	ending chan string
-	// permission receives the answer to the permission event last written,
-	// for the call permissionFor names.
-	permission    chan bool
-	permissionFor string
+	ending chan Ending
+	// permissions receive the answers to the permission events waiting
+	// for one, under the id of the call each is for, oldest first: a reply
+	// may use one id for more than one call.
+	permissions map[string][]chan bool
 }
 
 // refuse tells the runner a command was not taken, and why.
@@ -207,29 +211,29 @@ func (s *server) refuse(cmd proto.Command, why string) {
 
 // askEnding is the harness's Gate: the turn waits for the runner's accept
 // or continue.
-func (s *server) askEnding() func(context.Context) (string, error) {
-	ch := make(chan string, 1)
+func (s *server) askEnding() func(context.Context) (Ending, error) {
+	ch := make(chan Ending, 1)
 	s.mu.Lock()
 	s.ending = ch
 	s.mu.Unlock()
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (Ending, error) {
 		select {
-		case text := <-ch:
-			return text, nil
+		case e := <-ch:
+			return e, nil
 		case <-ctx.Done():
 			s.mu.Lock()
 			if s.ending == ch {
 				s.ending = nil
 			}
 			s.mu.Unlock()
-			return "", ctx.Err()
+			return Ending{}, ctx.Err()
 		}
 	}
 }
 
 // answerEnding hands the waiting turn the runner's answer. It reports
 // whether a turn was waiting.
-func (s *server) answerEnding(text string) bool {
+func (s *server) answerEnding(e Ending) bool {
 	s.mu.Lock()
 	ch := s.ending
 	s.ending = nil
@@ -237,7 +241,7 @@ func (s *server) answerEnding(text string) bool {
 	if ch == nil {
 		return false
 	}
-	ch <- text
+	ch <- e
 	return true
 }
 
@@ -246,7 +250,10 @@ func (s *server) answerEnding(text string) bool {
 func (s *server) askPermission(callID string) func(context.Context) (bool, error) {
 	ch := make(chan bool, 1)
 	s.mu.Lock()
-	s.permission, s.permissionFor = ch, callID
+	if s.permissions == nil {
+		s.permissions = map[string][]chan bool{}
+	}
+	s.permissions[callID] = append(s.permissions[callID], ch)
 	s.mu.Unlock()
 	return func(ctx context.Context) (bool, error) {
 		select {
@@ -254,25 +261,41 @@ func (s *server) askPermission(callID string) func(context.Context) (bool, error
 			return ok, nil
 		case <-ctx.Done():
 			s.mu.Lock()
-			if s.permission == ch {
-				s.permission, s.permissionFor = nil, ""
-			}
+			s.forget(callID, ch)
 			s.mu.Unlock()
 			return false, ctx.Err()
 		}
 	}
 }
 
-// answerPermission hands the waiting call the runner's answer. It reports
-// whether the call callID names was waiting.
+// forget takes a wait that is over off the calls waiting for an answer. The
+// caller holds s.mu.
+func (s *server) forget(callID string, ch chan bool) {
+	waiting := s.permissions[callID]
+	for i, w := range waiting {
+		if w == ch {
+			waiting = append(waiting[:i:i], waiting[i+1:]...)
+			break
+		}
+	}
+	if len(waiting) == 0 {
+		delete(s.permissions, callID)
+		return
+	}
+	s.permissions[callID] = waiting
+}
+
+// answerPermission hands the runner's answer to the call callID names that
+// has waited longest. It reports whether such a call was waiting.
 func (s *server) answerPermission(callID string, permit bool) bool {
 	s.mu.Lock()
-	ch := s.permission
-	if ch == nil || s.permissionFor != callID {
+	waiting := s.permissions[callID]
+	if len(waiting) == 0 {
 		s.mu.Unlock()
 		return false
 	}
-	s.permission, s.permissionFor = nil, ""
+	ch := waiting[0]
+	s.forget(callID, ch)
 	s.mu.Unlock()
 	ch <- permit
 	return true

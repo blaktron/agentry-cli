@@ -19,10 +19,11 @@ import (
 )
 
 // `agentry runs` lists the runs made from here, from their output folders;
-// `agentry runs show` says what one of them did; `agentry open` opens one's
-// folder in the system's file manager. All three read the folders as they
-// are. Only `runs show --transcript` writes into one: the transcript it is
-// asked for.
+// `agentry runs show` says what one of them did; `agentry runs export`
+// writes one out in an open trajectory format; `agentry open` opens one's
+// folder in the system's file manager. All of them read the folders as they
+// are. Only `runs show --transcript` and `runs export` write into one: the
+// transcript or the export they are asked for.
 
 // runsOutput is the `runs --json` shape.
 type runsOutput struct {
@@ -41,7 +42,8 @@ func newRunsCmd() *cobra.Command {
 			"Each line is when the run started, its outcome (ok, or the exit class of a\n" +
 			"failure), how long it took, the QuickAgent and its folder. --json prints the\n" +
 			"runs as data, each with its class's meaning and retry hint. Nothing is changed.\n" +
-			"agentry runs show RUN says what one run did; agentry open RUN opens its folder;\n" +
+			"agentry runs show RUN says what one run did; agentry runs export RUN writes it\n" +
+			"out for a trace viewer or an evaluation tool; agentry open RUN opens its folder;\n" +
 			"agentry deliver RUN-FOLDER copies its files.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -70,7 +72,7 @@ func newRunsCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&dir, "dir", pastruns.DefaultDir, "the output directory to read the runs from")
-	cmd.AddCommand(newRunsShowCmd())
+	cmd.AddCommand(newRunsShowCmd(), newRunsExportCmd())
 	return cmd
 }
 

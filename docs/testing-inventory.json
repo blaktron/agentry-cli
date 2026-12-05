@@ -636,6 +636,18 @@
           "dependencyHints": []
         },
         {
+          "path": "cmd/agentry/endpoint_check_test.go",
+          "tests": [
+            "TestTheModelsCommandShowsWhatTheServerDoes",
+            "TestARunDoesNotWaitOnAServerThatCouldNotBeAskedJustNow",
+            "TestARunWarnsOfWhatTheServerGetsWrongAndGoesOn"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "cmd/agentry/errors_test.go",
           "tests": [
             "TestRegistryCommandsOfflineSayCannotReach",
@@ -715,6 +727,21 @@
           "dependencyHints": [
             "HTTP transport",
             "source/file contract"
+          ]
+        },
+        {
+          "path": "cmd/agentry/run_status_test.go",
+          "tests": [
+            "TestTheStatusLineIsDrawnOnlyOnATerminalForText",
+            "TestTheStatusLineStaysBelowWhatTheRunWrites",
+            "TestTheStatusLineWaitsForALineWrittenInPieces",
+            "TestAFailureAtALimitNamesTheSettingAndWhereTheRunWas"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
           ]
         },
         {
@@ -1561,6 +1588,23 @@
           ]
         },
         {
+          "path": "cmd/agentry/cmd_runs_export_test.go",
+          "tests": [
+            "TestRunsExportWritesAFinishedRunAsATrajectory",
+            "TestRunsExportRefusesWhatItCannotDo",
+            "TestRunsExportWritesNothingThroughALink",
+            "TestRunsExportOpensNoNetworkConnection"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "source/file contract",
+            "explicit skip"
+          ]
+        },
+        {
           "path": "cmd/agentry/cmd_runs_test.go",
           "tests": [
             "TestRunsListsTheRunsNewestFirst",
@@ -2239,10 +2283,69 @@
       ]
     },
     {
+      "owner": "cmd/scripted-model",
+      "behavior": "The scripted model endpoint's command: its flags, the keys it reads from the environment, and the settings it refuses before it listens",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "cmd/scripted-model/main_test.go",
+          "tests": [
+            "TestBadSettingsStopTheServiceBeforeItListens"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        }
+      ]
+    },
+    {
       "owner": "internal/harnesstest",
       "behavior": "Runs the runner's own harness end to end against a scripted model and a scripted tool gateway: what the model is sent, what the gateway is sent, the events and the record",
       "disposition": "retain",
       "files": [
+        {
+          "path": "internal/harnesstest/answershape_test.go",
+          "tests": [
+            "TestTheAnswerIsAskedForInItsSchemasShape",
+            "TestARefusedShapeIsSentAgainPlain",
+            "TestARefusedStrictToolIsSentAgainPlain",
+            "TestASchemaTheAPICannotTakeIsNotSent"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/calltimeout_test.go",
+          "tests": [
+            "TestACallThatNeverReturnsIsGivenUpAtItsLimit",
+            "TestACallInsideItsLimitIsNotCancelled",
+            "TestAStopDuringACallWithALimitSettlesItOnce"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/effort_test.go",
+          "tests": [
+            "TestEveryRequestAsksForTheEffortTheConfigurationNames",
+            "TestARequestWithNoEffortNamedAsksForNone",
+            "TestReasoningSettingsAnAPIDoesNotTakeAreRefused",
+            "TestAnEffortNotSentAsNamedIsReportedAtTheStart",
+            "TestReasoningIsLeftOutAfterASummaryOnEveryAPI",
+            "TestReasoningIsLeftOutAfterOldResultsAreClearedOnEveryAPI"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
         {
           "path": "internal/harnesstest/harness_test.go",
           "tests": [
@@ -2263,7 +2366,17 @@
             "TestOpenAIsOwnAPICutCallsAndRefusals",
             "TestOneRunOnGemini",
             "TestGeminiCutAnswersAndRefusals",
-            "TestAConversationsCostIsARunningTotalFromItsRecord"
+            "TestAConversationsCostIsARunningTotalFromItsRecord",
+            "TestACallIDTheServerUsesAgainNamesANewCall",
+            "TestARefusedReplyEndsTheTurnAsRefused",
+            "TestAnAnswerTheFilterEndedIsARefusal",
+            "TestARefusalsWordsArePassedOnInBoundedLength",
+            "TestTheCallsOfARefusedReplyAreNotRun",
+            "TestAReplyEndedForAReasonTheHarnessDoesNotKnow",
+            "TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun",
+            "TestAnEmptyReplyIsAskedForAgain",
+            "TestTwoEmptyRepliesInARowEndTheTurn",
+            "TestEmptyRepliesThatDoNotFollowOneAnotherAreEachAskedForAgain"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2271,6 +2384,19 @@
           "dependencyHints": [
             "HTTP transport",
             "source/file contract"
+          ]
+        },
+        {
+          "path": "internal/harnesstest/hinted_test.go",
+          "tests": [
+            "TestAToolMarkedReadOnlyOverlapsAndOthersRunAlone",
+            "TestWithoutHintedAMarkedToolRunsAlone"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
           ]
         },
         {
@@ -2290,10 +2416,12 @@
             "TestCallAfterCallInSilenceIsAnsweredAndNeverEndsTheTurn",
             "TestAConversationIsSummarisedAtASizeOfItsOwnInALargeWindow",
             "TestOldResultsAreClearedOnlyOnceTheCacheIsCold",
+            "TestAClearReachesOnlyItsOwnResultsWhereCallIDsRepeat",
             "TestAConversationNearTheWindowIsReplacedByASummary",
             "TestAConversationAlreadyPastTheWindowIsSummarisedFromABoundedCopy",
             "TestACompactionKeepsTheCallsTheModelHasNotReadTheResultsOf",
             "TestASummaryCutAtTheOutputLimitIsNotKept",
+            "TestASummaryTheProviderEndedEarlyIsNotKept",
             "TestNoSummaryIsAskedForThatWouldGainNothing",
             "TestASummaryRequestAsksOnlyForTheRoomTheWindowLeaves",
             "TestASummaryIsAskedForWhileItStillFits",
@@ -2312,6 +2440,51 @@
           "dependencyHints": [
             "source/file contract"
           ]
+        },
+        {
+          "path": "internal/harnesstest/parallel_test.go",
+          "tests": [
+            "TestAGroupOfReadsIsInFlightTogetherUpToTheLimit",
+            "TestResultsThatReturnOutOfOrderReachTheModelInCallOrder",
+            "TestAnIDUsedTwiceInAGroupKeepsEachResultWithItsCall",
+            "TestAWriteBetweenReadsRunsAlone",
+            "TestWithNoCallsBlockCallsRunOneAtATime",
+            "TestAFailedCallDoesNotEndTheOthersOfItsGroup",
+            "TestACallThatCannotBeSentIsAnsweredInItsGroup",
+            "TestAHarnessKilledWithCallsInFlightSendsNoneAgain",
+            "TestAStoppedSessionSettlesEveryCallOfAGroupOnce"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "internal/harnesstest/prefix_test.go",
+          "tests": [
+            "TestConsecutiveRequestsOfATurnShareTheirBeginning"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/providerendings_test.go",
+          "tests": [
+            "TestARefusalsCategoryEndsTheTurnWithIt",
+            "TestAnAnthropicRefusalsExplanationIsItsWords",
+            "TestAnOverloadedServerIsRetriedOnItsOwnSchedule",
+            "TestTheAnthropicAPIsFallbackIsAskedForWhenConfigured",
+            "TestAFallbackModelsAnswerIsReportedCountedAndCosted",
+            "TestWhatADecliningModelWroteGoesBackAsTextOnly"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "internal/harnesstest/recorded_test.go",
@@ -2339,10 +2512,23 @@
           ]
         },
         {
+          "path": "internal/harnesstest/runtimevoice_test.go",
+          "tests": [
+            "TestTheRuntimesMessagesGoAsSystemMessagesWhereTheAPITakesThem"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
           "path": "internal/harnesstest/session_test.go",
           "tests": [
             "TestASessionRunsEachPromptAsATurnOfOneConversation",
             "TestADeniedCallIsItsResultAndTheTurnGoesOn",
+            "TestAnInterruptSettlesEveryCallOfAReplyThatRepeatsAnID",
             "TestAnInterruptEndsTheTurnWithEveryOpenCallSettled",
             "TestATurnStoppedInTheMiddleOfAnAnswerKeepsWhatWasWritten",
             "TestASteerJoinsTheConversationAtTheNextBoundary",
@@ -2352,7 +2538,10 @@
             "TestTheSessionModeNeedsItsConfiguration",
             "TestACompactionTheRunnerAsksFor",
             "TestAnInterruptGivesUpACompactionTheRunnerAskedFor",
-            "TestAConversationCarriedOnUnderAnotherFrameLeavesItsOldReasoningBehind"
+            "TestAConversationCarriedOnUnderAnotherFrameLeavesItsOldReasoningBehind",
+            "TestATurnStoppedBeforeAnyWordIsNotAskedForAgain",
+            "TestWhatABrokenReplyStreamedIsTakenBackInASession",
+            "TestARetryTakesBackNothingOfTheTurnBefore"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2360,6 +2549,42 @@
           "dependencyHints": [
             "source/file contract",
             "real-time wait"
+          ]
+        },
+        {
+          "path": "internal/harnesstest/share_test.go",
+          "tests": [
+            "TestAGroupOfLargeResultsNearTheWindowIsCutToItsShare",
+            "TestAResultAloneOrWithNoWindowKeepsTheResultLimit",
+            "TestAGroupsShareKeepsTheResultLimitAndTheLeastAResultHolds"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/stopcancel_test.go",
+          "tests": [
+            "TestAStopTellsTheGatewayEachCallInFlightIsCancelled"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/summarykeeps_test.go",
+          "tests": [
+            "TestWhatASummaryCouldLoseFollowsItFromTheRecord",
+            "TestAConversationSummarisedWithoutTheRecordAfterItCarriesOn",
+            "TestAPromptTheConversationKeepsAfterASummaryIsNotPutBackAsWell"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
           ]
         },
         {
@@ -2375,6 +2600,75 @@
           "dependencyHints": [
             "real-time wait"
           ]
+        },
+        {
+          "path": "internal/harnesstest/toolcontent_test.go",
+          "tests": [
+            "TestAToolsImageReachesTheModelOnEachAPI"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/tooldefinitions_test.go",
+          "tests": [
+            "TestTheToolsSentAreTheGatewaysList"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "internal/harnesstest/toolschanged_test.go",
+          "tests": [
+            "TestAToolListChangedMidRunReachesTheNextRequest"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/unreasoned_test.go",
+          "tests": [
+            "TestRepliesThatStopReasoningGoFromAMessageToASummaryAndNeverEndTheTurn",
+            "TestTheSameRepliesGiveTheSameDecisions",
+            "TestRepliesWithoutReasoningAreNoStreakUntilAModelThatReasonedStops",
+            "TestAFirstByteFarSlowerThanUsualIsTold",
+            "TestAnAnswerThatReasonsEndsARunWithoutReasoning"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/winddown_test.go",
+          "tests": [
+            "TestAStoppedRunAnswersTheRunnersLastAskInWordsOnly",
+            "TestACallMadeInReplyToTheLastAskIsNeverRun",
+            "TestARunNotAskedAgainEndsAsItWould",
+            "TestAOneShotRunRefusesASessionsCommand"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/wordsonly_test.go",
+          "tests": [
+            "TestAContinueInWordsOnlyEndsTheTurnOnTheNextAnswer"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -2449,6 +2743,23 @@
       "disposition": "retain",
       "files": [
         {
+          "path": "internal/runreport/atif_test.go",
+          "tests": [
+            "TestARecordedRunOfTheAgentryHarnessIsExportedWhole",
+            "TestARecordedRunOfAnotherHarnessIsExportedAsFarAsItsEventsGo",
+            "TestASessionIsExportedFromItsTurns",
+            "TestCallsThatShareAnIdAreToldApart",
+            "TestAReplyAskedForAgainIsExportedOnce",
+            "TestTheCallsOfOneReplyStayInItsStep"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "internal/runreport/report_test.go",
           "tests": [
             "TestARecordedRunOfTheAgentryHarnessIsShownInFull",
@@ -2460,7 +2771,8 @@
             "TestTwoCallsWithTheSameArgumentsWrittenAnotherWayAreOneRepeat",
             "TestASessionOfTheAgentryHarnessIsShownLikeARun",
             "TestASessionOfAnotherHarnessIsShownFromTheSessionsOwnEvents",
-            "TestAReplyThatWasAskedForAgainIsCountedOnce"
+            "TestAReplyThatWasAskedForAgainIsCountedOnce",
+            "TestALoopSummarysStreakAndASlowFirstByteAreShown"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2481,11 +2793,15 @@
           "tests": [
             "TestARefusalAsEachAPISendsIt",
             "TestAnAnswerTheContentFilterEnded",
+            "TestAReplyEndedForAReasonOfTheServersOwn",
             "TestAnOverloadReportedInsideAStream",
             "TestAnOverloadedServerRefusesARequestThatAsksForNoStream",
             "TestAStreamThatHoldsWhatNoAPISends",
             "TestCallsWithoutIDs",
-            "TestAStepThatPicksItsAnswerFromTheRequest"
+            "TestAStepThatPicksItsAnswerFromTheRequest",
+            "TestReasoningInANamedMember",
+            "TestCallsWrittenAsText",
+            "TestRecallReadsReasoningFromOneMemberAlone"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2521,6 +2837,40 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
+            "real-time wait"
+          ]
+        }
+      ]
+    },
+    {
+      "owner": "internal/scriptedservice",
+      "behavior": "A model endpoint for live checks: a request that names a script by a marker is answered from it turn by turn, any other is passed through to a real model server, and a record of requests that holds no header or conversation",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "internal/scriptedservice/service_test.go",
+          "tests": [
+            "TestAMarkedConversationIsAnsweredTurnByTurnWhateverElseIsInFlight",
+            "TestAnAnthropicRequestMarkedInItsSystemTextIsScripted",
+            "TestARequestWithoutAMarkerIsPassedThroughEvenWhenItLooksLikeABuiltIn",
+            "TestAPassedThroughStreamArrivesChunkByChunk",
+            "TestAHeldStreamSendsKeepAlivesBeforeItsReply",
+            "TestTheRecordHoldsNoHeaderAndNoConversation",
+            "TestRefusals",
+            "TestScriptsLoadFromADirectoryAndBadOnesFailTheLoad",
+            "TestAHeldReplyThatIsNotStreamedHoldsItsFirstByte",
+            "TestATurnIsARunOfAssistantItems",
+            "TestAResponsesRequestIsScriptedByAMarkerInItsStringInputOrASystemItem",
+            "TestThePassThroughSendsOnlyTheUpstreamsKeyAndNoQuery",
+            "TestTheUpstreamsRedirectIsNotFollowed",
+            "TestAPathThatClimbsIsRefusedAsSentOnTheWire"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "source/file contract",
             "real-time wait"
           ]
         }
@@ -4155,6 +4505,7 @@
             "TestAModelKeyNeverLandsInAReservedVariable",
             "TestAJobRoundTripsAndRefusesWhatARunhostDoesNotTake",
             "TestAJobCarriesTheModelsContextWindow",
+            "TestAJobCarriesTheModelsEffort",
             "TestAJobRefusesCarriedValuesARunCannotTake",
             "TestACreditsModelCarriesNoKey",
             "TestASignInModelCarriesNoKey",
@@ -4586,6 +4937,7 @@
             "TestAgentryHarnessSessionInterruptStopsThePromptInFlight",
             "TestAgentryHarnessSessionTurnUsageSumsItsRequests",
             "TestAgentryHarnessSessionAPromptErrorCarriesTheHarnessesWords",
+            "TestAgentryHarnessSessionATurnTheProviderEndedIsAnError",
             "TestAgentryHarnessSessionEventsAreCompleteBeforeThePromptReturns",
             "TestAgentryHarnessSessionContinuesAStoredConversation",
             "TestAgentryHarnessSessionSteersAndOutlivesAHarnessThatEnds",
@@ -4609,6 +4961,7 @@
             "TestAgentryHarnessRefusesWhatItCannotRun",
             "TestAgentryHarnessReachesAServerOfThePersonsOwn",
             "TestAgentryHarnessRoutersAndCredits",
+            "TestAgentryHarnessMarksForCachingOnlyAClaudeModelBehindOpenRouter",
             "TestAgentryHarnessReachesOpenAIsOwnAPI",
             "TestAgentryHarnessReachesGemini",
             "TestAgentryHarnessFillsWhatTheCatalogueKnows",
@@ -4618,7 +4971,13 @@
             "TestAgentryHarnessLongRunEvents",
             "TestAgentryHarnessFramesTheRunnersCommands",
             "TestAgentryHarnessLongRunSettings",
-            "TestAgentryHarnessProviderGoldens"
+            "TestAgentryHarnessProviderGoldens",
+            "TestAServersFindingsChangeOnlyWhatTheyName",
+            "TestTheHarnesssCallLimitIsPastEveryToolsOwn",
+            "TestEveryWarningOfTheHarnessIsAnEventOfItsOwn",
+            "TestTheRunnersOwnToolsKeepTheirClassWhateverTheyAreMarked",
+            "TestOnlyAModelThatReasonsIsWatchedForReasoningThatStops",
+            "TestTheAgentryHarnessesCheckpointAsksForLessThanDockerAgents"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -4902,6 +5261,20 @@
           "dependencyHints": []
         },
         {
+          "path": "pkg/runner/adapter/effort_test.go",
+          "tests": [
+            "TestEachHostedModelTakesTheEffortLevelsItsAPIDocuments",
+            "TestThePolicyAndTheHarnessNameTheSameLevels",
+            "TestAHostedModelIsAskedForTheHighestLevelItTakesUpToThePolicys",
+            "TestAgentryHarnessSendsThePolicysEffortAndItsCacheLifetime",
+            "TestAnEffortTheModelWasNotSentReachesTheEngineInTheHarnesssWords"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/adapter/event_gate_test.go",
           "tests": [
             "TestAnEventAfterCloseIsDropped",
@@ -4916,6 +5289,19 @@
           "path": "pkg/runner/adapter/excerpt_test.go",
           "tests": [
             "TestToolExcerpt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/adapter/fallback_test.go",
+          "tests": [
+            "TestAnthropicsOwnFallbackIsAskedForTheModelsThatHaveOne",
+            "TestAFallbackModelIsPricedAtItsOwnPrices",
+            "TestAProvidersFallbackIsAnEventOfItsOwn",
+            "TestTheFallbackIsInTheCompiledConfiguration"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -5003,6 +5389,28 @@
           "path": "pkg/runner/adapter/redacted_test.go",
           "tests": [
             "TestToolResultRedacted"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/adapter/runtimevoice_test.go",
+          "tests": [
+            "TestEveryMessageTheRunnerWritesIsTheRuntimes",
+            "TestOnlyAClaudeModelThatTakesThemGetsSystemNotes"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/adapter/structured_test.go",
+          "tests": [
+            "TestTheProvidersStructuredOutputIsUsedWhereItHasOne",
+            "TestARunWithNoSchemaAsksForNoShape"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -5649,6 +6057,21 @@
           "dependencyHints": []
         },
         {
+          "path": "pkg/runner/compile/systemprompt_size_test.go",
+          "tests": [
+            "TestEachGoldenPlansSystemPromptStaysUnderItsCeiling",
+            "TestTheKnowledgeStepsFollowOneBlankLine",
+            "TestEveryPromptHasTheFinishingPassage",
+            "TestThePromptKeepsItsFacts"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "pkg/runner/compile/systemprompt_test.go",
           "tests": [
             "TestTheSystemPromptHeadComesFirst",
@@ -5666,7 +6089,8 @@
             "TestARepositoryQuestionIsNamedInTheInputs",
             "TestAURLQuestionIsNamedInTheInputs",
             "TestAnUnreviewedAgentIsToldNothingReadsThePagesFirst",
-            "TestTheSettingsLineGoesWithTheSettingsTools"
+            "TestTheSettingsLineGoesWithTheSettingsTools",
+            "TestAHarnessThatRunsCallsTogetherSaysSoWithoutGrowingThePrompt"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -6294,6 +6718,48 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        }
+      ]
+    },
+    {
+      "owner": "pkg/runner/endpointcheck",
+      "behavior": "What a model server of the person's own does with tool calls, reasoning and output limits, asked with",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "pkg/runner/endpointcheck/endpointcheck_test.go",
+          "tests": [
+            "TestTheCheckReadsEachThingAServerDoes",
+            "TestTheCheckSendsOnlyItsOwnSmallRequests",
+            "TestAHarnessFollowsOnlyWhatChangesItsConfiguration",
+            "TestARefusalOfMoreThanToolsIsNotReadAsRefusedTools",
+            "TestAServersWordsReachTheTerminalPrintable",
+            "TestACheckThatCannotAskSaysSoWithoutTheKey",
+            "TestTheBuildIsWhatTheServerReports"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
+          "path": "pkg/runner/endpointcheck/store_test.go",
+          "tests": [
+            "TestKeptFindingsAreUsedAgainOnlyForTheSameServerModelAndBuild",
+            "TestAServerWithNoBuildIsAskedAgainAfterAWeek",
+            "TestABuildNamedOnlyByAServerHeaderIsAskedAgainAfterAWeek",
+            "TestACheckThatCouldNotAskIsNotMadeAgainForAWhile",
+            "TestKeepingReplacesAndBoundsTheFile",
+            "TestWarningsNameTheSettingAndNeverRefuse"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
         }
       ]
     },
@@ -7315,7 +7781,8 @@
             "TestALiveEventReceiverThatFailsDoesNotEndTheRun",
             "TestALiveRunMasksBeforeItCutsAndAcrossChunks",
             "TestALiveRunsLastStreamedMessageArrives",
-            "TestALiveToolResultLeftOutIsMarkedRedacted"
+            "TestALiveToolResultLeftOutIsMarkedRedacted",
+            "TestAStatusLineFromTheLiveEventsHoldsNoSecret"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7447,7 +7914,9 @@
             "TestAnInterruptStopsATurnOnTheRunnersOwnHarness",
             "TestASessionOnTheRunnersOwnHarnessEndsOutOfCredits",
             "TestTheSessionProtocolDrivesTheRunnersOwnHarness",
-            "TestTheSessionProtocolSteersATurnOnTheRunnersOwnHarness"
+            "TestTheSessionProtocolSteersATurnOnTheRunnersOwnHarness",
+            "TestASessionTakesBackWhatABrokenReplyStreamed",
+            "TestASessionSaysWhatItsHarnessDidInItsOwnWords"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7457,6 +7926,27 @@
             "HTTP transport",
             "source/file contract",
             "real-time wait"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/asks_test.go",
+          "tests": [
+            "TestOnlyTheRunnersOwnHarnessCountsEachReasonApart",
+            "TestEachReasonIsCountedApartWithinAStatedTotal",
+            "TestAnAsksNumberIsOfItsOwnKind",
+            "TestBothEmptyAnswerAsksLeaveTheFinishChecks",
+            "TestBothLoopAsksLeaveTheFinishChecks",
+            "TestAnAnswerThatDoesNotMatchTheSchemaIsSentBackOnce",
+            "TestAnAnswerThatMatchesIsNotSentBack",
+            "TestASchemaRepairsMessageIsBounded",
+            "TestAnEmptyReplyAfterAFinishCheckIsAskedAboutTwiceAtMost"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "source/file contract"
           ]
         },
         {
@@ -7619,7 +8109,8 @@
             "TestTheEnvelopeKeepsNoTextOfTheModelsAsAToolsName",
             "TestAStartedAgainHarnesssFiguresAreTheRuns",
             "TestWhichFiguresEachHarnesssRecordedRunReports",
-            "TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun"
+            "TestASecretInASummaryIsMaskedInTheReceiptAndInWhatIsShownOfTheRun",
+            "TestReasoningIsKeptMaskedInTheReceiptAndIsNeverTheAnswer"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7938,6 +8429,7 @@
             "TestAHarnessThatAsksIsToldToGoOnAfterAnEmptyAnswer",
             "TestAHarnessThatAsksIsLetEnd",
             "TestAHarnessThatExitsWithItsStdinUnreadEndsTheRun",
+            "TestATurnThatEndedWithNoAnswerFailsTheRunAndSaysWhy",
             "TestALongRunsEventsAreCountedInTheReceipt"
           ],
           "fuzz": [],
@@ -8021,6 +8513,29 @@
           "fixtureEntryPoint": false,
           "dependencyHints": [
             "docker interface (real or fake)"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/winddown_test.go",
+          "tests": [
+            "TestARunOutOfTimeIsToldOnceAndAskedForItsAnswer",
+            "TestARunThatFinishesAfterTheNoticeSucceeds",
+            "TestALastAskWithNoAnswerEndsAtTheLimit",
+            "TestARunWithNoTimeLimitIsToldNothing",
+            "TestARunThatWindsDownIsToldItsLimits",
+            "TestTheLimitsAreSaidInOneSentence",
+            "TestTheLastAskComesBeforeTheLimitWithItsOwnAllowance",
+            "TestARunToldToFinishIsNotAskedAboutItsOpenSteps",
+            "TestAHarnessStartedAgainIsNotToldTwice",
+            "TestAnAnswerToTheLastAskWithAnOpenStepIsATimeout",
+            "TestAHarnessStartedAgainAfterTheLastAskIsNotAskedAgain"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "source/file contract"
           ]
         }
       ]
@@ -8922,7 +9437,9 @@
             "TestAHarnessBlocksSavedModelRunsOnItsHarness",
             "TestAPlanIsReusedOnlyForTheSavedModelItWasCompiledOn",
             "TestSavedModelForFindsTheModelByProviderAndID",
-            "TestPresetModelChoosesConflictsAndMisses"
+            "TestPresetModelChoosesConflictsAndMisses",
+            "TestAPlanIsReusedOnlyWithTheEndpointFindingsItWasCompiledWith",
+            "TestAPlanCompiledWithoutAskingFollowsTheKeptFindings"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -9149,6 +9666,7 @@
           "path": "pkg/runner/modelcheck/modelcheck_test.go",
           "tests": [
             "TestAnEndpointOfYourOwnIsCheckedByItsListingAndFillsTheContextWindow",
+            "TestTheEndpointCheckIsToldAndNeverRefuses",
             "TestAnUnreachableEndpointRefusesTheSaveWithTheReason",
             "TestTheSaveCheckFollowsNoRedirectAndKeepsTheKeyOutOfItsErrors",
             "TestPlainHTTPIsWarnedAndNeverBlocked",
@@ -10377,6 +10895,20 @@
           ]
         },
         {
+          "path": "pkg/runner/policy/effort_test.go",
+          "tests": [
+            "TestTheModelBlockTakesEachEffortLevelAndNoOther",
+            "TestTheEffortIsKeptThroughASaveAndRead",
+            "TestASavedModelCarriesItsOwnEffort",
+            "TestAChangeToTheModelBlocksEffortMovesTheDefaultSavedModel",
+            "TestAHarnessBlocksSavedModelTakesTheModelBlocksEffort"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/policy/ensure_race_test.go",
           "tests": [
             "TestEnsureDefaultConcurrentFirstRuns"
@@ -10667,7 +11199,8 @@
             "TestAnOrgPolicyReasonKeepsOnlyItsWord",
             "TestBlockedReasonsKeepNoText",
             "TestAHostRefusalKeepsTheQuestionAndItsWord",
-            "TestWithCountCarriesTheCountThroughReasonOf"
+            "TestWithCountCarriesTheCountThroughReasonOf",
+            "TestARefusalCategoryIsHeldToTheClosedList"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -11107,6 +11640,31 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        }
+      ]
+    },
+    {
+      "owner": "pkg/runner/status",
+      "behavior": "What a run is doing, from its events: the step in progress, the tool being called, time, the conversation's size and cost, in one line",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "pkg/runner/status/status_test.go",
+          "tests": [
+            "TestTheLineSaysEachFieldTheRunReported",
+            "TestAHarnessThatReportsLessIsShownWithLess",
+            "TestTheChecklistsStatesAreEachSaid",
+            "TestALineTooLongGivesUpTheStepsWordsFirst",
+            "TestNothingAHarnessWritesMovesTheCursor",
+            "TestAFailureSaysWhereTheRunHadGot",
+            "TestTheLineOverRecordedRuns"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
         }
       ]
     },
@@ -12005,7 +12563,11 @@
             "TestOpenRefuses",
             "TestProjectAppliesTheRecordsEdits",
             "TestAFileWithNoTimesReadsAsItDid",
-            "TestWhenThingsHappenedIsNoPartOfTheMessages"
+            "TestWhenThingsHappenedIsNoPartOfTheMessages",
+            "TestProjectAnswersEachCallWithItsOwnResult",
+            "TestAClearReplacesTheResultItNames",
+            "TestAFileWithRepeatedCallIDsAnswersEachCall",
+            "TestProjectAnswersACallByItsPlace"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12013,6 +12575,17 @@
           "dependencyHints": [
             "source/file contract"
           ]
+        },
+        {
+          "path": "runnerimage/harness/convo/runtime_test.go",
+          "tests": [
+            "TestEveryNoteIsThePersonsOrTheRuntimes",
+            "TestTheRuntimesMessagesAreMarkedInTheMessages"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -12021,6 +12594,23 @@
       "behavior": "The harness's model clients: what a request carries on the wire, what a reply's stream adds up to, and how a failure is classed",
       "disposition": "retain",
       "files": [
+        {
+          "path": "runnerimage/harness/llm/answer_test.go",
+          "tests": [
+            "TestAnAnswerSchemaIsSentClosedAndWithoutAnnotations",
+            "TestASchemaAnAPICannotTakeIsNotSent",
+            "TestTheRequestForTheAnswerCarriesTheAPIsStructuredOutput",
+            "TestOnlyTheRequestForTheAnswerCarriesItsShape",
+            "TestAnExtraBodysResponseFormatIsKept",
+            "TestStrictToolsStayWithinAnthropicsLimits"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
         {
           "path": "runnerimage/harness/llm/anthropic_test.go",
           "tests": [
@@ -12037,9 +12627,25 @@
           ]
         },
         {
+          "path": "runnerimage/harness/llm/cache_test.go",
+          "tests": [
+            "TestResponsesMarksTheSystemPromptOnlyForAModelThatTakesBreakpoints",
+            "TestResponsesBreakpointKeepsEachRequestsBeginning",
+            "TestChatMarksTheRequestOnlyWhenSetTo",
+            "TestCacheWritesAreCountedApart"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
           "path": "runnerimage/harness/llm/chat_test.go",
           "tests": [
             "TestChatBuildsTheRequest",
+            "TestChatSendsReasoningBackInTheMemberTheServerReads",
             "TestChatReadsAReply",
             "TestChatReadsWhatServersDoDifferently",
             "TestChatFailures"
@@ -12050,6 +12656,51 @@
           "dependencyHints": [
             "HTTP transport"
           ]
+        },
+        {
+          "path": "runnerimage/harness/llm/effort_test.go",
+          "tests": [
+            "TestAnthropicAsksForAdaptiveThinkingAtTheEffortItIsGiven",
+            "TestAnthropicNamesTheAPIVersionItIsWrittenAgainst",
+            "TestResponsesAsksForTheEffortItIsGiven",
+            "TestGeminiAsksForTheThinkingLevelAndTheThoughtsItIsGiven"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
+          "path": "runnerimage/harness/llm/endings_test.go",
+          "tests": [
+            "TestARefusalIsReadOnEachAPI",
+            "TestAStopReasonNoClientKnowsKeepsItsWord",
+            "TestChatReadsAnOrdinaryEndingHoweverItsServerNamesIt",
+            "TestAnthropicReadsAReplyWithNoStopReasonAsAnAnswer"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/llm/fallback_test.go",
+          "tests": [
+            "TestAnthropicReadsEachDeclinedAttemptOfAFallback",
+            "TestAnthropicKeepsOnlyTheTextADecliningModelWrote",
+            "TestAnthropicMatchesEachDeclineToItsModelsAttempt",
+            "TestAnthropicIterationsWithNoFallbackAreTheReplysOwn",
+            "TestAnthropicSendsAFallbackBackAsItCame",
+            "TestAnthropicAsksForItsFallbackOnlyWhenTold",
+            "TestAnthropicReadsARefusalsDetails",
+            "TestGeminiNamesTheCategoryItWithheldAReplyFor"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/harness/llm/gemini_test.go",
@@ -12066,6 +12717,26 @@
           ]
         },
         {
+          "path": "runnerimage/harness/llm/nocalls_test.go",
+          "tests": [
+            "TestARequestForWordsOnlyKeepsTheToolsAndForbidsCalls"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/llm/parallel_test.go",
+          "tests": [
+            "TestARequestWithToolsLetsTheModelMakeSeveralCalls"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/harness/llm/responses_test.go",
           "tests": [
             "TestResponsesBuildsTheRequest",
@@ -12078,6 +12749,30 @@
           "dependencyHints": [
             "HTTP transport"
           ]
+        },
+        {
+          "path": "runnerimage/harness/llm/retryafter_test.go",
+          "tests": [
+            "TestTheWaitAServerAsksForIsReadInBothItsForms",
+            "TestAWaitTooLongToHoldIsStillAWait",
+            "TestADateIsMeasuredFromTheClockWhenTheAnswerHasNone"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
+          "path": "runnerimage/harness/llm/systemnotes_test.go",
+          "tests": [
+            "TestTheRuntimesMessagesAreSentApartOnlyWhereTheAPITakesThem"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/harness/llm/usage_test.go",
@@ -12098,6 +12793,48 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        }
+      ]
+    },
+    {
+      "owner": "runnerimage/harness/mcp",
+      "behavior": "The harness's client of its tool gateway: the session and its reopening, the protocol revision, the tool list's pages, a streamed answer among other messages, every form of a result, the size an answer may have, and the cancel notice",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "runnerimage/harness/mcp/mcp_test.go",
+          "tests": [
+            "TestASessionIsOpenedAndNamedOnEveryRequest",
+            "TestASessionTheServerForgotIsOpenedAgain",
+            "TestCallsThatMeetAForgottenSessionTogetherOpenOne",
+            "TestTheNewestRevisionIsOfferedAndAnOlderOneSpokenWhenTheServerAnswersIt",
+            "TestAServerThatNamesNoRevisionIsSpokenToInTheClients",
+            "TestTheToolListIsReadPageByPage",
+            "TestAToolListThatNeverEndsIsRefused",
+            "TestTheToolListIsReadEachTimeItIsAskedFor",
+            "TestAStreamedAnswerIsFoundAmongOtherMessages",
+            "TestAStreamThatEndsWithNoAnswerIsAnError",
+            "TestAResultIsReadInEachOfItsForms",
+            "TestAToolsErrorIsAResultAndTheServersRefusalIsAnError",
+            "TestACallWithNoArgumentsSendsAnEmptyObject",
+            "TestAnAnswerPastTheSizeCapIsRefused",
+            "TestAnAnswerThatIsNotJSONIsAnError",
+            "TestAnHTTPFailureCarriesTheStatusAndTheServersWords",
+            "TestACallGivenUpIsCancelledAtTheServer",
+            "TestAChangedToolListIsNoticedOnACallsStream",
+            "TestAChangedToolListIsNoticedOnTheServersOwnStream",
+            "TestNoStreamIsOpenedWhenTheServerSaysNothingOfChanges",
+            "TestAServerWithNoStreamOfItsOwnIsNotAskedAgainAndAFailingOneIs",
+            "TestAStreamThatEndsBeforeItsAnswerIsTakenUpWhereItEnded",
+            "TestAStreamThatNeverAnswersIsTakenUpAFewTimesThenGivenUp"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "real-time wait"
+          ]
         }
       ]
     },
@@ -12130,6 +12867,47 @@
       "disposition": "retain",
       "files": [
         {
+          "path": "runnerimage/harness/calllimit_test.go",
+          "tests": [
+            "TestACallPastItsLimitIsAnsweredAsTimedOut",
+            "TestAnErrorGivenAsTheLimitPassesIsStillTheGatewaysError"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/firstbyte_test.go",
+          "tests": [
+            "TestAFirstByteJumpIsSeenOnlyWhereTheBeginningHeld",
+            "TestATurnsFirstRequestIsComparedWithNothing"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/ledger_test.go",
+          "tests": [
+            "TestTheLedgerIsTheRecordsCallsEachOnceInTheOrderFirstMade",
+            "TestAResultIsPairedWithItsOwnCall",
+            "TestTheLedgerIsBoundedAndSaysWhatItLeftOut",
+            "TestALedgerLineIsOneLineWithNoPartOfASecret",
+            "TestThePersonsWordsArePutBackUnlessTheConversationStillHoldsThem",
+            "TestOnlyAToolThatReadsAPathNamesAFileRead",
+            "TestTheChecklistIsTheLatestItsToolGave",
+            "TestWhatFollowsASummaryIsMarkedAndScrubbedButForThePersonsWords",
+            "TestARepeatedResultIsFoldedInALoopsSummaryRequest",
+            "TestTheSummaryInstructionDoesNotGrow"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/harness/longrun_test.go",
           "tests": [
             "TestScrubTextReplacesEachSecretShapeAndNothingElse",
@@ -12150,9 +12928,89 @@
           "dependencyHints": []
         },
         {
+          "path": "runnerimage/harness/resultpart_test.go",
+          "tests": [
+            "TestEachFormOfAResultReachesTheModelOrIsSaid"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/retrywait_test.go",
+          "tests": [
+            "TestTheComputedWaitIsBetweenHalfOfItAndTheWhole",
+            "TestAChanceOutsideItsRangeIsTakenAsTheNearestEnd",
+            "TestAWaitEndsWhenTheTurnDoes",
+            "TestARetrysWarningCarriesTheWaitThatWasMade",
+            "TestAWaitTheServerAsksForIsMadeWhole",
+            "TestAWaitLongerThanThePolicysLongestEndsTheRetries",
+            "TestAnOverloadedServerIsRetriedOnItsOwnSchedule",
+            "TestAnOverloadIsRetriedOnTheOrdinaryScheduleWhenItHasNoneOfItsOwn",
+            "TestOverloadsAndOtherFailuresAreCountedApart",
+            "TestAnOverloadedServersOwnWaitIsHeldToTheOverloadSchedulesLongest"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/runtimevoice_test.go",
+          "tests": [
+            "TestEveryMessageTheHarnessAddsGoesThroughItsPlaces",
+            "TestSayMarksTheRuntimesMessages"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "runnerimage/harness/serve_permission_test.go",
+          "tests": [
+            "TestEachPermissionAnswerReachesTheCallItNames",
+            "TestAPermissionWaitThatEndsIsForgotten"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/size_test.go",
+          "tests": [
+            "TestTheSizeEstimateFollowsTheCountsOfCodeAndProse",
+            "TestWithNoCountsTheEstimateIsTheFixedRate",
+            "TestAfterTheLastCountTheEstimateAddsEverythingSaidSince",
+            "TestTheRateNeverMovesTheSizeAConversationIsSummarisedAt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "runnerimage/harness/timing_test.go",
           "tests": [
             "TestAModelsNameIsWrittenDownOnlyWhenItIsOne"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/harness/toolschanged_test.go",
+          "tests": [
+            "TestAChangedToolListReachesTheNextRequestAndIsSaidSo",
+            "TestAListThatSaysItChangedButDidNotChangesNothing",
+            "TestAChangedListThatCannotBeReadIsReadBeforeTheRequestAfter"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12194,7 +13052,8 @@
             "TestASharedFolderLinkIsNotFollowedOut",
             "TestTwoHostsAreNamedByTheirQuestions",
             "TestAskpassPrintsOnlyAHostsPasswordOrPassphrase",
-            "TestTheScrubMasksEverySpelling"
+            "TestTheScrubMasksEverySpelling",
+            "TestATransferIsGivenNoLongerThanTheLongestCommand"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12966,6 +13825,30 @@
           ]
         },
         {
+          "path": "runnerimage/toolsrv/cancel_linux_test.go",
+          "tests": [
+            "TestACancelledCommandIsEndedWithWhatItStarted",
+            "TestACallCancelledBeforeItStartsIsNotRun"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/toolsrv/cancel_test.go",
+          "tests": [
+            "TestACancelNoticeFindsItsCallByID"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/toolsrv/checklist_test.go",
           "tests": [
             "TestTheChecklistFollowsItsGrant",
@@ -12978,7 +13861,8 @@
             "TestAPersistentAgentKeepsItsChecklistInItsDataFolder",
             "TestTheRunnerGetsACopyOfEachListSavedOrRead",
             "TestTheChecklistCopyStaysUnderTheOutputFolder",
-            "TestTheChecklistCopyIsWrittenOnlyAsAFile"
+            "TestTheChecklistCopyIsWrittenOnlyAsAFile",
+            "TestTheChecklistsAnswerReadsBackAsItsState"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13086,6 +13970,19 @@
             "TestSearchInputsFollowsTheReleasesDefault",
             "TestAnUnknownDefaultViewIsRefused",
             "TestAnIndexWithoutADefaultViewIsUnchanged"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "runnerimage/toolsrv/definitions_test.go",
+          "tests": [
+            "TestTheToolDefinitionsMatchTheirGoldenFiles",
+            "TestEachSetOfToolDefinitionsStaysUnderItsCeiling"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13358,6 +14255,27 @@
           ]
         },
         {
+          "path": "runnerimage/toolsrv/list_test.go",
+          "tests": [
+            "TestAReadToolTakesAListOfPaths",
+            "TestAnItemThatFailsIsThatPartsError",
+            "TestAListIsAskedForOnce",
+            "TestAListPastTheResultsSizeSaysWhatItLeftOut",
+            "TestEachItemIsCountedAsACallOfItsOwn",
+            "TestAFetchedListPassesTheNetworkRulesItemByItem",
+            "TestGrepTakesAListOfPatterns",
+            "TestTheListsCostTheToolDefinitionsLittle",
+            "TestAGrepListOverTheInputsIsThePersonsInput"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "source/file contract"
+          ]
+        },
+        {
           "path": "runnerimage/toolsrv/logo_test.go",
           "tests": [
             "TestRenderLogoIsReencoded",
@@ -13397,6 +14315,20 @@
             "TestAScratchPathThatIsNotThereSaysWhatIs",
             "TestAFileSearchedPieceByPieceIsPointedOut",
             "TestGrepOfOneFileIsCountedWithItsOtherSearches"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "runnerimage/toolsrv/overlap_test.go",
+          "tests": [
+            "TestEveryToolIsClassedAsOverlappingOrAlone",
+            "TestOverlappingIsSortedAndHoldsNoToolThatWrites",
+            "TestEveryToolCarriesItsReadOnlyMark"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13665,6 +14597,23 @@
           ]
         },
         {
+          "path": "runnerimage/toolsrv/sidebyside_test.go",
+          "tests": [
+            "TestReadsSentTogetherAreAnsweredSideBySide",
+            "TestAtMostEightReadsRunAtOnce",
+            "TestNoNameIsCheckedWhileAWriteRuns",
+            "TestWhatCallsRecordHoldsWhenTheyRunTogether",
+            "TestTwoReadsOfAnInputAtOnceScanItOnce"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
           "path": "runnerimage/toolsrv/skills_test.go",
           "tests": [
             "TestSkillReadFollowsItsGrant",
@@ -13679,6 +14628,16 @@
           "dependencyHints": [
             "source/file contract"
           ]
+        },
+        {
+          "path": "runnerimage/toolsrv/strict_test.go",
+          "tests": [
+            "TestEveryToolIsClassedAsStrictOrNot"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/toolsrv/swap_test.go",
@@ -13792,6 +14751,17 @@
             "source/file contract",
             "real-time wait"
           ]
+        },
+        {
+          "path": "runnerimage/toolsrv/wording_test.go",
+          "tests": [
+            "TestARenamedParameterKeepsItsOldName",
+            "TestAWordSearchPointsToGrepOnlyWhereItIsGranted"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },

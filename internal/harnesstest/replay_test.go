@@ -42,23 +42,16 @@ var replays = []replay{
 	{name: "a round of searches made over and over, summary or not", play: repeatedRound(false)},
 	{name: "replies that stop carrying reasoning", play: reasoningStops,
 		defect: "a model that was reasoning and has stopped is left to go on as it is"},
-	{name: "a server that gives its calls no ids", play: callsWithoutIDs,
-		defect: "a call whose id an earlier reply used is answered with the earlier call's result"},
-	{name: "a refusal", play: refusals,
-		defect: "a reply the model refused to give ends the turn as answered, or as a broken connection"},
-	{name: "an answer the content filter ended", play: filteredAnswers,
-		defect: "an answer the server's filter cut short ends the turn as answered"},
-	{name: "an empty reply", play: emptyReplies,
-		defect: "a reply with no text and no call ends the turn as answered, with nothing"},
-	{name: "a stream that breaks in the middle of a reply", play: brokenStreams,
-		defect: "the text and reasoning of a reply that broke off stay in the events, before those of the reply that replaced it"},
+	{name: "a server that gives its calls no ids", play: callsWithoutIDs},
+	{name: "a refusal", play: refusals},
+	{name: "an answer the content filter ended", play: filteredAnswers},
+	{name: "an empty reply", play: emptyReplies},
+	{name: "a stream that breaks in the middle of a reply", play: brokenStreams},
 	{name: "an overload reported in the middle of a reply", play: overloadedStreams},
 	{name: "a reply cut at its output limit", play: cutReplies},
 	{name: "a stream that holds what no API sends", play: garbledStreams},
-	{name: "a tool call that never returns", play: hungCall,
-		defect: "a call that never returns holds the turn until the run is stopped from outside"},
-	{name: "a wait the server asks for as a date", play: retryAfterADate,
-		defect: "Retry-After given as a date is not read, and the request is sent again at once"},
+	{name: "a tool call that never returns", play: hungCall},
+	{name: "a wait the server asks for as a date", play: retryAfterADate},
 }
 
 func TestReplays(t *testing.T) {
@@ -195,34 +188,87 @@ func reasoningStops(t *testing.T) []string {
 }
 
 // callsWithoutIDs is a Chat Completions server that gives no call an id,
-// over three replies of one call each. Every call has a result of its own.
+// over three replies of one call each, and a fourth reply of one call once
+// the conversation is carried on by a new process. Every call has a result
+// of its own.
 func callsWithoutIDs(t *testing.T) []string {
 	ask := func(path string) scriptedmodel.Step {
 		return scriptedmodel.ToolCalls(scriptedmodel.Call{Name: "fs_read", Arguments: `{"path":"` + path + `"}`}).WithoutCallIDs()
 	}
-	model := scriptedmodel.New(t, ask("one.txt"), ask("two.txt"), ask("three.txt"), scriptedmodel.Text("Three files read."))
+	model := scriptedmodel.New(t,
+		ask("one.txt"), ask("two.txt"), ask("three.txt"), scriptedmodel.Text("Three files read."),
+		ask("four.txt"), scriptedmodel.Text("Four files read."),
+	)
 	g := newGateway(t, "fs_read")
-	g.call = func(_ context.Context, _ string, args json.RawMessage) (string, string) {
-		var a struct{ Path string }
-		_ = json.Unmarshal(args, &a)
-		return textResult("the contents of " + a.Path), ""
-	}
-	code, _, stderr := run(t, model, g, runOpts{configEdit: chat(model, nil)})
-	reqs := model.Requests()
-	if code != harness.ExitAnswered || len(reqs) != 4 || len(g.called()) != 3 {
+	g.call = contentsOfPath
+	dir := t.TempDir()
+	code, _, stderr := run(t, model, g, runOpts{dir: dir, configEdit: chat(model, nil)})
+	if reqs := model.Requests(); code != harness.ExitAnswered || len(reqs) != 4 || len(g.called()) != 3 {
 		t.Fatalf("exit %d after %d requests and %d calls, stderr: %s", code, len(reqs), len(g.called()), stderr)
+	}
+	code, _, stderr = run(t, model, g, runOpts{dir: dir, task: "And four.txt.", configEdit: chat(model, nil)})
+	reqs := model.Requests()
+	if code != harness.ExitAnswered || len(reqs) != 6 || len(g.called()) != 4 {
+		t.Fatalf("carried on: exit %d after %d requests and %d calls, stderr: %s", code, len(reqs), len(g.called()), stderr)
 	}
 
 	var wrong faults
-	var results []string
-	for _, m := range reqs[3].Messages {
-		for _, r := range m.Results {
-			results = append(results, r.Text)
+	for i, r := range reqs {
+		// The first request has no call yet, and each one after it one
+		// more, but for the request the new process opens with.
+		calls := min(i, 3)
+		if i == 5 {
+			calls = 4
+		}
+		for _, w := range ownResults(r, calls, true) {
+			wrong.add("request %d: %s", i+1, w)
 		}
 	}
-	want := []string{"the contents of one.txt", "the contents of two.txt", "the contents of three.txt"}
-	if strings.Join(results, " | ") != strings.Join(want, " | ") {
-		wrong.add("the model was sent the results %q, want %q", results, want)
+	return wrong
+}
+
+// contentsOfPath is a file tool whose result names the path it was asked
+// for.
+func contentsOfPath(_ context.Context, _ string, args json.RawMessage) (string, string) {
+	var a struct{ Path string }
+	_ = json.Unmarshal(args, &a)
+	return textResult("the contents of " + a.Path), ""
+}
+
+// ownResults is what is wrong with the calls and results a request carries,
+// where the request is to carry so many calls to contentsOfPath: each call
+// is followed by a result that has the call's id and names the call's path,
+// and, with distinct, no id names two calls.
+func ownResults(r scriptedmodel.Request, calls int, distinct bool) []string {
+	var wrong faults
+	var open []scriptedmodel.Call
+	ids := map[string]bool{}
+	n := 0
+	for _, m := range r.Messages {
+		for _, res := range m.Results {
+			if len(open) == 0 {
+				wrong.add("the result %q answers no call", res.Text)
+				continue
+			}
+			c := open[0]
+			open = open[1:]
+			var a struct{ Path string }
+			_ = json.Unmarshal([]byte(c.Arguments), &a)
+			if res.CallID != c.ID || res.Text != "the contents of "+a.Path {
+				wrong.add("the call %s for %s was answered with the result %s, %q", c.ID, a.Path, res.CallID, res.Text)
+			}
+		}
+		for _, c := range m.Calls {
+			if c.ID == "" || (distinct && ids[c.ID]) {
+				wrong.add("the id %q names more than one call", c.ID)
+			}
+			ids[c.ID] = true
+			open = append(open, c)
+			n++
+		}
+	}
+	if n != calls || len(open) != 0 {
+		wrong.add("%d call(s), %d of them not answered, want %d answered", n, len(open), calls)
 	}
 	return wrong
 }
@@ -325,25 +371,28 @@ func emptyReplies(t *testing.T) []string {
 	})
 }
 
-// brokenStreams is a connection that drops part way through a reply, and
-// the whole reply when the request is sent again. A reader of the events
-// puts the reply together once.
+// brokenStreams is a connection that closes half way through a reply's
+// text. The request is sent again, and the warning that says so takes back
+// what the broken reply streamed: a reader of the events holds the text and
+// the reasoning of the reply that replaced it, once.
 func brokenStreams(t *testing.T) []string {
 	const reasoning, answer = "Weighing what the file holds.", "The whole answer."
 	steps := func() []scriptedmodel.Step {
 		return []scriptedmodel.Step{
-			scriptedmodel.Drop("Half of an ans").WithReasoning(reasoning),
+			scriptedmodel.Drop("Half of an answer").WithReasoning(reasoning),
 			scriptedmodel.Text(answer).WithReasoning(reasoning),
 		}
 	}
 	return onEachAPI(t, retry(1, 0, 5, 0), steps, func(o outcome, wrong func(string, ...any)) {
 		o.played(o.code == harness.ExitAnswered && o.end().Text == answer && len(o.model.Requests()) == 2 && len(warnings(o.events, proto.WarnRetry)) == 1,
 			"the request was to be sent again once and answered")
-		if got := joined(o.events, proto.TypeText); got != answer {
-			wrong("the events' text reads %q, the reply %q", got, answer)
+		o.played(joined(o.events, proto.TypeText) == "Half of "+answer && joined(o.events, proto.TypeReasoning) == reasoning+reasoning,
+			"the broken reply was to stream its reasoning and half its text before the connection closed")
+		if got := read(o.events, proto.TypeText); got != answer {
+			wrong("a reader of the events holds the text %q, the reply %q", got, answer)
 		}
-		if got := joined(o.events, proto.TypeReasoning); got != reasoning {
-			wrong("the events' reasoning reads %q, the reply's %q", got, reasoning)
+		if got := read(o.events, proto.TypeReasoning); got != reasoning {
+			wrong("a reader of the events holds the reasoning %q, the reply's %q", got, reasoning)
 		}
 	})
 }
@@ -415,10 +464,9 @@ func garbledStreams(t *testing.T) []string {
 	})
 }
 
-// hungCall is a tool that never answers one call. The configuration has no
-// time limit for a call to set, so the run is given three seconds from
-// outside, and the harness has until then to give the call up and ask the
-// model what next.
+// hungCall is a tool that never answers one call. A call is given one
+// second and the run three from outside: the harness has until then to give
+// the call up and ask the model what next.
 func hungCall(t *testing.T) []string {
 	model := scriptedmodel.New(t, asks("c1", "fs_read", `{"path":"a.txt"}`), scriptedmodel.Text("The file could not be read."))
 	g := newGateway(t, "fs_read")
@@ -429,7 +477,7 @@ func hungCall(t *testing.T) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	o := outcome{t: t, api: "anthropic", model: model, gateway: g}
-	o.code, o.events, o.stderr = run(t, model, g, runOpts{ctx: ctx})
+	o.code, o.events, o.stderr = run(t, model, g, runOpts{ctx: ctx, configEdit: set("callTimeoutSeconds", 1)})
 	o.played(len(g.called()) == 1, "the call was to reach the tool once")
 
 	var wrong faults
@@ -442,19 +490,22 @@ func hungCall(t *testing.T) []string {
 	return wrong
 }
 
-// retryAfterADate is a rate limit whose Retry-After names a moment three
-// seconds on, as an HTTP date, where the harness's own wait would be none.
+// retryAfterADate is a rate limit whose Retry-After names, as an HTTP date,
+// the moment one second after the answer's own date, where the harness's
+// own wait would be none.
 func retryAfterADate(t *testing.T) []string {
 	return onEachAPI(t, retry(1, 0, 10, 0), func() []scriptedmodel.Step {
-		at := time.Now().Add(3 * time.Second).UTC().Format(http.TimeFormat)
+		sent := time.Date(2026, time.December, 7, 10, 0, 0, 0, time.UTC)
 		return []scriptedmodel.Step{
-			scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").WithHeader("Retry-After", at),
+			scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").
+				WithHeader("Date", sent.Format(http.TimeFormat)).
+				WithHeader("Retry-After", sent.Add(time.Second).Format(http.TimeFormat)),
 			scriptedmodel.Text("Here."),
 		}
 	}, func(o outcome, wrong func(string, ...any)) {
 		w := warnings(o.events, proto.WarnRetry)
 		o.played(o.code == harness.ExitAnswered && len(o.model.Requests()) == 2 && len(w) == 1, "the request was to be sent again once and answered")
-		if w[0].RetryAfterSeconds < 1 {
+		if w[0].RetryAfterSeconds != 1 || w[0].WaitMs != 1000 {
 			wrong("the wait the server asked for was not read: %s", w[0].Text)
 		}
 	})

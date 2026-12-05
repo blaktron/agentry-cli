@@ -7,12 +7,14 @@
 package toolsrv
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -162,26 +164,32 @@ func TestInputsToolsOnTheWire(t *testing.T) {
 	t.Run("with inputs channel", func(t *testing.T) {
 		spec := inputsSpec(t)
 		mustWrite(t, filepath.Join(spec.InputsDir, "in.txt"), []byte("payload"))
+		mustWrite(t, filepath.Join(spec.InputsDir, "in2.txt"), []byte("more"))
 		call := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_input","arguments":{"path":"in.txt"}}}`
-		resps := runServe(t, spec, initLine, listLine, call)
+		list := `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_input","arguments":{"paths":["in.txt","none.txt"],"fresh":true}}}`
+		stubbed := `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"read_input","arguments":{"paths":["in2.txt","in.txt"]}}}`
+		// The calls of one reply may run side by side, and each of these
+		// depends on what the one before it read, so each comes in a reply
+		// of its own.
+		resps := runServeInReplies(t, spec, []string{initLine, listLine, call}, []string{list}, []string{stubbed})
 
 		names := toolNames(t, resps[1])
 		if got := strings.Join(names, ","); got != "list_inputs,read_input,write_report" {
 			t.Fatalf("tool surface = %q", got)
 		}
-		// Schema spot-checks: read_input requires path; list_inputs does not.
+		// Schema spot-checks: read_input takes path or paths, so neither is
+		// required alone; list_inputs requires nothing.
 		tools := resultOf(t, resps[1])["tools"].([]any)
 		for _, raw := range tools {
 			tool := raw.(map[string]any)
 			schema := tool["inputSchema"].(map[string]any)
 			switch tool["name"] {
 			case ToolReadInput:
-				req, _ := schema["required"].([]any)
-				if len(req) != 1 || req[0] != "path" {
+				if req, ok := schema["required"]; ok {
 					t.Errorf("read_input required = %v", req)
 				}
 				props := schema["properties"].(map[string]any)
-				for _, p := range []string{"path", "offset", "maxBytes"} {
+				for _, p := range []string{"path", "paths", "offset", "maxBytes"} {
 					if _, ok := props[p]; !ok {
 						t.Errorf("read_input schema lacks %q", p)
 					}
@@ -203,6 +211,20 @@ func TestInputsToolsOnTheWire(t *testing.T) {
 		resource, _ := content["resource"].(map[string]any)
 		if content["type"] != "resource" || resource["text"] != "payload" || resource["uri"] != InputResourceURI || resource["mimeType"] != "text/plain" {
 			t.Errorf("read_input content = %v", content)
+		}
+		// A list's answer with a failed part among them holds more than the
+		// person's input, and is scanned as a single call's error is.
+		res = resultOf(t, resps[3])
+		content = res["content"].([]any)[0].(map[string]any)
+		if text, _ := content["text"].(string); res["isError"] != false || content["type"] != "text" ||
+			!strings.HasPrefix(text, "## path \"in.txt\"\npayload\n\n## path \"none.txt\" (failed)\n") {
+			t.Errorf("read_input's list over the wire = %v", res)
+		}
+		// A list whose last item is answered as unchanged is still the
+		// person's input.
+		res = resultOf(t, resps[4])
+		if content := res["content"].([]any)[0].(map[string]any); content["type"] != "resource" {
+			t.Errorf("a list ending in an unchanged item over the wire = %v", res)
 		}
 	})
 	t.Run("without inputs channel the tools do not exist", func(t *testing.T) {
@@ -282,7 +304,7 @@ func (failWriter) Write([]byte) (int, error) { return 0, errors.New("pipe closed
 func TestWriteMsgFailuresAreLoggedNotFatal(t *testing.T) {
 	t.Run("write failure", func(t *testing.T) {
 		var logs strings.Builder
-		s := &server{out: failWriter{}, logw: &logs, tools: map[string]toolDef{}}
+		s := &server{serverState: &serverState{out: failWriter{}, logw: &logs, tools: map[string]toolDef{}}, callState: &callState{}}
 		s.writeResult(json.RawMessage("1"), map[string]any{})
 		if !strings.Contains(logs.String(), "write response") {
 			t.Errorf("logs = %q", logs.String())
@@ -290,7 +312,7 @@ func TestWriteMsgFailuresAreLoggedNotFatal(t *testing.T) {
 	})
 	t.Run("unmarshalable result", func(t *testing.T) {
 		var logs strings.Builder
-		s := &server{out: io.Discard, logw: &logs, tools: map[string]toolDef{}}
+		s := &server{serverState: &serverState{out: io.Discard, logw: &logs, tools: map[string]toolDef{}}, callState: &callState{}}
 		s.writeMsg(rpcResponse{JSONRPC: "2.0", ID: json.RawMessage("1"), Result: make(chan int)})
 		if !strings.Contains(logs.String(), "marshal response") {
 			t.Errorf("logs = %q", logs.String())
@@ -378,11 +400,11 @@ func TestAReportNeverHoldsARunSecret(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s not granted", tool)
 		}
-		got, isErr := d.call(rawArgs(t, map[string]any{"path": "found.md", "content": "found " + value + " in Dockerfile:2"}))
+		got, isErr := d.call(s, rawArgs(t, map[string]any{"path": "found.md", "content": "found " + value + " in Dockerfile:2"}))
 		if !isErr || !strings.Contains(got, env) || strings.Contains(got, value) {
 			t.Errorf("%s with a run secret's value = (%q, %v)", tool, got, isErr)
 		}
-		got, isErr = d.call(rawArgs(t, map[string]any{"path": "found.md", "content": "a token at Dockerfile:2"}))
+		got, isErr = d.call(s, rawArgs(t, map[string]any{"path": "found.md", "content": "a token at Dockerfile:2"}))
 		if isErr {
 			t.Errorf("%s without one = (%q, %v)", tool, got, isErr)
 		}
@@ -402,4 +424,72 @@ func TestAReportNeverHoldsARunSecret(t *testing.T) {
 	if entries, _ := os.ReadDir(filepath.Join(spec.OutDir, "reports")); len(entries) != 1 {
 		t.Errorf("reports/ holds %d entries after the refused export, want only the found.md write_report left there, and no PDF", len(entries))
 	}
+}
+
+// answers is the server's output, which tells how many answers it holds.
+type answers struct {
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	wrote chan struct{}
+}
+
+func (a *answers) Write(p []byte) (int, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n, err := a.buf.Write(p)
+	select {
+	case a.wrote <- struct{}{}:
+	default:
+	}
+	return n, err
+}
+
+func (a *answers) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return bytes.Count(a.buf.Bytes(), []byte("\n"))
+}
+
+// runServeInReplies is runServe with the requests sent in groups, as the
+// calls of successive model replies are: each group goes in once every
+// request before it is answered.
+func runServeInReplies(t *testing.T, spec *Spec, groups ...[]string) []map[string]any {
+	t.Helper()
+	in, feed := io.Pipe()
+	out := &answers{wrote: make(chan struct{}, 1)}
+	var logs bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- Serve(in, out, &logs, spec) }()
+	var all []string
+	asked := 0
+	for _, group := range groups {
+		for out.count() < asked {
+			<-out.wrote
+		}
+		for _, line := range group {
+			if _, err := io.WriteString(feed, line+"\n"); err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, line)
+			if strings.Contains(line, `"id"`) {
+				asked++
+			}
+		}
+	}
+	_ = feed.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("Serve: %v (logs: %s)", err, logs.String())
+	}
+	var resps []map[string]any
+	for _, line := range strings.Split(out.buf.String(), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("response line %q is not JSON: %v", line, err)
+		}
+		resps = append(resps, m)
+	}
+	return inRequestOrder(all, resps)
 }

@@ -37,14 +37,28 @@ type gateway struct {
 	// tools is what tools/list answers, pageSize a page (0 is all at once).
 	tools    []string
 	pageSize int
+	// readOnly are the tools the listing marks read-only.
+	readOnly map[string]bool
+	// definitions, when set, is what tools/list answers in place of tools:
+	// the tools as a real server lists them.
+	definitions json.RawMessage
 	// call answers tools/call: a result object, or a JSON-RPC error.
 	call func(ctx context.Context, name string, args json.RawMessage) (result string, rpcError string)
-	// stream answers tools/call as an event stream.
-	stream bool
+	// stream answers tools/call as an event stream, with notices among the
+	// messages before the answer.
+	stream  bool
+	notices []string
+	// listChanged says the gateway tells its clients of a changed tool
+	// list. It offers no stream of its own: a GET is answered 405.
+	listChanged bool
 
 	mu      sync.Mutex
 	calls   []string
 	headers []http.Header
+	// ids are the request ids of the calls, in the order they arrived, and
+	// cancels the request ids the gateway was told are cancelled.
+	ids     []int64
+	cancels []int64
 }
 
 func newGateway(t *testing.T, tools ...string) *gateway {
@@ -66,7 +80,26 @@ func (g *gateway) called() []string {
 	return append([]string(nil), g.calls...)
 }
 
+// cancelled is the request ids of the calls made and of those the gateway
+// was told are cancelled.
+func (g *gateway) cancelled() (calls, cancels []int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]int64(nil), g.ids...), append([]int64(nil), g.cancels...)
+}
+
+// setTools changes what tools/list answers.
+func (g *gateway) setTools(tools ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.tools = tools
+}
+
 func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		http.Error(w, "no stream", http.StatusMethodNotAllowed)
+		return
+	}
 	var msg struct {
 		ID     *int64 `json:"id"`
 		Method string `json:"method"`
@@ -74,6 +107,7 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 			Name      string          `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 			Cursor    string          `json:"cursor"`
+			RequestID *int64          `json:"requestId"`
 		} `json:"params"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
@@ -101,6 +135,9 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = fmt.Fprintf(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n")
+			for _, n := range g.notices {
+				_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", n)
+			}
 			_, _ = fmt.Fprintf(w, "event: message\ndata: %s\n\n", body)
 			return
 		}
@@ -111,28 +148,49 @@ func (g *gateway) serve(w http.ResponseWriter, r *http.Request) {
 	switch msg.Method {
 	case "initialize":
 		w.Header().Set("Mcp-Session-Id", "session-1")
-		answer(`{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"gateway","version":"test"}}`, "")
+		answer(fmt.Sprintf(`{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":%t}},"serverInfo":{"name":"gateway","version":"test"}}`, g.listChanged), "")
 	case "notifications/initialized":
 		w.WriteHeader(http.StatusAccepted)
+	case "notifications/cancelled":
+		if msg.ID != nil || msg.Params.RequestID == nil {
+			http.Error(w, "a cancel notice has no id of its own and names a request", http.StatusBadRequest)
+			return
+		}
+		g.mu.Lock()
+		g.cancels = append(g.cancels, *msg.Params.RequestID)
+		g.mu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
 	case "tools/list":
+		if g.definitions != nil {
+			answer(`{"tools":`+string(g.definitions)+`}`, "")
+			return
+		}
+		g.mu.Lock()
+		tools := g.tools
+		g.mu.Unlock()
 		start := 0
 		if msg.Params.Cursor != "" {
 			_, _ = fmt.Sscanf(msg.Params.Cursor, "%d", &start)
 		}
-		end := len(g.tools)
+		end := len(tools)
 		next := ""
 		if g.pageSize > 0 && start+g.pageSize < end {
 			end = start + g.pageSize
 			next = fmt.Sprintf(`,"nextCursor":"%d"`, end)
 		}
 		var items []string
-		for _, name := range g.tools[start:end] {
-			items = append(items, fmt.Sprintf(`{"name":%q,"description":"The %s tool.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}}}}`, name, name))
+		for _, name := range tools[start:end] {
+			mark := ""
+			if g.readOnly[name] {
+				mark = `,"annotations":{"readOnlyHint":true}`
+			}
+			items = append(items, fmt.Sprintf(`{"name":%q,"description":"The %s tool.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}}}%s}`, name, name, mark))
 		}
 		answer(fmt.Sprintf(`{"tools":[%s]%s}`, strings.Join(items, ","), next), "")
 	case "tools/call":
 		g.mu.Lock()
 		g.calls = append(g.calls, msg.Params.Name+" "+string(msg.Params.Arguments))
+		g.ids = append(g.ids, *msg.ID)
 		g.mu.Unlock()
 		answer(g.call(r.Context(), msg.Params.Name, msg.Params.Arguments))
 	default:
@@ -264,6 +322,25 @@ func joined(events []proto.Event, typ string) string {
 		}
 	}
 	return b.String()
+}
+
+// read is the text of the events of typ as a reader of the stream holds it:
+// what a request streamed before it failed and was sent again is dropped,
+// as the retry's warning says.
+func read(events []proto.Event, typ string) string {
+	var whole, reply strings.Builder
+	for _, ev := range events {
+		switch {
+		case ev.Type == typ:
+			reply.WriteString(ev.Text)
+		case ev.Type == proto.TypeUsage, ev.Type == proto.TypeTurnEnd:
+			whole.WriteString(reply.String())
+			reply.Reset()
+		case ev.Type == proto.TypeWarning && ev.Code == proto.WarnRetry:
+			reply.Reset()
+		}
+	}
+	return whole.String() + reply.String()
 }
 
 func TestOneRunEndToEnd(t *testing.T) {
@@ -635,12 +712,13 @@ func TestTheStepLimitEndsATurn(t *testing.T) {
 
 func TestNothingIsSentOnAConfigurationThatCannotBeUsed(t *testing.T) {
 	cases := map[string]func(map[string]any){
-		"an unknown field":         func(c map[string]any) { c["tools"] = []string{"shell"} },
-		"a second tool source":     func(c map[string]any) { c["gateway"].(map[string]any)["also"] = "http://other/mcp" },
-		"another version":          func(c map[string]any) { c["version"] = proto.Version + 1 },
-		"an API it does not speak": func(c map[string]any) { c["model"].(map[string]any)["api"] = "telepathy" },
-		"no gateway":               func(c map[string]any) { delete(c, "gateway") },
-		"no key variable":          func(c map[string]any) { c["model"].(map[string]any)["keyEnv"] = "" },
+		"an unknown field":                  func(c map[string]any) { c["tools"] = []string{"shell"} },
+		"a second tool source":              func(c map[string]any) { c["gateway"].(map[string]any)["also"] = "http://other/mcp" },
+		"another version":                   func(c map[string]any) { c["version"] = proto.Version + 1 },
+		"an API it does not speak":          func(c map[string]any) { c["model"].(map[string]any)["api"] = "telepathy" },
+		"no gateway":                        func(c map[string]any) { delete(c, "gateway") },
+		"no key variable":                   func(c map[string]any) { c["model"].(map[string]any)["keyEnv"] = "" },
+		"cache markers on the Messages API": func(c map[string]any) { c["model"].(map[string]any)["cacheControl"] = true },
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1098,5 +1176,328 @@ func TestAConversationsCostIsARunningTotalFromItsRecord(t *testing.T) {
 	_, events, _ = run(t, model2, g, runOpts{})
 	if got := costs(events); len(got) != 1 || got[0] != 0 {
 		t.Errorf("with no prices: %v", got)
+	}
+}
+
+// A server may use a call id of its own again in a later reply. Each call
+// is still answered with its own result, and the server is sent back the
+// ids it gave, as it gave them.
+func TestACallIDTheServerUsesAgainNamesANewCall(t *testing.T) {
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				asks("c1", "fs_read", `{"path":"one.txt"}`),
+				asks("c1", "fs_read", `{"path":"two.txt"}`),
+				asks("c1", "fs_read", `{"path":"three.txt"}`),
+				scriptedmodel.Text("Three files read."),
+				asks("c1", "fs_read", `{"path":"four.txt"}`),
+				scriptedmodel.Text("Four files read."),
+			)
+			g := newGateway(t, "fs_read")
+			g.call = contentsOfPath
+			dir := t.TempDir()
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("exit %d, stderr: %s", code, stderr)
+			}
+			// A new process carries the conversation on from its record.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "And four.txt.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			reqs := model.Requests()
+			if len(reqs) != 6 || len(g.called()) != 4 {
+				t.Fatalf("%d requests and %d calls, want 6 and 4", len(reqs), len(g.called()))
+			}
+			for i, r := range reqs {
+				calls := min(i, 3)
+				if i == 5 {
+					calls = 4
+				}
+				for _, w := range ownResults(r, calls, false) {
+					t.Errorf("request %d: %s", i+1, w)
+				}
+				for _, m := range r.Messages {
+					for _, c := range m.Calls {
+						if c.ID != "c1" {
+							t.Errorf("request %d: the call for %s went back as %q, the server named it c1", i+1, c.Arguments, c.ID)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// refusalWords is what a server says with a reply it refuses, on the APIs
+// that carry words with one.
+const refusalWords = "I can't help with that request."
+
+// saidBefore is the text of the one message a request carries as the
+// model's own, whatever role the API gives the model.
+func saidBefore(t *testing.T, r scriptedmodel.Request) string {
+	t.Helper()
+	var said []string
+	for _, m := range r.Messages {
+		if m.Role == "assistant" || m.Role == "model" {
+			said = append(said, m.Text)
+		}
+	}
+	if len(said) != 1 {
+		t.Fatalf("the request carries %d messages of the model's (%s), want 1", len(said), roles(r))
+	}
+	return said[0]
+}
+
+func TestARefusedReplyEndsTheTurnAsRefused(t *testing.T) {
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t, scriptedmodel.Refused(refusalWords), scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndRefused || end.Text != "" {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			// The runner is not asked whether a refused turn ends there.
+			if got, want := types(events), "ready usage error turn_end"; got != want {
+				t.Errorf("events: %s, want %s", got, want)
+			}
+			failure := last(t, events, proto.TypeError)
+			if failure.Class != proto.ClassRefusal || failure.Text == "" {
+				t.Errorf("the failure: %+v", failure)
+			}
+			// The Anthropic API ends a refused reply with no words.
+			if api.name != "anthropic" && !strings.Contains(failure.Text, refusalWords) {
+				t.Errorf("the failure leaves out the server's words: %q", failure.Text)
+			}
+
+			// The conversation goes on, and the refusal is not in it as
+			// something the model said.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			if said := saidBefore(t, model.Requests()[1]); said == "" || strings.Contains(said, refusalWords) {
+				t.Errorf("the refused reply went back to the model as %q", said)
+			}
+		})
+	}
+}
+
+func TestAnAnswerTheFilterEndedIsARefusal(t *testing.T) {
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				scriptedmodel.Filtered("The first step is to").WithUsage(scriptedmodel.Usage{Input: 40, Output: 6}),
+				scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndRefused {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if failure := last(t, events, proto.TypeError); failure.Class != proto.ClassRefusal || failure.Text == "" {
+				t.Errorf("the failure: %+v", failure)
+			}
+			// What arrived before the filter was shown as it came, and the
+			// request is counted.
+			if got := joined(events, proto.TypeText); got != "The first step is to" {
+				t.Errorf("the text that arrived: %q", got)
+			}
+			if u := last(t, events, proto.TypeUsage).Usage; u == nil || u.Output != 6 {
+				t.Errorf("the request's count: %+v", u)
+			}
+
+			// What the filter cut short does not go back to the model as
+			// its answer.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			if said := saidBefore(t, model.Requests()[1]); said == "" || strings.Contains(said, "The first step") {
+				t.Errorf("the filtered answer went back to the model as %q", said)
+			}
+		})
+	}
+}
+
+func TestARefusalsWordsArePassedOnInBoundedLength(t *testing.T) {
+	model := scriptedmodel.New(t, scriptedmodel.Refused(strings.Repeat("no ", 20000)))
+	g := newGateway(t, "fs_read")
+	_, events, _ := run(t, model, g, runOpts{configEdit: chat(model, nil)})
+	failure := last(t, events, proto.TypeError)
+	if n := len(failure.Text); failure.Class != proto.ClassRefusal || !strings.Contains(failure.Text, "no no no") || n > 5000 {
+		t.Errorf("a refusal of 60000 characters was passed on as %d, class %q", n, failure.Class)
+	}
+}
+
+func TestTheCallsOfARefusedReplyAreNotRun(t *testing.T) {
+	// The word with which each API's server withholds a reply that already
+	// holds a call. Chat Completions and the Responses API end such a
+	// reply for their filter.
+	withheld := map[string]string{"anthropic": "refusal", "chat completions": "content_filter", "responses": "content_filter", "gemini": "SAFETY"}
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				asks("c1", "fs_read", `{"path":"a.txt"}`).WithText("Reading the file").EndedFor(withheld[api.name]),
+				scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndRefused {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if got := g.called(); len(got) != 0 {
+				t.Errorf("a call of the refused reply reached the gateway: %v", got)
+			}
+			// Neither the reply's text nor its call goes back to the model.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+			next := model.Requests()[1]
+			if said := saidBefore(t, next); said == "" || strings.Contains(said, "Reading the file") {
+				t.Errorf("the refused reply went back to the model as %q", said)
+			}
+			for _, m := range next.Messages {
+				if len(m.Calls) != 0 || len(m.Results) != 0 {
+					t.Errorf("the next request carries a call or a result of the refused reply: %s", m.Raw)
+				}
+			}
+		})
+	}
+}
+
+func TestAReplyEndedForAReasonTheHarnessDoesNotKnow(t *testing.T) {
+	const reason = "a_reason_of_its_own"
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t, scriptedmodel.Text("Half an answer").EndedFor(reason))
+			g := newGateway(t, "fs_read")
+
+			code, events, stderr := run(t, model, g, runOpts{configEdit: api.on(model)})
+			end := last(t, events, proto.TypeTurnEnd)
+			if code != harness.ExitIncomplete || end.Reason != proto.EndStopReason || end.StopReason != reason || end.Text != "Half an answer" {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			warned := warnings(events, proto.WarnStopReason)
+			if len(warned) != 1 || warned[0].StopReason != reason || !strings.Contains(warned[0].Text, reason) {
+				t.Errorf("the warning: %+v", warned)
+			}
+			if got, want := types(events), "ready text usage warning turn_end"; got != want {
+				t.Errorf("events: %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestTheCallsOfAReplyEndedForAnUnknownReasonAreNotRun(t *testing.T) {
+	const reason = "a_reason_of_its_own"
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t, asks("c1", "fs_read", `{"path":"a.txt"}`).EndedFor(reason), scriptedmodel.Text("Done."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			end := last(t, events, proto.TypeTurnEnd)
+			if code != harness.ExitIncomplete || end.Reason != proto.EndStopReason || end.StopReason != reason {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if got := g.called(); len(got) != 0 {
+				t.Errorf("a call of the reply reached the gateway: %v", got)
+			}
+			// The record is whole: the conversation goes on from it.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Go on.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+		})
+	}
+}
+
+func TestAnEmptyReplyIsAskedForAgain(t *testing.T) {
+	for name, empty := range map[string]scriptedmodel.Step{
+		"nothing at all":  scriptedmodel.Text(""),
+		"reasoning alone": scriptedmodel.Text("").WithReasoning("The file should be read first."),
+	} {
+		for _, api := range wireAPIs {
+			t.Run(name+"/"+api.name, func(t *testing.T) {
+				model := scriptedmodel.New(t, empty, scriptedmodel.Text("The answer."))
+				g := newGateway(t, "fs_read")
+
+				code, events, stderr := run(t, model, g, runOpts{configEdit: api.on(model)})
+				if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitAnswered || end.Reason != proto.EndAnswered || end.Text != "The answer." {
+					t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+				}
+				if w := warnings(events, proto.WarnEmptyReply); len(w) != 1 || w[0].Count != 1 {
+					t.Errorf("warnings for the empty reply: %+v", w)
+				}
+				// The runner is asked whether the turn ends once, on the
+				// answer.
+				if n := strings.Count(types(events), proto.TypeTurnEnding); n != 1 {
+					t.Errorf("the runner was asked %d times whether the turn ends: %s", n, types(events))
+				}
+				reqs := model.Requests()
+				if len(reqs) != 2 {
+					t.Fatalf("%d requests, want 2", len(reqs))
+				}
+				// The model is told in the runtime's name, after a message
+				// of its own that stands for the reply that held nothing.
+				if note := lastMessage(t, reqs[1]); !strings.HasPrefix(note.Text, runtimeNote) || !strings.Contains(note.Text, "no text and no tool call") {
+					t.Errorf("the model was asked again with: %q", note.Text)
+				}
+				if said := saidBefore(t, reqs[1]); said == "" || strings.Contains(said, "should be read first") {
+					t.Errorf("the empty reply went back to the model as %q", said)
+				}
+			})
+		}
+	}
+}
+
+func TestTwoEmptyRepliesInARowEndTheTurn(t *testing.T) {
+	for _, api := range wireAPIs {
+		t.Run(api.name, func(t *testing.T) {
+			model := scriptedmodel.New(t, scriptedmodel.Text(""), scriptedmodel.Text(""), scriptedmodel.Text("Something else."))
+			g := newGateway(t, "fs_read")
+			dir := t.TempDir()
+
+			code, events, stderr := run(t, model, g, runOpts{dir: dir, configEdit: api.on(model)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitIncomplete || end.Reason != proto.EndEmpty || end.Text != "" {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if w := warnings(events, proto.WarnEmptyReply); len(w) != 2 || w[0].Count != 1 || w[1].Count != 2 {
+				t.Errorf("warnings for the empty replies: %+v", w)
+			}
+			if strings.Contains(types(events), proto.TypeTurnEnding) {
+				t.Errorf("the runner was asked whether a turn with no answer ends: %s", types(events))
+			}
+			// The conversation goes on from a record the server takes.
+			if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: "Then say something else.", configEdit: api.on(model)}); code != harness.ExitAnswered {
+				t.Fatalf("carried on: exit %d, stderr: %s", code, stderr)
+			}
+		})
+	}
+}
+
+func TestEmptyRepliesThatDoNotFollowOneAnotherAreEachAskedForAgain(t *testing.T) {
+	for name, between := range map[string]scriptedmodel.Step{
+		"a tool call between them":     asks("c1", "fs_read", `{"path":"a.txt"}`),
+		"a cut-off reply between them": scriptedmodel.Cut("The report beg"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				scriptedmodel.Text(""),
+				between,
+				scriptedmodel.Text(""),
+				scriptedmodel.Text("Done."),
+			)
+			g := newGateway(t, "fs_read")
+			code, events, stderr := run(t, model, g, runOpts{configEdit: set("lengthRecoveries", 1)})
+			if end := last(t, events, proto.TypeTurnEnd); code != harness.ExitAnswered || end.Text != "Done." {
+				t.Fatalf("exit %d, the turn ended %+v, stderr: %s", code, end, stderr)
+			}
+			if w := warnings(events, proto.WarnEmptyReply); len(w) != 2 || w[0].Count != 1 || w[1].Count != 1 {
+				t.Errorf("warnings for the empty replies: %+v", w)
+			}
+		})
 	}
 }

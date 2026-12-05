@@ -431,6 +431,10 @@ type liveSession struct {
 	// usageSeen says the harness reported usage at least once; without it
 	// the receipt says the session's 0 tokens were never reported.
 	usageSeen bool
+	// streamed is the assistant text sent on in chunks since the model's
+	// last whole reply, as it was sent: what a request that fails part way
+	// and is sent again takes back.
+	streamed strings.Builder
 	// costUSD is the session's cost, the high-water mark of what the
 	// harness reported over costBase: a new conversation's harness counts
 	// its running cost from nothing, and costBase holds what the
@@ -1338,10 +1342,25 @@ func (s *liveSession) handle(ev adapter.Event) {
 	s.mu.Unlock()
 	switch ev.Kind {
 	case adapter.EventAssistantText:
+		s.mu.Lock()
+		s.streamed.WriteString(s.redact.String(ev.Text))
+		s.mu.Unlock()
 		s.emit(session.Event{Kind: session.KindAssistantText, Text: ev.Text, Raw: ev.Raw})
+	case adapter.EventModelRetry:
+		// The request is sent again and its reply starts over: a client
+		// that shows the chunks as they arrive is told which to drop.
+		s.mu.Lock()
+		gone := s.streamed.String()
+		s.streamed.Reset()
+		s.mu.Unlock()
+		if gone != "" {
+			s.emit(session.Event{Kind: session.KindAssistantTextWithdrawn, Text: gone})
+		}
+		s.emit(session.Event{Kind: session.KindOther, Text: ev.Text, Raw: ev.Raw})
 	case adapter.EventToolCall:
 		s.emit(session.Event{Kind: session.KindToolCall, Text: ev.Text, Raw: ev.Raw})
 		s.mu.Lock()
+		s.streamed.Reset()
 		s.toolCalls++
 		over := s.p.Budgets.MaxTurns > 0 && s.toolCalls > s.p.Budgets.MaxTurns
 		s.mu.Unlock()
@@ -1354,6 +1373,8 @@ func (s *liveSession) handle(ev adapter.Event) {
 		s.outTok += ev.OutputTokens
 		s.totTok += ev.TotalTokens
 		s.usageSeen = true
+		// The reply the count is of is whole.
+		s.streamed.Reset()
 		// A plan run reports tokens, never dollars.
 		if c := s.costBase + ev.CostUSD; c > s.costUSD && s.p.Plan.Harness.ModelSignIn == nil {
 			s.costUSD = c
@@ -1668,6 +1689,7 @@ func (s *liveSession) turnCarrying(ctx context.Context, carried, text string, sy
 	notices := s.pendingNotices
 	s.pendingNotices = nil
 	s.inTurn = true
+	s.streamed.Reset()
 	turnEnd := make(chan struct{})
 	s.turnEnd, s.interrupted, s.turnErr, s.turnLimit = turnEnd, false, "", ""
 	s.mu.Unlock()
@@ -2093,9 +2115,9 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 			env.Result = receipt.TextResult(lastText)
 		}
 	case session.EndToolBudget:
-		outErr = Classify(ExitBudget, fmt.Errorf("turn budget exceeded (%d tool calls)", s.p.Budgets.MaxTurns))
+		outErr = Classify(ExitBudget, limitReached(&s.p, LimitTurns, fmt.Errorf("turn budget exceeded (%d tool calls)", s.p.Budgets.MaxTurns)))
 	case session.EndCostBudget:
-		outErr = Classify(ExitBudget, fmt.Errorf("cost budget exceeded (harness reported $%.4f, budget $%.2f)", env.Usage.CostUSD, s.p.Budgets.MaxCostUSD))
+		outErr = Classify(ExitBudget, limitReached(&s.p, LimitCost, fmt.Errorf("cost budget exceeded (harness reported $%.4f, budget $%.2f)", env.Usage.CostUSD, s.p.Budgets.MaxCostUSD)))
 	case session.EndPlanLimit:
 		outErr = planLimitError(planLimit.Text, planLimit.ResetsAt)
 	case session.EndOrgPolicy:

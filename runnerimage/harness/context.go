@@ -74,8 +74,9 @@ func (h *Harness) contextTokens() int64 {
 	last := -1
 	for i := len(entries) - 1; i >= 0 && entries[i].Kind != convo.KindCompaction; i-- {
 		// A summary request measures the conversation and the summary
-		// both, so it is no measure of the conversation.
-		if entries[i].Kind == convo.KindUsage && entries[i].Usage != nil && entries[i].Reason == "" {
+		// both, so it is no measure of the conversation; and a server that
+		// reported no count measured nothing.
+		if u := entries[i].Usage; entries[i].Kind == convo.KindUsage && u != nil && entries[i].Reason == "" && u.Input+u.CacheRead+u.CacheWrite > 0 {
 			last = i
 			break
 		}
@@ -84,12 +85,12 @@ func (h *Harness) contextTokens() int64 {
 		size := len(h.cfg.System) + h.toolBytes + messagesBytes(convo.Project(entries))
 		return int64(float64(size) / h.rate())
 	}
+	// A reply is recorded before its count, so the count's output is the
+	// reply before it, and every reply after it is one no count measured.
 	u := entries[last].Usage
 	tail := 0
 	for _, e := range entries[last+1:] {
-		if e.Kind != convo.KindAssistant {
-			tail += entrySize(e)
-		}
+		tail += entrySize(e)
 	}
 	return u.Input + u.CacheRead + u.CacheWrite + u.Output + int64(float64(tail)/h.rate())
 }
@@ -133,19 +134,27 @@ const (
 // The summary request, and the message a summary reaches the model in.
 const (
 	// summaryAsk is the instruction a summary request ends with.
+	// What follows the summary from the record (the task, the checklist
+	// and the calls made) is not asked of it.
 	summaryAsk = runtimeNote + "this conversation is about to be replaced by a summary of it, " +
 		"%s. " +
-		"Write that summary now, as your whole reply, and call no tool. " +
-		"Whoever carries on will have the summary and the tools and nothing else of this conversation, " +
-		"so the summary must hold everything needed to go on from here, and end with the next step to take, " +
-		"said so exactly that it can be taken without reading anything else first. " +
-		"If the conversation opens with an earlier summary, carry over what still matters from it."
+		"Write it now as your whole reply, calling no tool. " +
+		"Whoever carries on gets only it, the tools and the runtime's record of the task, checklist and calls made, " +
+		"so keep: problems met and how they were solved; options set aside and why; exact constraints and values; " +
+		"the state now; what is open; details costly to find again; last, the next step, said exactly. " +
+		"Carry over what still matters from an earlier summary."
 	// summaryWhySize and summaryWhyLoop are why, as summaryAsk says it.
 	// The second also asks the summary to name what was repeated, so
 	// whoever carries on does not make those calls again.
 	summaryWhySize = "because it is close to the most the model can read at once"
 	summaryWhyLoop = "because you have kept repeating calls that return nothing new, and a fresh start from a summary is the way out. " +
 		"Say in the summary which calls you were repeating and what they showed, so they are not made again"
+	// summaryWhyQuiet and summaryWhyUnreasoned are why for a streak of
+	// calls made without a word, and of calls made without reasoning.
+	summaryWhyQuiet = "because you have made call after call without a word about what they showed, and a fresh start from a summary is the way out. " +
+		"Say in the summary what the calls showed and what is still open, so whoever carries on knows where things stand"
+	summaryWhyUnreasoned = "because your recent replies made calls without reasoning about them, and a fresh start from a summary is the way out. " +
+		"Say in the summary what you have established, what is still open and which calls you made, so they are not made again"
 	// summaryLength says how long the summary may be; its argument is a
 	// number of words.
 	summaryLength = " Make it as short as it can be while it holds all of that, at most about %d words."
@@ -157,7 +166,11 @@ const (
 	summaryOpen = summaryHead + "to stay inside what the model can read at once.\n\n"
 	// summaryOpenLoop stands before one made for repeated calls.
 	summaryOpenLoop = summaryHead + "to make a fresh start after calls were repeated to no effect.\n\n"
-	summaryClose    = "\n\nCarry on with the task from where the summary says you are."
+	// summaryOpenQuiet and summaryOpenUnreasoned stand before one made for
+	// calls made without a word, and for calls made without reasoning.
+	summaryOpenQuiet      = summaryHead + "to make a fresh start after calls made without a word about what they showed.\n\n"
+	summaryOpenUnreasoned = summaryHead + "to make a fresh start after calls made without reasoning about them.\n\n"
+	summaryClose          = "\n\nCarry on with the task from where the summary says you are."
 	// omitted opens a summary request that leaves out the oldest part of
 	// the conversation.
 	omitted = "[The earlier part of the conversation is left out of this request.]"
@@ -279,7 +292,11 @@ func (h *Harness) warnCompaction(code, reason, text, summary string) {
 	if reason == reasonRequest && h.OnTurnEnd != nil {
 		h.OnTurnEnd()
 	}
-	h.emit(proto.Event{Type: proto.TypeWarning, Code: code, Reason: reason, Text: text, Summary: summary})
+	ev := proto.Event{Type: proto.TypeWarning, Code: code, Reason: reason, Text: text, Summary: summary}
+	if reason == reasonLoop {
+		ev.Streak = h.loopStreak
+	}
+	h.emit(ev)
 }
 
 // compact replaces the conversation with a summary of it. The summary is
@@ -317,7 +334,10 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 	for level := first; level <= summaryLevels && summary == ""; level++ {
 		why := summaryWhySize
 		if reason == reasonLoop {
-			why = summaryWhyLoop
+			why = map[string]string{proto.NudgeQuiet: summaryWhyQuiet, proto.NudgeUnreasoned: summaryWhyUnreasoned}[h.loopStreak]
+			if why == "" {
+				why = summaryWhyLoop
+			}
 		}
 		ask := fmt.Sprintf(summaryAsk, why) + fmt.Sprintf(summaryLength, summaryWords(h.summaryBudget()))
 		if c := h.cfg.Compaction; c != nil && c.Checkpoint != "" {
@@ -326,7 +346,15 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 		if short {
 			ask += summaryShort
 		}
-		msgs := summaryInput(live, level)
+		// A summary made for a loop sees each repeat once. Any other is
+		// asked for of the conversation as it stands, which the server has
+		// read already: reading a long one again costs a server of the
+		// person's own more than the repeats would save.
+		input := live
+		if reason == reasonLoop {
+			input = foldRepeats(live)
+		}
+		msgs := summaryInput(input, level)
 		msgs = appendUser(msgs, llm.Part{Kind: llm.Text, Text: ask})
 		// A request that would leave the summary no room is not sent: the
 		// next level is smaller. The last level is sent whatever room it
@@ -361,6 +389,11 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 			short = true
 			continue
 		}
+		// So does one the model's provider refused or ended early: what
+		// arrived of it is not a summary of the conversation.
+		if reply.Finish == llm.FinishRefusal || reply.Finish == llm.FinishOther {
+			continue
+		}
 		summary = strings.TrimSpace(text.String())
 	}
 	if summary == "" {
@@ -370,7 +403,15 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 
 	stored := summaryOpen + summary
 	if reason == reasonLoop {
-		stored = summaryOpenLoop + summary
+		open := map[string]string{proto.NudgeQuiet: summaryOpenQuiet, proto.NudgeUnreasoned: summaryOpenUnreasoned}[h.loopStreak]
+		if open == "" {
+			open = summaryOpenLoop
+		}
+		stored = open + summary
+	}
+	// What the model could lose in a summary follows it, from the record.
+	if back := putBack(entries, keep, h.cfg.Scrub != nil); back != "" {
+		stored += "\n\n" + back
 	}
 	if c := h.cfg.Compaction; c != nil && c.Notes != "" {
 		stored += "\n\nYour notes are in " + c.Notes + ": read that file before anything else, then go on from where it says you are, and keep it up to date."
@@ -577,14 +618,8 @@ func (h *Harness) coldClear() error {
 	for _, t := range cfg.BrowserTools {
 		browser[t] = true
 	}
-	gone := map[string]bool{}
-	for _, e := range entries {
-		if e.Kind == convo.KindClear {
-			for _, c := range e.Cleared {
-				gone[c.CallID] = true
-			}
-		}
-	}
+	// gone holds the result entries a clear has replaced already.
+	gone := convo.Placeholders(entries)
 	// Newest first, counting the prompts passed on the way back: a result
 	// with one prompt after it belongs to the turn before the current one,
 	// which that prompt opened.
@@ -595,7 +630,8 @@ func (h *Harness) coldClear() error {
 		if e.Kind == convo.KindUser && e.Note == "" {
 			prompts++
 		}
-		if e.Kind != convo.KindResult || e.Result == nil || gone[e.CallID] {
+		_, done := gone[i]
+		if e.Kind != convo.KindResult || e.Result == nil || done {
 			continue
 		}
 		r := e.Result
@@ -612,7 +648,7 @@ func (h *Harness) coldClear() error {
 		if !old || ((small || len(r.Text) <= len(text)) && len(r.Images) == 0) {
 			continue
 		}
-		cleared = append(cleared, convo.Cleared{CallID: e.CallID, Text: text})
+		cleared = append(cleared, convo.Cleared{CallID: e.CallID, Text: text, Entry: i})
 	}
 	if len(cleared) == 0 {
 		return nil

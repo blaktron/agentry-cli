@@ -97,6 +97,9 @@ type SavedModel struct {
 	// ContextWindow is as the model block's, for an endpoint of the
 	// person's own.
 	ContextWindow int64 `yaml:"contextWindow,omitempty"`
+	// Effort is as the model block's: how hard a hosted model reasons on
+	// the runner's own harness.
+	Effort string `yaml:"effort,omitempty"`
 }
 
 // ProviderVendor is the vendor a provider id belongs to: custom for
@@ -207,6 +210,7 @@ func viewOf(sm SavedModel, id string, pr Provider) Model {
 		APIKeyKind:    pr.APIKeyKind,
 		BaseURL:       pr.BaseURL,
 		ContextWindow: sm.ContextWindow,
+		Effort:        sm.Effort,
 		ProxyAllow:    slices.Clone(pr.ProxyAllow),
 	}
 }
@@ -239,7 +243,7 @@ func migrateV1(m Model, harness map[string]HarnessPolicy) (map[string]Provider, 
 	}
 	id := m.KeyProvider()
 	providers := map[string]Provider{id: providerOf(m)}
-	def := SavedModel{ID: migratedID("model"), Name: id, Provider: id, Model: m.Name, ContextWindow: m.ContextWindow}
+	def := SavedModel{ID: migratedID("model"), Name: id, Provider: id, Model: m.Name, ContextWindow: m.ContextWindow, Effort: m.Effort}
 	models := []SavedModel{def}
 	names := []string{}
 	for name, hp := range harness {
@@ -255,7 +259,7 @@ func migrateV1(m Model, harness map[string]HarnessPolicy) (map[string]Provider, 
 		}
 		// The block's model was compiled with the model block's context
 		// window, so the saved model read from it keeps that window.
-		models = append(models, SavedModel{ID: migratedID("harness:" + name), Name: n, Provider: id, Model: strings.TrimSpace(harness[name].Model), ContextWindow: m.ContextWindow})
+		models = append(models, SavedModel{ID: migratedID("harness:" + name), Name: n, Provider: id, Model: strings.TrimSpace(harness[name].Model), ContextWindow: m.ContextWindow, Effort: m.Effort})
 	}
 	return providers, models, def.ID
 }
@@ -470,6 +474,7 @@ func (p *Policy) foldModel() {
 			p.Models[i].Provider = id
 			p.Models[i].Model = m.Name
 			p.Models[i].ContextWindow = m.ContextWindow
+			p.Models[i].Effort = m.Effort
 		}
 	}
 	p.refreshView()
@@ -794,6 +799,9 @@ func (p *Policy) checkSavedModel(sm SavedModel, self string) error {
 	}
 	if err := CheckContextWindow(sm.ContextWindow); err != nil {
 		return fmt.Errorf("saved model %q: contextWindow: %w", sm.Name, err)
+	}
+	if sm.Effort != "" && !slices.Contains(Efforts, sm.Effort) {
+		return fmt.Errorf("saved model %q: effort %q is not one of %s (or leave it out, for %s)", sm.Name, sm.Effort, strings.Join(Efforts, ", "), DefaultEffort)
 	}
 	return nil
 }

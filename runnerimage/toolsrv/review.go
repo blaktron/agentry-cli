@@ -133,9 +133,11 @@ type reviewState struct {
 	// verdicts are read_input's scans, one a file: a file is scanned once
 	// and every page of it is answered from that verdict. A scan that
 	// failed is not asked again in the run: the file stays withheld, and
-	// the model cannot spend the person's key retrying it. Requests are
-	// handled one at a time (mcp.go), so no two reads scan a file at once.
+	// the model cannot spend the person's key retrying it. A read of a file
+	// being scanned waits for its verdict (scanning) rather than scan it
+	// again.
 	verdicts map[reviewKey]reviewVerdict
+	scanning map[reviewKey]chan struct{}
 	calls    int
 	ledger   *os.File
 }
@@ -235,12 +237,39 @@ func (s *server) reviewedInput(rel, view, abs string, fi fs.FileInfo) (instead s
 	r := s.review()
 	// Each view of a file is its own text, reviewed on its own.
 	key := reviewKey{rel: rel, view: view}
-	r.mu.Lock()
-	v, cached := r.verdicts[key]
-	r.mu.Unlock()
-	if cached && v.size == fi.Size() && v.modTime.Equal(fi.ModTime()) {
-		return v.answer(rel)
+	var v reviewVerdict
+	for {
+		r.mu.Lock()
+		cached, ok := r.verdicts[key]
+		wait := r.scanning[key]
+		if wait == nil && (!ok || cached.size != fi.Size() || !cached.modTime.Equal(fi.ModTime())) {
+			if r.scanning == nil {
+				r.scanning = map[reviewKey]chan struct{}{}
+			}
+			r.scanning[key] = make(chan struct{})
+		}
+		r.mu.Unlock()
+		if wait != nil {
+			// Another read is scanning this view: its verdict answers this
+			// one too.
+			<-wait
+			continue
+		}
+		if ok && cached.size == fi.Size() && cached.modTime.Equal(fi.ModTime()) {
+			return cached.answer(rel)
+		}
+		break
 	}
+	scanned := false
+	defer func() {
+		r.mu.Lock()
+		if scanned {
+			r.verdicts[key] = v
+		}
+		close(r.scanning[key])
+		delete(r.scanning, key)
+		r.mu.Unlock()
+	}()
 	v = reviewVerdict{size: fi.Size(), modTime: fi.ModTime()}
 	switch data, err := readCapped(abs, ReviewFileBytes); {
 	case errors.Is(err, errTooLarge):
@@ -255,9 +284,7 @@ func (s *server) reviewedInput(rel, view, abs string, fi fs.FileInfo) (instead s
 		v.res = s.scanInput(string(data))
 		s.recordReview(ReviewEntry{Tool: ToolReadInput, Path: rel, View: view, Bytes: len(data), Result: v.res})
 	}
-	r.mu.Lock()
-	r.verdicts[key] = v
-	r.mu.Unlock()
+	scanned = true
 	return v.answer(rel)
 }
 

@@ -421,6 +421,8 @@ func (s *server) inputsScope(rel, view string, f inputsFilter, listBy time.Time)
 // a run). ripgrep is given the inputs by name and so applies no type
 // itself.
 func (s *server) typeMatcher(typ string) (func(string) bool, error) {
+	s.rgTypesMu.Lock()
+	defer s.rgTypesMu.Unlock()
 	if s.rgTypes == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), s.searchTimeout)
 		defer cancel()
@@ -1054,7 +1056,7 @@ func (s *server) searchAnswer(lines []string, maxResults, offset int, r rgResult
 	if offset >= total {
 		return lead + fmt.Sprintf("(offset %d is past the last of the %d results)", offset, total) + tail
 	}
-	room := s.spec.Limits.budget().less(lead + tail).room()
+	room := s.budget().less(lead + tail).room()
 	var out strings.Builder
 	end := offset
 	for end < total && end-offset < maxResults {

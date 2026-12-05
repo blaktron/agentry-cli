@@ -52,6 +52,7 @@ func TestAChatCompletionsConfiguration(t *testing.T) {
 		Sampling:        &Sampling{Temperature: &temp, TopK: &topK},
 		ExtraBody:       json.RawMessage(`{"chat_template_kwargs":{"enable_thinking":true}}`),
 		ReplayReasoning: true,
+		ReasoningField:  "reasoning",
 	}
 	raw, err := want.Encode()
 	if err != nil {
@@ -61,7 +62,7 @@ func TestAChatCompletionsConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a keyless Chat Completions model was refused: %v", err)
 	}
-	if got.Model.KeyEnv != "" || *got.Model.Sampling.Temperature != 0.6 || *got.Model.Sampling.TopK != 20 || !got.Model.ReplayReasoning {
+	if got.Model.KeyEnv != "" || *got.Model.Sampling.Temperature != 0.6 || *got.Model.Sampling.TopK != 20 || !got.Model.ReplayReasoning || got.Model.ReasoningField != "reasoning" {
 		t.Errorf("model: %+v", got.Model)
 	}
 	var extra map[string]any
@@ -76,6 +77,7 @@ func TestAConfigurationForALongRunGoesThroughUnchanged(t *testing.T) {
 	want.Scrub = &Scrub{Unchanged: []string{"read_input", "search_inputs"}}
 	want.Loop = &Loop{Repeats: 3, CycleRepeats: 3, MaxPeriod: 4, Window: 20, Stale: 12, EscalateAfter: 2, Summaries: 1}
 	want.LengthRecoveries = 2
+	want.CallTimeoutSeconds = 1800
 	want.ColdClear = &ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, BrowserTools: []string{"browser_snapshot"}, MinBytes: 4096}
 	want.Compaction = &Compaction{Threshold: 0.8, Checkpoint: "Keep the task.", Notes: "checklist.md in your scratch folder"}
 	want.Retry = &Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300}
@@ -92,7 +94,7 @@ func TestAConfigurationForALongRunGoesThroughUnchanged(t *testing.T) {
 	}
 	// A block left out is a thing the harness does not do, never a default.
 	bare, _ := valid().Encode()
-	if got, _ := DecodeConfig(bytes.NewReader(bare)); got.Results != nil || got.Scrub != nil || got.Loop != nil || got.ColdClear != nil || got.Compaction != nil || got.Retry != nil || got.LengthRecoveries != 0 {
+	if got, _ := DecodeConfig(bytes.NewReader(bare)); got.Results != nil || got.Scrub != nil || got.Loop != nil || got.ColdClear != nil || got.Compaction != nil || got.Retry != nil || got.LengthRecoveries != 0 || got.CallTimeoutSeconds != 0 {
 		t.Errorf("a configuration with no block decoded with one: %+v", got)
 	}
 }
@@ -126,16 +128,30 @@ func TestDecodeConfigRefuses(t *testing.T) {
 			mm := m["model"].(map[string]any)
 			mm["api"], mm["baseUrl"], mm["extraBody"] = APIChat, "http://host/v1", []int{1}
 		}),
+		"a reasoning member for the Anthropic API": edit(func(m map[string]any) {
+			m["model"].(map[string]any)["reasoningField"] = "reasoning"
+		}),
+		"a reasoning member no server reads": edit(func(m map[string]any) {
+			mm := m["model"].(map[string]any)
+			mm["api"], mm["baseUrl"], mm["reasoningField"] = APIChat, "http://host/v1", "thoughts"
+		}),
 		"no output limit":           edit(func(m map[string]any) { m["model"].(map[string]any)["maxOutputTokens"] = 0 }),
 		"no gateway address":        edit(func(m map[string]any) { m["gateway"].(map[string]any)["url"] = "" }),
 		"no gateway token variable": edit(func(m map[string]any) { m["gateway"].(map[string]any)["tokenEnv"] = "" }),
 		"no session folder":         edit(func(m map[string]any) { m["sessionDir"] = "" }),
 		"not JSON":                  "version: 1",
 		"a result limit with no room for its notice": edit(func(m map[string]any) { m["results"] = map[string]any{"maxBytes": 100} }),
-		"an unknown field in a block":                edit(func(m map[string]any) { m["scrub"] = map[string]any{"off": true} }),
-		"a streak of one call":                       edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 1} }),
-		"sequences with no length":                   edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 5, "cycleRepeats": 3} }),
-		"negative recoveries":                        edit(func(m map[string]any) { m["lengthRecoveries"] = -1 }),
+		"a tool both overlapping and alone": edit(func(m map[string]any) {
+			m["calls"] = map[string]any{"maxInFlight": 8, "overlap": []string{"fs_read"}, "alone": []string{"fs_read"}}
+		}),
+		"an unknown field in a block": edit(func(m map[string]any) { m["scrub"] = map[string]any{"off": true} }),
+		"a streak of one call":        edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 1} }),
+		"sequences with no length":    edit(func(m map[string]any) { m["loop"] = map[string]any{"repeats": 5, "cycleRepeats": 3} }),
+		"negative recoveries":         edit(func(m map[string]any) { m["lengthRecoveries"] = -1 }),
+		"a negative run of replies without reasoning": edit(func(m map[string]any) {
+			m["loop"] = map[string]any{"repeats": 3, "unreasoned": -1}
+		}),
+		"a negative limit for a call": edit(func(m map[string]any) { m["callTimeoutSeconds"] = -1 }),
 		"a clear with no lifetime": edit(func(m map[string]any) {
 			m["coldClear"] = map[string]any{"afterSeconds": 0, "keepTurns": 2, "keepBrowser": 2}
 		}),
@@ -150,6 +166,31 @@ func TestDecodeConfigRefuses(t *testing.T) {
 		"notes of two lines":             edit(func(m map[string]any) { m["compaction"] = map[string]any{"threshold": 0.8, "notes": "a\nb"} }),
 		"a longest wait below the first": edit(func(m map[string]any) { m["retry"] = map[string]any{"attempts": 3, "baseSeconds": 10, "maxSeconds": 5} }),
 		"negative retries":               edit(func(m map[string]any) { m["retry"] = map[string]any{"attempts": -1, "baseSeconds": 1, "maxSeconds": 5} }),
+		"negative overload retries": edit(func(m map[string]any) {
+			m["retry"] = map[string]any{"attempts": 3, "baseSeconds": 1, "maxSeconds": 5, "capacity": map[string]any{"attempts": -1, "baseSeconds": 1, "maxSeconds": 5}}
+		}),
+		"an overload's longest wait below its first": edit(func(m map[string]any) {
+			m["retry"] = map[string]any{"attempts": 3, "baseSeconds": 1, "maxSeconds": 5, "capacity": map[string]any{"attempts": 3, "baseSeconds": 10, "maxSeconds": 5}}
+		}),
+		"an overload schedule with a limit of its own for a reply": edit(func(m map[string]any) {
+			m["retry"] = map[string]any{"attempts": 3, "baseSeconds": 1, "maxSeconds": 5, "capacity": map[string]any{"attempts": 3, "baseSeconds": 1, "maxSeconds": 5, "idleSeconds": 60}}
+		}),
+		"a fallback asked of an API without one": edit(func(m map[string]any) {
+			mm := m["model"].(map[string]any)
+			mm["api"], mm["fallback"] = APIGemini, true
+		}),
+		"system notes on the Responses API": edit(func(m map[string]any) {
+			mm := m["model"].(map[string]any)
+			mm["api"], mm["systemNotes"] = APIResponses, true
+		}),
+		"strict tools on Gemini": edit(func(m map[string]any) {
+			mm := m["model"].(map[string]any)
+			mm["api"], mm["strictTools"] = APIGemini, true
+		}),
+		"an answer schema that is not an object": edit(func(m map[string]any) { m["answerSchema"] = []string{"type"} }),
+		"a negative price for a fallback model": edit(func(m map[string]any) {
+			m["model"].(map[string]any)["otherPrices"] = map[string]any{"claude-opus-4-8": map[string]any{"input": 5, "cacheRead": 0.5, "cacheWrite": 6.25, "output": -25}}
+		}),
 	}
 	for name, raw := range cases {
 		if _, err := DecodeConfig(strings.NewReader(raw)); err == nil {
@@ -173,11 +214,12 @@ func TestTheContractIsWhatTheSchemaSays(t *testing.T) {
 		"values": map[string][]string{
 			"command.type":                   {CmdPrompt, CmdAccept, CmdContinue, CmdOpen, CmdSteer, CmdInterrupt, CmdPermit, CmdDeny, CmdCompact},
 			"event.type":                     {TypeReady, TypeText, TypeReasoning, TypeToolCall, TypeToolResult, TypeUsage, TypeWarning, TypeError, TypeTurnEnding, TypeTurnEnd, TypePermission, TypeSteered},
-			"event.reason":                   {EndAnswered, EndAnswerCut, EndError, EndMaxSteps, EndLoop, EndInterrupted},
-			"event.code":                     {WarnLoopNudge, WarnLengthRecovery, WarnColdClear, WarnCompaction, WarnCompactionFailed, WarnRetry, WarnCommandRefused},
+			"event.reason":                   {EndAnswered, EndAnswerCut, EndError, EndMaxSteps, EndLoop, EndInterrupted, EndRefused, EndEmpty, EndStopReason},
+			"event.code":                     {WarnLoopNudge, WarnLengthRecovery, WarnColdClear, WarnCompaction, WarnCompactionFailed, WarnRetry, WarnEmptyReply, WarnStopReason, WarnCommandRefused, WarnEffort, WarnFallback},
+			"usage.request":                  {RequestSummary, RequestDeclined},
 			"warning.reason.length_recovery": {CutAnswer, CutReasoning, CutToolCall},
 			"warning.reason.compaction":      {CompactionThreshold, CompactionOverflow, CompactionRequest, CompactionLoop},
-			"event.class":                    {ClassOverflow, ClassCapacity, ClassRateLimit, ClassCredits, ClassAuth, ClassRequest, ClassTransport, ClassServer, ClassGateway, ClassLoop, ClassHarness},
+			"event.class":                    {ClassOverflow, ClassCapacity, ClassRateLimit, ClassCredits, ClassAuth, ClassRequest, ClassTransport, ClassServer, ClassGateway, ClassLoop, ClassRefusal, ClassHarness},
 			"model.api":                      {APIAnthropic, APIChat, APIResponses, APIGemini},
 		},
 	}
@@ -216,6 +258,8 @@ func describe(t reflect.Type) any {
 			return "json"
 		}
 		return []any{describe(t.Elem())}
+	case reflect.Map:
+		return map[string]any{"*": describe(t.Elem())}
 	case reflect.Struct:
 		fields := map[string]any{}
 		for i := 0; i < t.NumField(); i++ {

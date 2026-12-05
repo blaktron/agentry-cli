@@ -51,6 +51,24 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 // serve starts the harness's session mode on the session folder dir.
 func serve(t *testing.T, model *scriptedmodel.Server, g *gateway, dir string, configEdit func(map[string]any)) *session {
 	t.Helper()
+	return start(t, model, g, dir, configEdit, func(path string, in io.Reader, out, errw io.Writer, env harness.Env) int {
+		return harness.Serve(context.Background(), []string{"--config", path}, in, out, errw, env)
+	})
+}
+
+// oneShot starts the harness's one-shot mode on the conversation id in the
+// session folder dir. Its first command is the prompt.
+func oneShot(t *testing.T, model *scriptedmodel.Server, g *gateway, dir, id string, configEdit func(map[string]any)) *session {
+	t.Helper()
+	return start(t, model, g, dir, configEdit, func(path string, in io.Reader, out, errw io.Writer, env harness.Env) int {
+		return harness.Run(context.Background(), []string{"--config", path, "--conversation", id}, in, out, errw, env)
+	})
+}
+
+// start runs one of the harness's modes with a scripted model and a fake
+// gateway, its stdin a pipe the test writes the runner's commands to.
+func start(t *testing.T, model *scriptedmodel.Server, g *gateway, dir string, configEdit func(map[string]any), mode func(path string, in io.Reader, out, errw io.Writer, env harness.Env) int) *session {
+	t.Helper()
 	cfg := map[string]any{
 		"version": proto.Version,
 		"model": map[string]any{
@@ -79,7 +97,7 @@ func serve(t *testing.T, model *scriptedmodel.Server, g *gateway, dir string, co
 	outR, outW := io.Pipe()
 	s := &session{t: t, stdin: inW, events: make(chan proto.Event, 1024), exit: make(chan int, 1)}
 	go func() {
-		code := harness.Serve(context.Background(), []string{"--config", path}, inR, outW, lockedWriter{&s.mu, &s.stderr}, env)
+		code := mode(path, inR, outW, lockedWriter{&s.mu, &s.stderr}, env)
 		_ = outW.Close()
 		s.exit <- code
 	}()
@@ -300,6 +318,47 @@ func TestADeniedCallIsItsResultAndTheTurnGoesOn(t *testing.T) {
 	results := lastMessage(t, model.Requests()[1]).Results
 	if len(results) != 2 || !results[0].IsError || !strings.Contains(results[0].Text, "not permitted") || results[1].IsError {
 		t.Errorf("the results the model read: %+v", results)
+	}
+}
+
+// A reply may use one id for all its calls. A turn stopped in the middle of
+// them still leaves each call a result of its own in the record.
+func TestAnInterruptSettlesEveryCallOfAReplyThatRepeatsAnID(t *testing.T) {
+	model := scriptedmodel.New(t, scriptedmodel.ToolCalls(
+		scriptedmodel.Call{ID: "c1", Name: "fs_read", Arguments: `{"path":"a.txt"}`},
+		scriptedmodel.Call{ID: "c1", Name: "run_command", Arguments: `{"command":"make deploy"}`},
+		scriptedmodel.Call{ID: "c1", Name: "fs_read", Arguments: `{"path":"b.txt"}`},
+	))
+	g := newGateway(t, "fs_read", "run_command")
+	started := make(chan struct{})
+	g.call = func(ctx context.Context, name string, _ json.RawMessage) (string, string) {
+		if name == "run_command" {
+			close(started)
+			<-ctx.Done()
+		}
+		return textResult("ok"), ""
+	}
+	dir := t.TempDir()
+	s := serve(t, model, g, dir, nil)
+	s.open("chat-1")
+	s.send(proto.Command{Type: proto.CmdPrompt, Text: "Read a.txt, deploy, read b.txt."})
+	for range 2 {
+		ask, _ := s.until(proto.TypePermission)
+		s.send(proto.Command{Type: proto.CmdPermit, CallID: ask.CallID})
+	}
+	<-started
+	s.send(proto.Command{Type: proto.CmdInterrupt})
+	if end, _ := s.until(proto.TypeTurnEnd); end.Reason != proto.EndInterrupted {
+		t.Fatalf("the turn's end: %+v", end)
+	}
+	var results []string
+	for _, e := range entries(t, dir, "chat-1") {
+		if e.Kind == convo.KindResult {
+			results = append(results, e.Result.Name+": "+e.Result.Text)
+		}
+	}
+	if len(results) != 3 || results[0] != "fs_read: ok" || !strings.HasPrefix(results[1], "run_command: The turn was stopped before this call returned") || !strings.HasPrefix(results[2], "fs_read: Not run") {
+		t.Errorf("the record's results: %q", results)
 	}
 }
 
@@ -790,5 +849,119 @@ func TestAConversationCarriedOnUnderAnotherFrameLeavesItsOldReasoningBehind(t *t
 				t.Errorf("%d frame entries in the record, want %d", frames, want)
 			}
 		})
+	}
+}
+
+func TestATurnStoppedBeforeAnyWordIsNotAskedForAgain(t *testing.T) {
+	model := scriptedmodel.New(t,
+		scriptedmodel.Stall(""),
+		scriptedmodel.Text("Carrying on."),
+	)
+	g := newGateway(t, "fs_read")
+	s := serve(t, model, g, t.TempDir(), nil)
+	s.open("chat-1")
+	s.send(proto.Command{Type: proto.CmdPrompt, Text: "Write the report."})
+	for deadline := time.Now().Add(10 * time.Second); len(model.Requests()) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the turn's request was not sent")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.send(proto.Command{Type: proto.CmdInterrupt})
+	end, passed := s.until(proto.TypeTurnEnd)
+	if end.Reason != proto.EndInterrupted || end.Text != "" {
+		t.Fatalf("the turn's end: %+v", end)
+	}
+	if w := warnings(passed, proto.WarnEmptyReply); len(w) != 0 || len(model.Requests()) != 1 {
+		t.Errorf("a stopped turn was asked for again: %d request(s), warnings %+v", len(model.Requests()), w)
+	}
+	// The next turn is the person's, with no note of an empty reply.
+	s.turn("Go on.")
+	for _, m := range model.Requests()[1].Messages {
+		if strings.Contains(m.Text, "no text and no tool call") {
+			t.Errorf("the next turn's request holds the note for an empty reply: %q", m.Text)
+		}
+	}
+}
+
+// A reply whose connection closes half way through its text is asked for
+// again. The retry's warning takes back what the broken reply streamed and
+// nothing a whole reply before it did, in a session and across its turns,
+// and the model is never sent the broken reply.
+func TestWhatABrokenReplyStreamedIsTakenBackInASession(t *testing.T) {
+	const before, answer, next = "Reading the file first.", "The whole answer.", "And a second one."
+	model := scriptedmodel.New(t,
+		asks("c1", "fs_read", `{"path":"a.txt"}`).WithText(before),
+		scriptedmodel.Drop("Half of an answer").WithReasoning("Weighing it."),
+		scriptedmodel.Text(answer).WithReasoning("Weighing it."),
+		scriptedmodel.Drop("Half of the next"),
+		scriptedmodel.Text(next),
+	)
+	g := newGateway(t, "fs_read")
+	s := serve(t, model, g, t.TempDir(), retry(1, 0, 5, 0))
+	s.open("chat-1")
+
+	first := s.turn("What does the file say?")
+	if end := last(t, first, proto.TypeTurnEnd); end.Reason != proto.EndAnswered || end.Text != answer {
+		t.Fatalf("the first turn's end: %+v", end)
+	}
+	if w := warnings(first, proto.WarnRetry); len(w) != 1 {
+		t.Fatalf("retry warnings of the first turn: %+v", w)
+	}
+	if got := joined(first, proto.TypeText); got != before+"Half of "+answer {
+		t.Fatalf("the script did not play out: the turn's text events hold %q", got)
+	}
+	if got := read(first, proto.TypeText); got != before+answer {
+		t.Errorf("a reader of the first turn's events holds the text %q, want %q", got, before+answer)
+	}
+	if got := read(first, proto.TypeReasoning); got != "Weighing it." {
+		t.Errorf("a reader of the first turn's events holds the reasoning %q", got)
+	}
+
+	second := s.turn("And then?")
+	if end := last(t, second, proto.TypeTurnEnd); end.Reason != proto.EndAnswered || end.Text != next {
+		t.Fatalf("the second turn's end: %+v", end)
+	}
+	if got := read(second, proto.TypeText); got != next {
+		t.Errorf("a reader of the second turn's events holds the text %q, want %q", got, next)
+	}
+	// The whole stream reads the same way as its turns do.
+	if got := read(s.all, proto.TypeText); got != before+answer+next {
+		t.Errorf("a reader of every event holds the text %q", got)
+	}
+	// The record holds each reply once: no request carries a broken one.
+	for i, req := range model.Requests() {
+		for _, m := range req.Messages {
+			if strings.Contains(m.Text, "Half of") {
+				t.Errorf("request %d sends the model a broken reply: %q", i+1, m.Text)
+			}
+		}
+	}
+}
+
+// What a stopped turn had written is kept as the model's message, so a
+// request sent again in the next turn takes back nothing of it.
+func TestARetryTakesBackNothingOfTheTurnBefore(t *testing.T) {
+	model := scriptedmodel.New(t,
+		scriptedmodel.Stall("The report so far: "),
+		scriptedmodel.Drop("Half of an answer"),
+		scriptedmodel.Text("Carrying on."),
+	)
+	g := newGateway(t, "fs_read")
+	s := serve(t, model, g, t.TempDir(), retry(1, 0, 5, 0))
+	s.open("chat-1")
+	s.send(proto.Command{Type: proto.CmdPrompt, Text: "Write the report."})
+	s.until(proto.TypeText)
+	s.send(proto.Command{Type: proto.CmdInterrupt})
+	end, _ := s.until(proto.TypeTurnEnd)
+	if end.Reason != proto.EndInterrupted || end.Text == "" {
+		t.Fatalf("the first turn's end: %+v", end)
+	}
+	second := s.turn("Go on.")
+	if w := warnings(second, proto.WarnRetry); len(w) != 1 {
+		t.Fatalf("retry warnings of the second turn: %+v", w)
+	}
+	if got := read(s.all, proto.TypeText); got != end.Text+"Carrying on." {
+		t.Errorf("a reader of every event holds the text %q, want %q", got, end.Text+"Carrying on.")
 	}
 }

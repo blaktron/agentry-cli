@@ -112,16 +112,21 @@ func (b *builder) sessionLine(line []byte) bool {
 		return false
 	}
 	b.inSession = true
+	if b.r.traj != nil {
+		b.r.traj.inSession = true
+	}
 	switch ev.Kind {
 	case session.KindUserTurn, session.KindSteer:
 		b.flush()
 		b.r.log = append(b.r.log, ev)
+		b.r.traj.user(ev)
 		return true
 	case session.KindSessionEnd:
 		b.r.Ending.Session = string(ev.Reason)
 		return true
 	case session.KindPermissionGranted, session.KindPermissionDenied, session.KindInputAdded:
 		b.r.log = append(b.r.log, ev)
+		b.r.traj.system(runtimeWords(ev), ev.Time, map[string]any{"event": string(ev.Kind)})
 		return true
 	}
 	if b.other == nil {
@@ -141,12 +146,13 @@ func (b *builder) sessionLine(line []byte) bool {
 	switch ev.Kind {
 	case session.KindAssistantTurn:
 		b.r.log = append(b.r.log, ev)
+		b.r.traj.assistantTurn(ev.Text, ev.Time)
 	case session.KindToolCall:
 		b.call("", ev.Text, nil)
 	case session.KindError:
 		b.failure(Failure{Words: ev.Text})
 	case session.KindUsage:
-		b.counted(Request{InputTokens: ev.InputTokens, OutputTokens: ev.OutputTokens, ContextTokens: ev.ContextTokens}, ev.ContextLimit)
+		b.counted(Request{InputTokens: ev.InputTokens, OutputTokens: ev.OutputTokens, ContextTokens: ev.ContextTokens}, ev.ContextLimit, ev.CostUSD)
 	}
 	return true
 }
@@ -164,6 +170,7 @@ func (b *builder) harnessLine(line []byte) bool {
 	case proto.TypeReasoning:
 		b.reasoning = true
 		b.reasoningBytes += len(ev.Text)
+		b.r.traj.reasoning(ev.Text)
 	case proto.TypeUsage:
 		if ev.Usage == nil {
 			return false
@@ -212,13 +219,14 @@ func (b *builder) usage(u *proto.Usage) {
 		CacheReported: u.CacheReported, OutputTokens: u.Output, ContextTokens: u.ContextTokens,
 	}
 	req.Started, req.FirstByte, req.Ended = stamp(u.Started), stamp(u.FirstByte), stamp(u.Ended)
-	b.request(req)
+	b.request(req, u.CostUSD)
 }
 
 // demote makes request i, read as the conversation's own, the summary
 // request it was.
 func (b *builder) demote(i int) {
 	b.r.Requests[i].Request = proto.RequestSummary
+	b.r.traj.summaryRequest()
 	b.r.Requests[i].Reasoning, b.r.Requests[i].TextBytes = nil, nil
 	b.asked = append(b.asked, b.r.Requests[i].N)
 	b.conv = -1
@@ -231,8 +239,10 @@ func (b *builder) demote(i int) {
 }
 
 // request adds an answered request. One of the conversation's own takes the
-// answer text and the reasoning read since the request before it.
-func (b *builder) request(req Request) {
+// answer text and the reasoning read since the request before it. cost is
+// the run's cost so far as the harness said it with the request.
+func (b *builder) request(req Request, cost float64) {
+	defer func() { b.r.traj.request(b.r.Requests[len(b.r.Requests)-1], cost) }()
 	req.N = len(b.r.Requests) + 1
 	if req.Started != nil && req.Ended != nil {
 		b.timed = true
@@ -270,6 +280,7 @@ func stamp(s string) *time.Time {
 }
 
 func (b *builder) answer(text string) {
+	b.r.traj.reply(text)
 	b.text.WriteString(text)
 	b.said.WriteString(text)
 	b.answerBytes += len(text)
@@ -279,18 +290,19 @@ func (b *builder) answer(text string) {
 // session tells it, with the model's window where it gives one. A count
 // with no input and no output is not a request's: it is a size after a
 // summary, or a total with no split.
-func (b *builder) counted(req Request, window int64) {
+func (b *builder) counted(req Request, window int64, cost float64) {
 	if window > 0 {
 		b.window = window
 	}
 	if req.InputTokens > 0 || req.OutputTokens > 0 {
-		b.request(req)
+		b.request(req, cost)
 	}
 }
 
 // drop forgets the reply being read: its request failed before the reply
 // was whole, and nothing of it joined the conversation.
 func (b *builder) drop() {
+	b.r.traj.drop()
 	b.text.Reset()
 	b.said.Reset()
 	b.reasoning, b.answerBytes, b.reasoningBytes = false, 0, 0
@@ -321,6 +333,7 @@ func (b *builder) tool(name string) *Tool {
 // call reads one call. arguments is nil when the events do not hold them.
 func (b *builder) call(id, tool string, arguments json.RawMessage) {
 	b.flush()
+	b.r.traj.call(id, tool, arguments)
 	b.r.log = append(b.r.log, session.Event{Kind: session.KindToolCall, Text: tool})
 	b.tool(tool).Calls++
 	n := 0
@@ -365,6 +378,7 @@ func canonical(raw json.RawMessage) string {
 
 // result reads one call's result. held says the events hold its text.
 func (b *builder) result(id, tool, text string, held, failed bool, tookMS *int64) {
+	b.r.traj.result(id, tool, text, held, failed, tookMS)
 	c := b.open[id]
 	delete(b.open, id)
 	if tool == "" && c != nil {
@@ -405,7 +419,7 @@ func (b *builder) warning(ev proto.Event) {
 	switch ev.Code {
 	case proto.WarnCompaction, proto.WarnCompactionFailed:
 		s := Summary{
-			AfterRequest: last, Reason: ev.Reason, Failed: ev.Code == proto.WarnCompactionFailed,
+			AfterRequest: last, Reason: ev.Reason, Streak: ev.Streak, Failed: ev.Code == proto.WarnCompactionFailed,
 			Requests: b.asked, Words: ev.Text, Text: ev.Summary,
 		}
 		if !s.Failed {
@@ -414,6 +428,7 @@ func (b *builder) warning(ev proto.Event) {
 		}
 		b.r.Summaries = append(b.r.Summaries, s)
 		b.asked, b.after = nil, 0
+		b.r.traj.system(cmpText(ev.Summary, ev.Text), time.Time{}, compactionExtra(ev.Code, ev.Reason, ev.Streak, ev.Text, ev.Summary != ""))
 		return
 	case proto.WarnLengthRecovery:
 		if b.conv >= 0 {
@@ -422,14 +437,24 @@ func (b *builder) warning(ev proto.Event) {
 	case proto.WarnRetry:
 		b.drop()
 	}
-	b.r.Notices = append(b.r.Notices, Notice{
+	n := Notice{
 		AfterRequest: len(b.r.Requests), Code: ev.Code, Reason: ev.Reason, Tool: ev.Tool, Count: ev.Count,
-		Class: ev.Class, Status: ev.Status, Words: ev.Text,
-	})
+		Class: ev.Class, Status: ev.Status, WaitMS: ev.WaitMs, Words: ev.Text,
+	}
+	b.r.Notices = append(b.r.Notices, n)
+	b.r.traj.system(ev.Text, time.Time{}, noticeExtra(n))
 }
 
 func (b *builder) failure(f Failure) {
 	b.flush()
+	extra := map[string]any{"error": true}
+	if f.Class != "" {
+		extra["class"] = f.Class
+	}
+	if f.Status != 0 {
+		extra["status"] = f.Status
+	}
+	b.r.traj.system(f.Words, time.Time{}, extra)
 	b.r.Ending.Errors = append(b.r.Ending.Errors, f)
 	b.r.log = append(b.r.log, session.Event{Kind: session.KindError, Text: f.Words})
 }
@@ -442,8 +467,10 @@ func (b *builder) otherLine(line []byte) bool {
 		case adapter.EventAssistantText:
 			if !ev.Delta && b.said.Len() > 0 {
 				b.flush()
+				b.r.traj.flush()
 			}
 			b.said.WriteString(ev.Text)
+			b.r.traj.reply(ev.Text)
 		case adapter.EventToolCall:
 			b.call(ev.CallID, ev.Tool, nil)
 		case adapter.EventToolResult:
@@ -465,12 +492,15 @@ func (b *builder) otherLine(line []byte) bool {
 					req.FirstByte = &ev.FirstByte
 				}
 			}
-			b.counted(req, ev.ContextLimit)
+			b.counted(req, ev.ContextLimit, ev.CostUSD)
 		case adapter.EventCompaction:
 			b.r.Summaries = append(b.r.Summaries, Summary{AfterRequest: len(b.r.Requests), Reason: ev.Text})
+			b.r.traj.system(ev.Text, time.Time{}, map[string]any{"compaction": true})
 		case adapter.EventLoopNudge, adapter.EventLengthRecovery, adapter.EventAnswerCut, adapter.EventEmptyAnswer,
 			adapter.EventResultsCleared, adapter.EventModelRetry:
-			b.r.Notices = append(b.r.Notices, Notice{AfterRequest: len(b.r.Requests), Code: string(ev.Kind), Words: ev.Text})
+			n := Notice{AfterRequest: len(b.r.Requests), Code: string(ev.Kind), Words: ev.Text}
+			b.r.Notices = append(b.r.Notices, n)
+			b.r.traj.system(ev.Text, time.Time{}, noticeExtra(n))
 		case adapter.EventError, adapter.EventOutOfCredits, adapter.EventPlanLimit, adapter.EventOrgPolicy:
 			b.failure(Failure{Class: string(ev.Kind), Words: ev.Text})
 		}
@@ -482,6 +512,7 @@ func (b *builder) otherLine(line []byte) bool {
 func (b *builder) finish() {
 	r := b.r
 	b.flush()
+	r.traj.flush()
 	r.blind, r.full = b.blind, b.full
 	// The envelope names the mode of a session. A run that took one task
 	// and ended is told by its events, which are the harness's own.

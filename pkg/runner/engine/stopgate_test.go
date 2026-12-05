@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -38,19 +39,21 @@ type gatedHarness struct {
 
 // gatedIO is one start's stdin and stdout.
 type gatedIO struct {
+	// ctx ends when the engine stops the container.
+	ctx context.Context
 	h   *gatedHarness
 	in  *bufio.Reader
 	out io.Writer
 	seq int64
 }
 
-func (g *gatedHarness) handler(_ context.Context, _ dockerx.RunSpec, stdin io.Reader, stdout, _ io.Writer) (int, error) {
+func (g *gatedHarness) handler(ctx context.Context, _ dockerx.RunSpec, stdin io.Reader, stdout, _ io.Writer) (int, error) {
 	g.mu.Lock()
 	g.starts++
 	g.mu.Unlock()
 	// The tools server's first line: it could write the run's receipts.
 	appendLines(filepath.Join(g.receipts, CallsLedgerFile), []string{startLine})
-	return g.script(&gatedIO{h: g, in: bufio.NewReader(stdin), out: stdout}), nil
+	return g.script(&gatedIO{ctx: ctx, h: g, in: bufio.NewReader(stdin), out: stdout}), nil
 }
 
 func (g *gatedHarness) snapshot() (int, []proto.Command) {
@@ -377,6 +380,63 @@ func TestAHarnessThatExitsWithItsStdinUnreadEndsTheRun(t *testing.T) {
 	}
 }
 
+// A turn the model's provider refused or ended for a reason the harness
+// does not know, and one in which the model's replies held nothing, fails
+// the run and says which. The harness is not started again for it, whatever
+// the provider's words were.
+func TestATurnThatEndedWithNoAnswerFailsTheRunAndSaysWhy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		script func(h *gatedIO)
+		want   string
+		reason *receipt.Reason
+	}{
+		"a refusal": {func(h *gatedIO) {
+			h.emit(proto.Event{Type: proto.TypeUsage, Usage: &proto.Usage{Input: 100, Output: 1, ContextTokens: 100}})
+			h.emit(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Text: "the model's provider refused the reply: I can't help with an overloaded server."})
+			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused})
+		}, "the model's provider refused to answer;", &receipt.Reason{Code: receipt.ReasonModelRefused}},
+		"a refusal in a category": {func(h *gatedIO) {
+			h.emit(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Category: "frontier_llm", Text: `the model's provider refused the reply ("refusal"), category "frontier_llm"`})
+			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused, Category: "frontier_llm"})
+		}, "the model's provider refused to answer (category frontier-llm);", &receipt.Reason{Code: receipt.ReasonModelRefused, Detail: receipt.RefusalFrontierLLM}},
+		"an ending the harness does not know": {func(h *gatedIO) {
+			h.answer("Half an answer")
+			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: "pause_turn", Text: "The model's server ended a reply"})
+			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: "pause_turn", Text: "Half an answer"})
+		}, `the model's server ended its reply for a reason the harness does not know ("pause_turn")`, nil},
+		"replies that held nothing": {func(h *gatedIO) {
+			h.answer("")
+			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 1})
+			h.answer("")
+			h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 2})
+			h.emit(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndEmpty})
+		}, "the model returned nothing", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := &gatedHarness{script: func(h *gatedIO) int {
+				if _, ok := h.read(); !ok {
+					return 1
+				}
+				tc.script(h)
+				return 3
+			}}
+			p, f := gatedFixture(t, g)
+			p.Stderr = io.Discard
+			_, err := Run(context.Background(), f, p)
+			var ce *ClassifiedError
+			if !errors.As(err, &ce) || ce.Code != ExitHarness || !strings.Contains(err.Error(), "harness error: "+tc.want) {
+				t.Fatalf("the run's error: %v", err)
+			}
+			if got := receipt.ReasonOf(err); !reflect.DeepEqual(got, tc.reason) {
+				t.Errorf("the run's reason: %+v, want %+v", got, tc.reason)
+			}
+			if starts, _ := g.snapshot(); starts != 1 {
+				t.Errorf("the harness was started %d times, want once", starts)
+			}
+		})
+	}
+}
+
 // What the harness did to carry a long run is counted in the receipt, and
 // text streamed by a request that failed and was sent again is no part of
 // the answer.
@@ -400,9 +460,26 @@ func TestALongRunsEventsAreCountedInTheReceipt(t *testing.T) {
 	}}
 	p, f := gatedFixture(t, g)
 	p.Stderr = io.Discard
+	var mu sync.Mutex
+	var said []string
+	p.OnEvent = func(ev adapter.Event) {
+		if ev.Kind == adapter.EventAssistantText {
+			mu.Lock()
+			said = append(said, ev.Text)
+			mu.Unlock()
+		}
+	}
 	env, err := Run(context.Background(), f, p)
 	if err != nil {
 		t.Fatalf("run failed: %v", err)
+	}
+	// Whoever follows the run as it happens is handed the answer once,
+	// with nothing of the attempt that failed.
+	mu.Lock()
+	live := strings.Join(said, "|")
+	mu.Unlock()
+	if live != "The whole answer." {
+		t.Errorf("the messages a follower of the run was handed: %q", live)
 	}
 	u := env.Usage
 	if u.LoopNudges != 1 || u.LengthRecoveries != (receipt.LengthRecoveries{ToolCall: 1}) || u.ResultClears != 1 || u.Compactions != (receipt.Compactions{Threshold: 1, Overflow: 2}) {

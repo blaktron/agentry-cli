@@ -66,6 +66,9 @@ type Input struct {
 	// the conversation on the session store, where the agent's next
 	// segment continues it. Mode is then interactive.
 	Persistent bool
+	// Endpoint is what the endpoint check found the model's server does,
+	// for the adapters that follow it; nil for none.
+	Endpoint *spec.EndpointSpec
 }
 
 // Result is what an adapter compiles.
@@ -151,9 +154,11 @@ const (
 	// never a success. Text is the provider's words.
 	EventOutOfCredits EventKind = "out_of_credits"
 	// EventReasoning marks a chunk of the model's reasoning stream. It
-	// carries no text: reasoning is never the result. The engine notes only
-	// that the model's last output was reasoning, to name why a
-	// schema-checked run has no answer.
+	// carries no text: reasoning is never the result. What the model
+	// reasoned is in the event's raw line, which the run's event receipt
+	// keeps masked like every other line. The engine notes only that the
+	// model's last output was reasoning, to name why a schema-checked run
+	// has no answer.
 	EventReasoning EventKind = "reasoning"
 	// EventLoopNudge says the harness saw the model make the same tool call
 	// with the same arguments several times in a row and told it to reach
@@ -184,6 +189,54 @@ const (
 	// "request" when the runner asked for it. The engine counts these in
 	// the receipt's usage, by reason.
 	EventCompaction EventKind = "compaction"
+	// EventCompactionFailed says the harness could not replace the
+	// conversation with a summary and left it as it was. Text is why a
+	// summary was wanted, one of the reasons EventCompaction gives.
+	EventCompactionFailed EventKind = "compaction_failed"
+	// EventCommandRefused says the harness did not take a command the
+	// runner wrote to it, as things stood (a prompt during a turn, an
+	// answer to nothing asked). Its session goes on. Text is the harness's
+	// words.
+	EventCommandRefused EventKind = "command_refused"
+	// EventEmptyReply says a reply of the model held no text and no call,
+	// and the harness asks the model again. It is not EventEmptyAnswer:
+	// the turn goes on, and the engine has nothing to answer. Text is the
+	// harness's words.
+	EventEmptyReply EventKind = "empty_reply"
+	// EventStopReason says the model's server ended a reply for a reason
+	// the harness does not know. The turn's end that follows carries the
+	// failure. Text is the harness's words, with the server's own.
+	EventStopReason EventKind = "stop_reason"
+	// EventFirstByteSlow says a model request waited far longer for the
+	// first byte of its reply than the requests before it, though it began
+	// as the one before it did: the server is likely reading the whole
+	// conversation again. Nothing in the turn changes for it. Text is the
+	// harness's words.
+	EventFirstByteSlow EventKind = "first_byte_slow"
+	// EventEffortNotSent says the model is not sent the reasoning effort
+	// the run's policy named, because it takes no such level. Text says
+	// what it is sent instead.
+	EventEffortNotSent EventKind = "effort_not_sent"
+	// EventAnswerShapeNotSent says the run's answer is not asked for in
+	// its output schema's shape by the provider's structured output: the
+	// provider cannot take the schema, or its server refused a request
+	// that carried it or strict tools. The answer is still checked.
+	EventAnswerShapeNotSent EventKind = "answer_shape_not_sent"
+	// EventToolsChanged says the tool gateway's list of tools changed
+	// during the run, and the model is offered the new list from its next
+	// request. Text is the harness's words, naming the tools added and
+	// removed.
+	EventToolsChanged EventKind = "tools_changed"
+	// EventModelFallback says the model declined a request and its
+	// provider sent the request on to another model, which answered in its
+	// place. Text is the harness's words, naming both models and what the
+	// provider named for the decline.
+	EventModelFallback EventKind = "model_fallback"
+	// EventModelRefused says the model's provider refused the turn's
+	// reply, which ends it. Text is the category the provider named, in the
+	// envelope's closed list (receipt.RefusalCategories); empty when it
+	// named none.
+	EventModelRefused EventKind = "model_refused"
 	// EventSteered says the harness put the messages it was handed during
 	// a turn into the conversation, at this point of the turn.
 	EventSteered EventKind = "steered"
@@ -195,6 +248,9 @@ const (
 	// the harness asks, before the turn ends, whether the runner has more
 	// for it (a Gated adapter). The harness waits for the answer.
 	EventTurnEnding EventKind = "turn_ending"
+	// EventTurnStopped says the runner stopped the turn under way (a
+	// WindsDown adapter): what the model had written of it is no answer.
+	EventTurnStopped EventKind = "turn_stopped"
 	// EventOther is an unrecognized-but-valid harness event.
 	EventOther EventKind = "other"
 )
@@ -416,6 +472,23 @@ type Gated interface {
 	// EndingAnswer frames the answer to EventTurnEnding: message is what
 	// the model is told to go on with, and "" lets the turn end.
 	EndingAnswer(message string) []byte
+	// WordsAnswer frames an answer to EventTurnEnding that has the model
+	// answer message in words only, with no tool call, and ends the turn on
+	// that answer.
+	WordsAnswer(message string) []byte
+}
+
+// WindsDown is a Gated adapter whose harness takes a message while a turn
+// is under way, and can be stopped and asked once more for an answer in
+// words only. The engine uses it when a run's time is running out.
+type WindsDown interface {
+	Gated
+	// SteerCommand frames message as one the harness adds to the
+	// conversation while its turn goes on.
+	SteerCommand(message string) []byte
+	// LastAskCommands frame the stop of the turn under way and message as
+	// the run's last ask, which the model answers with no tool call.
+	LastAskCommands(message string) []byte
 }
 
 // Continuing is a SessionDriver that can continue a conversation an earlier

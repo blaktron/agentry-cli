@@ -220,7 +220,7 @@ var readerWords = map[string]string{
 // text is read as it is; view "original" reads the file itself, a binary one
 // as base64 pages.
 func (s *server) shareFileRead(rel string, data []byte, v ShareVerdict, view string, offset, maxBytes int64) (string, bool) {
-	readCap, bud := s.spec.Limits.readCap(), s.spec.Limits.budget()
+	readCap, bud := s.spec.Limits.readCap(), s.budget()
 	binary := bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
 	if view == ViewOriginal || (!v.Text && !binary) {
 		if !binary {

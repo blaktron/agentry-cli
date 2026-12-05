@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.7.66",
+      "highlights": [
+        "agentry runs export writes a finished run as an open trajectory file that other tools can read.",
+        "agentry run shows one live status line, and a run stopped at a limit says which setting to change.",
+        "agentry models check learns what a model server of your own does with tool calls and reasoning, and runs follow it.",
+        "The Agentry harness runs a reply's read-only calls together and asks hosted models to reason at the policy's effort."
+      ]
+    },
+    {
       "version": "0.7.65",
       "highlights": [
         "agentry runs show says what a finished run did: its requests, tool calls, repeated calls, summaries and its ending.",

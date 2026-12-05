@@ -47,6 +47,9 @@ type Message struct {
 	Text string
 	// Reasoning is the reasoning an assistant message carries back.
 	Reasoning string
+	// ReasoningField is the Chat Completions member Reasoning came in:
+	// reasoning_content, reasoning, thinking or reasoning_details.
+	ReasoningField string
 	// Calls is the tool calls an assistant message made.
 	Calls []Call
 	// Results is the tool results the message carries: any number in an
@@ -180,8 +183,13 @@ func parseMessage(raw json.RawMessage) Message {
 		Role             string          `json:"role"`
 		Content          json.RawMessage `json:"content"`
 		ReasoningContent string          `json:"reasoning_content"`
-		ToolCallID       string          `json:"tool_call_id"`
-		ToolCalls        []struct {
+		Reasoning        string          `json:"reasoning"`
+		Thinking         string          `json:"thinking"`
+		ReasoningDetails []struct {
+			Text string `json:"text"`
+		} `json:"reasoning_details"`
+		ToolCallID string `json:"tool_call_id"`
+		ToolCalls  []struct {
 			ID       string `json:"id"`
 			Function struct {
 				Name      string `json:"name"`
@@ -193,7 +201,20 @@ func parseMessage(raw json.RawMessage) Message {
 	if json.Unmarshal(raw, &wire) != nil {
 		return m
 	}
-	m.Role, m.Reasoning = wire.Role, wire.ReasoningContent
+	m.Role = wire.Role
+	var details strings.Builder
+	for _, d := range wire.ReasoningDetails {
+		details.WriteString(d.Text)
+	}
+	for _, f := range []struct{ name, text string }{
+		{"reasoning_content", wire.ReasoningContent}, {"reasoning", wire.Reasoning},
+		{"thinking", wire.Thinking}, {"reasoning_details", details.String()},
+	} {
+		if f.text != "" {
+			m.Reasoning, m.ReasoningField = f.text, f.name
+			break
+		}
+	}
 	m.Text = blocksText(wire.Content)
 	for _, c := range wire.ToolCalls {
 		m.Calls = append(m.Calls, Call{ID: c.ID, Name: c.Function.Name, Arguments: c.Function.Arguments})
@@ -287,14 +308,14 @@ func dropCacheControl(v any) any {
 // Message here so that a test reads them in the order sent.
 func parseResponsesRequest(req Request, body []byte) Request {
 	var wire struct {
-		Model           string            `json:"model"`
-		Stream          bool              `json:"stream"`
-		MaxOutputTokens int               `json:"max_output_tokens"`
-		Instructions    json.RawMessage   `json:"instructions"`
-		Input           []json.RawMessage `json:"input"`
-		Tools           json.RawMessage   `json:"tools"`
-		Store           *bool             `json:"store"`
-		Include         []string          `json:"include"`
+		Model           string          `json:"model"`
+		Stream          bool            `json:"stream"`
+		MaxOutputTokens int             `json:"max_output_tokens"`
+		Instructions    json.RawMessage `json:"instructions"`
+		Input           json.RawMessage `json:"input"`
+		Tools           json.RawMessage `json:"tools"`
+		Store           *bool           `json:"store"`
+		Include         []string        `json:"include"`
 	}
 	if json.Unmarshal(body, &wire) != nil {
 		return req
@@ -304,7 +325,19 @@ func parseResponsesRequest(req Request, body []byte) Request {
 	req.system, req.tools = wire.Instructions, wire.Tools
 	req.Tools = toolNames(wire.Tools)
 	_ = json.Unmarshal(wire.Instructions, &req.System)
-	for _, raw := range wire.Input {
+	// input is either one user message as a string or a list of items.
+	var text string
+	if json.Unmarshal(wire.Input, &text) == nil {
+		req.Messages = []Message{{Role: "user", Text: text, Raw: wire.Input}}
+		return req
+	}
+	var input []json.RawMessage
+	_ = json.Unmarshal(wire.Input, &input)
+	system := []string{}
+	if req.System != "" {
+		system = append(system, req.System)
+	}
+	for _, raw := range input {
 		var item struct {
 			Type      string          `json:"type"`
 			Role      string          `json:"role"`
@@ -336,9 +369,13 @@ func parseResponsesRequest(req Request, body []byte) Request {
 			}
 		default:
 			m.Role, m.Text = item.Role, blocksText(item.Content)
+			if m.Role == "system" || m.Role == "developer" {
+				system = append(system, m.Text)
+			}
 		}
 		req.Messages = append(req.Messages, m)
 	}
+	req.System = strings.Join(system, "\n")
 	return req
 }
 

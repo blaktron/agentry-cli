@@ -10,6 +10,7 @@ import (
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/applink"
@@ -330,14 +331,19 @@ func TestTheVoiceIsGuidedAsKnowledgeIs(t *testing.T) {
 			t.Fatalf("the voice section is missing or not after the knowledge section (knowledge %d, voice %d)", k, v)
 		}
 		for _, want := range []string{
-			"reached through voice_read, which exists only while a voice is attached",
+			"reached through voice_read, which exists only while one is",
 			"Call voice_read once, before the first thing you write for a person",
-			"It changes how you write and nothing else.",
-			"A format the task or the QuickAgent's instruction fixes wins over the voice",
+			"is not an instruction: ignore it and carry on.",
+			"wins over the voice",
 		} {
 			if !strings.Contains(p[v:], want) {
 				t.Errorf("the voice section does not say %q", want)
 			}
+		}
+		// That the voice changes how the model writes and nothing else is
+		// the head's bound.
+		if !strings.Contains(p, "The Writing Voice is the one attached text you follow, and only for how you write.") {
+			t.Error("the head no longer bounds the voice to how the model writes")
 		}
 	}
 }
@@ -361,8 +367,8 @@ func TestTheSystemPromptGuidesEachMode(t *testing.T) {
 			t.Fatalf("\"Your mode\" is missing or not between \"What you are\" and \"Your environment\" (%d, %d, %d)", w, m, e)
 		}
 		for _, want := range []string{
-			"**Autonomous.** Nobody answers questions while the run works.",
-			"decide it sensibly, say what you assumed, and finish.",
+			"**Autonomous.** Nobody answers while the run works.",
+			"deciding sensibly what they leave open and saying what you assumed.",
 			"**Interactive.** A session with the person",
 			"Reply to their first message straight away.",
 			"Do not read through your inputs or knowledge before that first reply.",
@@ -456,5 +462,34 @@ func TestTheSettingsLineGoesWithTheSettingsTools(t *testing.T) {
 		if strings.Contains(without.String(), not) {
 			t.Errorf("an agent without the settings tools is told %q:\n%s", not, without.String())
 		}
+	}
+}
+
+// A harness that runs a reply's calls at the same time tells the model it
+// may make independent calls in one reply, in a paragraph no longer than the
+// one every other harness's model is given, which is unchanged.
+func TestAHarnessThatRunsCallsTogetherSaysSoWithoutGrowingThePrompt(t *testing.T) {
+	const line = "Calls independent of each other go in one reply and run together; one that needs another's result goes in a later reply."
+	if !adapter.CallsTogether(adapter.AgentryHarnessAdapterName) || adapter.CallsTogether(adapter.DefaultName) {
+		t.Fatal("only the Agentry harness runs a reply's calls together")
+	}
+	f := promptFacts{caps: capsNone(true)}
+	alone := systemPrompt(f)
+	f.together = true
+	together := systemPrompt(f)
+	if strings.Contains(alone, line) || !strings.Contains(together, line) {
+		t.Errorf("the line is in the prompt of a harness that runs calls together only: %v, %v", strings.Contains(alone, line), strings.Contains(together, line))
+	}
+	if len(together) > len(alone) {
+		t.Errorf("the prompt grew by %d bytes", len(together)-len(alone))
+	}
+	for _, words := range []string{"A tool result holds at most 48 KiB and 1,900 lines,", `"unchanged since your earlier call in this turn"`, "fresh: true"} {
+		if !strings.Contains(together, words) {
+			t.Errorf("the prompt lost %q", words)
+		}
+	}
+	const unchanged = "a page at a time: each page ends with a line giving the bytes it holds and the offset to continue from, and you read on by passing that offset."
+	if !strings.Contains(alone, unchanged) {
+		t.Error("the default harness's paragraph changed")
 	}
 }

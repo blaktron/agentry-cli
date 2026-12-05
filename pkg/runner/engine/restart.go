@@ -11,10 +11,10 @@ package engine
 //     model).
 //
 // Each start carries a message that says why, so the model goes on from
-// where it is instead of beginning again. Together with the finish check's
-// starts they are at most finishChecks per run (rd.restarts), each recorded
-// in the receipt with its reason. Before the run's first tool call nothing
-// here applies: such a start is the capacity case, a fresh one.
+// where it is instead of beginning again. How many there may be is asks.go's
+// count (rd.restarts), each recorded in the receipt with its reason. Before
+// the run's first tool call nothing here applies: such a start is the
+// capacity case, a fresh one.
 
 import (
 	"context"
@@ -78,8 +78,10 @@ func (rd *runDirs) earlyEndAsk(ctx context.Context, p Params, out agentOutcome) 
 		return "", ""
 	}
 	h := p.Plan.Harness
-	if h.Resume == nil || h.Host != nil || h.OneTurn != nil || out.usage.Turns == 0 ||
-		len(rd.restarts) >= finishChecks || !rd.canRestartAfter(ctx, finishCheckMargin) ||
+	// A run told its time is running out is started again for nothing:
+	// it has been told to finish.
+	if rd.wind.noticed() || h.Resume == nil || h.Host != nil || h.OneTurn != nil || out.usage.Turns == 0 ||
+		!rd.mayAsk(p, reason) || !rd.canRestartAfter(ctx, finishCheckMargin) ||
 		(rd.callsLedger != "" && blockedOf(rd.callsLedger) != nil) {
 		return "", ""
 	}
@@ -87,9 +89,9 @@ func (rd *runDirs) earlyEndAsk(ctx context.Context, p Params, out agentOutcome) 
 }
 
 // noteEarlyEnd tells an autonomous run's stderr of the nth restart after an
-// early end.
-func noteEarlyEnd(w io.Writer, reason string, n int) {
+// early end, of the most there can be.
+func noteEarlyEnd(w io.Writer, reason string, n, of int) {
 	if w != nil {
-		_, _ = fmt.Fprintf(w, "note: the harness ended early (%s); starting it again on its conversation (%d of %d)\n", restartWhat(reason), n, finishChecks)
+		_, _ = fmt.Fprintf(w, "note: the harness ended early (%s); starting it again on its conversation (%d of %d)\n", restartWhat(reason), n, of)
 	}
 }

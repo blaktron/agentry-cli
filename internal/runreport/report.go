@@ -76,6 +76,8 @@ type Report struct {
 	// blind says the events do not say how each call went, and full that
 	// they are the Agentry harness's.
 	blind, full bool
+	// traj builds the run's trajectory, when it is asked for.
+	traj *trajectoryBuilder
 }
 
 // Run identifies the run.
@@ -217,8 +219,10 @@ type Added struct {
 type Summary struct {
 	// AfterRequest is the last request of the conversation before it.
 	AfterRequest int `json:"afterRequest"`
-	// Reason is what set it off, in the harness's word.
+	// Reason is what set it off, in the harness's word, and Streak, for a
+	// summary the loop ladder made, the kind of streak it answered.
 	Reason string `json:"reason,omitempty"`
+	Streak string `json:"streak,omitempty"`
 	// Failed says no summary could be made and the conversation stayed.
 	Failed bool `json:"failed"`
 	// Requests are the requests that asked for the summary.
@@ -235,14 +239,15 @@ type Notice struct {
 	// AfterRequest is the last request answered before it; zero is before
 	// the first.
 	AfterRequest int `json:"afterRequest"`
-	// Code names it in the harness's word, with Reason, Tool, Count, Class
-	// and Status as the harness gave them.
+	// Code names it in the harness's word, with Reason, Tool, Count, Class,
+	// Status and WaitMS as the harness gave them.
 	Code   string `json:"code"`
 	Reason string `json:"reason,omitempty"`
 	Tool   string `json:"tool,omitempty"`
 	Count  int    `json:"count,omitempty"`
 	Class  string `json:"class,omitempty"`
 	Status int    `json:"status,omitempty"`
+	WaitMS int    `json:"waitMs,omitempty"`
 	Words  string `json:"words,omitempty"`
 }
 
@@ -309,7 +314,11 @@ func unfinished(folder string) bool {
 }
 
 // Load reads the report of the run in folder dir.
-func Load(dir string) (*Report, error) {
+func Load(dir string) (*Report, error) { return load(dir, false) }
+
+// load reads the report of the run in folder dir, and its trajectory with
+// it when trajectory is set.
+func load(dir string, trajectory bool) (*Report, error) {
 	run, err := pastruns.Read(dir)
 	if err != nil {
 		return nil, err
@@ -323,6 +332,9 @@ func Load(dir string) (*Report, error) {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, resultFile), err)
 	}
 	r.Run = Run{Run: run, Harness: r.env.Harness.Adapter, Model: r.env.Harness.Model, Mode: r.env.Harness.Mode}
+	if trajectory {
+		r.traj = newTrajectoryBuilder()
+	}
 
 	var meta struct {
 		Adapter string `json:"adapter"`

@@ -9,9 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // Chat reaches a model over OpenAI-style Chat Completions, as OpenAI-
@@ -32,11 +30,28 @@ type Chat struct {
 	// Sampling is sent with every request; a nil field is left out.
 	Temperature, TopP, MinP, PresencePenalty, RepetitionPenalty *float64
 	TopK                                                        *int64
-	// ExtraBody's members are added to every request's body as they are.
+	// ExtraBody's members are added to every request's body as they are. A
+	// parallel_tool_calls member stands in for the one sent with the tools,
+	// and a null one leaves it out, for a server that refuses it.
 	ExtraBody json.RawMessage
 	// ReplayReasoning sends earlier reasoning back with each assistant
-	// message, as reasoning_content.
+	// message, in ReasoningField.
 	ReplayReasoning bool
+	// ReasoningField is the member reasoning is sent back in: reasoning,
+	// thinking, reasoning_details (a list of reasoning.text items), or
+	// reasoning_content when it is empty.
+	ReasoningField string
+	// CacheControl marks each request for Anthropic's prompt caching, for
+	// a router that passes the markers through to a Claude model: a
+	// breakpoint at the system prompt's end, which also holds the tools,
+	// and the request's own cache_control, with which the router moves a
+	// second breakpoint to the conversation's latest block. A server that
+	// does not pass them through must not be sent them.
+	CacheControl bool
+	// Answer, when set, is the shape a request that asks for it
+	// (Request.Answer) is answered in, by response_format. It is prepared
+	// for DialectChat, and set only for a server found to keep to it.
+	Answer *Answer
 }
 
 type (
@@ -53,17 +68,26 @@ type (
 		URL string `json:"url"`
 	}
 	cPart struct {
-		Type     string     `json:"type"`
-		Text     string     `json:"text,omitempty"`
-		ImageURL *cImageURL `json:"image_url,omitempty"`
+		Type         string     `json:"type"`
+		Text         string     `json:"text,omitempty"`
+		ImageURL     *cImageURL `json:"image_url,omitempty"`
+		CacheControl *aCache    `json:"cache_control,omitempty"`
 	}
 	cMessage struct {
 		Role string `json:"role"`
 		// Content is a string, a list of parts, or null.
 		Content          any         `json:"content"`
 		ReasoningContent string      `json:"reasoning_content,omitempty"`
+		Reasoning        string      `json:"reasoning,omitempty"`
+		Thinking         string      `json:"thinking,omitempty"`
+		ReasoningDetails []cDetail   `json:"reasoning_details,omitempty"`
 		ToolCalls        []cToolCall `json:"tool_calls,omitempty"`
 		ToolCallID       string      `json:"tool_call_id,omitempty"`
+	}
+	// cDetail is one item of a reasoning_details list.
+	cDetail struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
 	}
 	cToolDef struct {
 		Type     string `json:"type"`
@@ -75,6 +99,10 @@ type (
 	}
 )
 
+// parallelToolCalls is the request member that lets a model make several
+// calls in one reply.
+const parallelToolCalls = "parallel_tool_calls"
+
 // body builds the request. It is a map so that ExtraBody's members and the
 // sampling fields sit at the top level beside the API's own.
 func (c *Chat) body(req Request) ([]byte, error) {
@@ -83,8 +111,8 @@ func (c *Chat) body(req Request) ([]byte, error) {
 		"stream":         true,
 		"stream_options": map[string]bool{"include_usage": true},
 	}
+	var extra map[string]json.RawMessage
 	if len(bytes.TrimSpace(c.ExtraBody)) > 0 {
-		var extra map[string]json.RawMessage
 		if err := json.Unmarshal(c.ExtraBody, &extra); err != nil {
 			return nil, fmt.Errorf("the extra body is not a JSON object: %w", err)
 		}
@@ -107,9 +135,20 @@ func (c *Chat) body(req Request) ([]byte, error) {
 		out["top_k"] = *c.TopK
 	}
 
+	// An extra body that names its own cache_control decides the request's
+	// caching alone: a marker of the client's beside it could set a
+	// shorter lifetime ahead of a longer one, which Anthropic refuses.
+	_, ownCache := extra["cache_control"]
+	mark := c.CacheControl && !ownCache
 	var msgs []cMessage
-	if req.System != "" {
+	switch {
+	case req.System != "" && mark:
+		msgs = append(msgs, cMessage{Role: "system", Content: []cPart{{Type: "text", Text: req.System, CacheControl: ephemeral}}})
+	case req.System != "":
 		msgs = append(msgs, cMessage{Role: "system", Content: req.System})
+	}
+	if mark {
+		out["cache_control"] = ephemeral
 	}
 	for _, m := range req.Messages {
 		msgs = append(msgs, c.messages(m)...)
@@ -127,6 +166,25 @@ func (c *Chat) body(req Request) ([]byte, error) {
 			tools = append(tools, d)
 		}
 		out["tools"] = tools
+		// The model may make calls that do not depend on each other in one
+		// reply, unless the extra body says otherwise.
+		if _, named := extra[parallelToolCalls]; !named {
+			out[parallelToolCalls] = true
+		}
+		if req.NoCalls {
+			out["tool_choice"] = "none"
+		}
+	}
+	// An extra body that names its own response_format keeps it.
+	if _, own := extra["response_format"]; req.Answer && c.Answer != nil && !req.Plain && !own {
+		out["response_format"] = map[string]any{
+			"type":        "json_schema",
+			"json_schema": map[string]any{"name": answerName, "schema": c.Answer.Schema, "strict": true},
+		}
+	}
+	// A null in the extra body leaves the member out.
+	if v, named := extra[parallelToolCalls]; named && bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+		delete(out, parallelToolCalls)
 	}
 
 	var buf bytes.Buffer
@@ -165,8 +223,17 @@ func (c *Chat) messages(m Message) []cMessage {
 		if text.Len() > 0 || len(out.ToolCalls) == 0 {
 			out.Content = text.String()
 		}
-		if c.ReplayReasoning {
-			out.ReasoningContent = reasoning.String()
+		if r := reasoning.String(); c.ReplayReasoning && r != "" {
+			switch c.ReasoningField {
+			case "reasoning":
+				out.Reasoning = r
+			case "thinking":
+				out.Thinking = r
+			case "reasoning_details":
+				out.ReasoningDetails = []cDetail{{Type: "reasoning.text", Text: r}}
+			default:
+				out.ReasoningContent = r
+			}
 		}
 		return []cMessage{out}
 	}
@@ -277,11 +344,7 @@ func chatHTTPError(res *http.Response) error {
 		// window in a member of its own.
 		e.Window = StatedWindow(string(raw))
 	}
-	if s := res.Header.Get("Retry-After"); s != "" {
-		if secs, err := strconv.Atoi(strings.TrimSpace(s)); err == nil && secs >= 0 {
-			e.RetryAfter = time.Duration(secs) * time.Second
-		}
-	}
+	e.RetryAfter = retryAfter(res.Header)
 	return e
 }
 
@@ -315,16 +378,23 @@ func chatClass(status int, code, message string) Class {
 }
 
 // A chunk of the reply, as far as the client reads it. Reasoning arrives
-// under one of three names, depending on the server.
+// under one of several names, depending on the server.
 type cChunk struct {
 	Model   string `json:"model"`
 	Choices []struct {
 		Delta struct {
-			Content          string `json:"content"`
+			Content string `json:"content"`
+			// Refusal is words the model declines with, in place of
+			// content.
+			Refusal          string `json:"refusal"`
 			ReasoningContent string `json:"reasoning_content"`
 			Reasoning        string `json:"reasoning"`
 			ReasoningText    string `json:"reasoning_text"`
-			ToolCalls        []struct {
+			Thinking         string `json:"thinking"`
+			ReasoningDetails []struct {
+				Text string `json:"text"`
+			} `json:"reasoning_details"`
+			ToolCalls []struct {
 				Index    *int   `json:"index"`
 				ID       string `json:"id"`
 				Function struct {
@@ -341,7 +411,8 @@ type cChunk struct {
 		// Details, and its count, are nil on a server that says nothing
 		// of its cache.
 		Details *struct {
-			Cached *int64 `json:"cached_tokens"`
+			Cached  *int64 `json:"cached_tokens"`
+			Written int64  `json:"cache_write_tokens"`
 		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 	Error json.RawMessage `json:"error"`
@@ -354,6 +425,7 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 	}
 	var (
 		text, reasoning strings.Builder
+		refusal         strings.Builder
 		calls           []*call
 		byIndex         = map[int]*call{}
 		finish          string
@@ -418,11 +490,21 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 				resp.Usage.Input -= *d.Cached
 				resp.Usage.CacheRead, resp.Usage.CacheReported = *d.Cached, true
 			}
+			// Input written to the cache is counted in the prompt, as
+			// what is read from it is, and priced apart.
+			if d := ch.Usage.Details; d != nil && d.Written > 0 {
+				resp.Usage.Input -= d.Written
+				resp.Usage.CacheWrite = d.Written
+			}
 		}
 		for _, choice := range ch.Choices {
 			d := choice.Delta
-			emit(Reasoning, d.ReasoningContent+d.Reasoning+d.ReasoningText)
+			emit(Reasoning, d.ReasoningContent+d.Reasoning+d.ReasoningText+d.Thinking)
+			for _, rd := range d.ReasoningDetails {
+				emit(Reasoning, rd.Text)
+			}
 			split.write(d.Content)
+			refusal.WriteString(d.Refusal)
 			for _, tc := range d.ToolCalls {
 				// A server that numbers its calls says which one a
 				// piece belongs to; one that does not sends each call
@@ -469,12 +551,14 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 	if text.Len() > 0 {
 		resp.Parts = append(resp.Parts, Part{Kind: Text, Text: text.String()})
 	}
-	for i, cl := range calls {
+	for _, cl := range calls {
 		id := cl.id
 		if id == "" {
 			// A server that gives a call no id still needs its result
-			// matched to it.
-			id = fmt.Sprintf("call_%d", i+1)
+			// matched to it, and the id is sent back with every later
+			// request: one made from the call's place in its reply would
+			// name a call of every reply.
+			id = newCallID()
 		}
 		args := cl.args.String()
 		if strings.TrimSpace(args) == "" {
@@ -482,19 +566,28 @@ func (c *Chat) read(ctx context.Context, r io.Reader, onDelta func(Delta)) (*Res
 		}
 		resp.Parts = append(resp.Parts, Part{Kind: Call, CallID: id, Name: cl.name, Arguments: args})
 	}
+	resp.Refusal = strings.TrimSpace(refusal.String())
 	switch finish {
 	case "length":
 		resp.Finish = FinishLength
 	case "tool_calls", "function_call":
 		resp.Finish = FinishToolCalls
-	case "stop":
-		// Some servers end a reply that asks for calls with "stop".
+	case "stop", "eos", "eos_token", "stop_sequence", "end_turn":
+		// Some servers end a reply that asks for calls as they end an
+		// answer.
 		resp.Finish = FinishStop
 		if len(calls) > 0 {
 			resp.Finish = FinishToolCalls
 		}
+	case "content_filter":
+		resp.Finish, resp.Stop = FinishRefusal, finish
 	default:
-		resp.Finish = FinishOther
+		resp.Finish, resp.Stop = FinishOther, finish
+	}
+	// A reply that declines says so in words of its own and ends as an
+	// answer does.
+	if resp.Refusal != "" && resp.Finish == FinishStop {
+		resp.Finish = FinishRefusal
 	}
 	return resp, nil
 }

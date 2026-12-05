@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -483,13 +484,15 @@ func TestRepeatingGoesFromAMessageToASummaryToTheEndOfTheTurn(t *testing.T) {
 	}
 
 	// The second streak is answered with a summary request: the
-	// conversation as it stands, the reason why, and what to say of it.
-	if err := scriptedmodel.PrefixOf(reqs[3], reqs[4]); err != nil {
-		t.Errorf("the summary request does not continue the conversation: %v", err)
+	// conversation with each repeat folded to a line, the reason why, and
+	// what to say of it.
+	folded := "[The same result as an earlier call to fs_read with the same arguments; left out of this request.]"
+	if body := string(reqs[4].Body); strings.Count(body, folded) != 3 || len(reqs[4].Messages) != len(reqs[3].Messages)+2 {
+		t.Errorf("the summary request folds %d repeats in %d messages: %s", strings.Count(body, folded), len(reqs[4].Messages), body)
 	}
 	ask := lastMessage(t, reqs[4])
 	if !strings.Contains(ask.Text, "because you have kept repeating calls that return nothing new") ||
-		!strings.Contains(ask.Text, "Say in the summary which calls you were repeating") || !strings.Contains(ask.Text, "call no tool") {
+		!strings.Contains(ask.Text, "Say in the summary which calls you were repeating") || !strings.Contains(ask.Text, "calling no tool") {
 		t.Errorf("the summary request ends with: %s", ask.Text)
 	}
 
@@ -804,6 +807,62 @@ func TestOldResultsAreClearedOnlyOnceTheCacheIsCold(t *testing.T) {
 	}
 }
 
+// A clear replaces the results it was made for and no other, where every
+// call of the conversation has the same id: each cleared result's note
+// gives its own size, the newer results stay, and a later clear can still
+// reach them.
+func TestAClearReachesOnlyItsOwnResultsWhereCallIDsRepeat(t *testing.T) {
+	cold := set("coldClear", map[string]any{"afterSeconds": 300, "keepTurns": 2, "keepBrowser": 1, "minBytes": 512})
+	body := func(turn int) string {
+		return fmt.Sprintf("turn %d: ", turn) + strings.Repeat("abcdefghij", 60+turn)
+	}
+	placeholder := func(turn int) string {
+		return fmt.Sprintf("[Note from the agent runtime: fs_read returned %d bytes here. You read them in full at the time, "+
+			"and your later replies were written with them. They were then set aside to save space. "+
+			"Call the tool again if you need the text.]", len(body(turn)))
+	}
+	dir := t.TempDir()
+	g := newGateway(t, "fs_read")
+	turn := 0
+	g.call = func(context.Context, string, json.RawMessage) (string, string) {
+		return textResult(body(turn)), ""
+	}
+	// takes runs one turn of one call and returns the results its first
+	// request carried, oldest first.
+	takes := func() []string {
+		t.Helper()
+		turn++
+		model := scriptedmodel.New(t, asks("c1", "fs_read", `{"path":"a.txt"}`), scriptedmodel.Text(fmt.Sprintf("Turn %d is done.", turn)))
+		if code, _, stderr := run(t, model, g, runOpts{dir: dir, task: fmt.Sprintf("Do turn %d.", turn), configEdit: cold}); code != harness.ExitAnswered {
+			t.Fatalf("turn %d: exit %d, stderr: %s", turn, code, stderr)
+		}
+		var sent []string
+		for _, m := range model.Requests()[0].Messages {
+			for _, r := range m.Results {
+				sent = append(sent, r.Text)
+			}
+		}
+		return sent
+	}
+	same := func(what string, got, want []string) {
+		t.Helper()
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s, the results sent were\n%s\nwant\n%s", what, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	for range 4 {
+		takes()
+	}
+	// The conversation rests: the fifth turn clears the first two turns'
+	// results and keeps those of the two turns before it.
+	age(t, dir, "run-1", time.Hour)
+	same("after the first rest", takes(), []string{placeholder(1), placeholder(2), body(3), body(4)})
+	// It rests again: the sixth turn clears the third turn's result, which
+	// has the id of two results cleared before.
+	age(t, dir, "run-1", time.Hour)
+	same("after the second rest", takes(), []string{placeholder(1), placeholder(2), placeholder(3), body(4), body(5)})
+}
+
 // compaction is a configuration edit: a window of window tokens and a
 // summary at half of it.
 func compaction(window int) func(map[string]any) {
@@ -848,7 +907,7 @@ func TestAConversationNearTheWindowIsReplacedByASummary(t *testing.T) {
 	}
 	ask := lastMessage(t, reqs[1])
 	if len(ask.Results) != 1 || !strings.HasPrefix(ask.Text, runtimeNote+"this conversation is about to be replaced by a summary of it") ||
-		!strings.HasSuffix(ask.Text, "Keep the task, in the words the person used.") || !strings.Contains(ask.Text, "call no tool") {
+		!strings.HasSuffix(ask.Text, "Keep the task, in the words the person used.") || !strings.Contains(ask.Text, "calling no tool") {
 		t.Errorf("the summary request ends with: %+v", ask)
 	}
 
@@ -1055,6 +1114,40 @@ func TestASummaryCutAtTheOutputLimitIsNotKept(t *testing.T) {
 	})
 }
 
+func TestASummaryTheProviderEndedEarlyIsNotKept(t *testing.T) {
+	for name, early := range map[string]scriptedmodel.Step{
+		"the filter stopped it":              scriptedmodel.Filtered("SUMMARY of the first half and"),
+		"a reason the harness does not know": scriptedmodel.Text("SUMMARY of the first half and").EndedFor("a_reason_of_its_own"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := scriptedmodel.New(t,
+				asks("c1", "fs_read", `{"path":"big.txt"}`).WithUsage(scriptedmodel.Usage{Input: 300, Output: 20}),
+				early,
+				scriptedmodel.Text("SUMMARY: whole."),
+				scriptedmodel.Text("Done."),
+			)
+			g := newGateway(t, "fs_read")
+			g.call = func(context.Context, string, json.RawMessage) (string, string) {
+				return textResult(strings.Repeat("line of the file\n", 300)), ""
+			}
+			code, events, stderr := run(t, model, g, runOpts{configEdit: compaction(1000)})
+			if code != harness.ExitAnswered {
+				t.Fatalf("exit %d, stderr: %s", code, stderr)
+			}
+			reqs := model.Requests()
+			if len(reqs) != 4 {
+				t.Fatalf("%d requests, want 4: a second summary request after the one ended early", len(reqs))
+			}
+			if sum := reqs[3].Messages[0].Text; !strings.Contains(sum, "SUMMARY: whole.") || strings.Contains(sum, "first half") {
+				t.Errorf("the summary kept: %s", sum)
+			}
+			if w := warnings(events, proto.WarnCompaction); len(w) != 1 || strings.Contains(w[0].Summary, "first half") {
+				t.Errorf("warnings: %+v", w)
+			}
+		})
+	}
+}
+
 func TestNoSummaryIsAskedForThatWouldGainNothing(t *testing.T) {
 	g := newGateway(t, "fs_read")
 	g.call = func(context.Context, string, json.RawMessage) (string, string) {
@@ -1130,7 +1223,7 @@ func TestASummaryRequestAsksOnlyForTheRoomTheWindowLeaves(t *testing.T) {
 			t.Errorf("the turn's requests ask for %d and %d tokens", reqs[0].MaxTokens, reqs[2].MaxTokens)
 		}
 		ask := lastMessage(t, reqs[1]).Text
-		for _, want := range []string{"end with the next step to take", "at most about 175 words"} {
+		for _, want := range []string{"last, the next step, said exactly", "at most about 175 words"} {
 			if !strings.Contains(ask, want) {
 				t.Errorf("the summary request lacks %q: %s", want, ask)
 			}
@@ -1470,6 +1563,16 @@ func TestAFailureThatMayPassIsSentAgain(t *testing.T) {
 	})
 	t.Run("not when the server asks for a longer wait than the policy allows", func(t *testing.T) {
 		model := scriptedmodel.New(t, scriptedmodel.RateLimited(90*time.Second))
+		code, events, _ := run(t, model, g, runOpts{configEdit: retry(2, 0, 5, 0)})
+		if e := last(t, events, proto.TypeError); code != harness.ExitFailed || e.Class != proto.ClassRateLimit || e.RetryAfterSeconds != 90 || len(model.Requests()) != 1 {
+			t.Errorf("exit %d, error %+v", code, e)
+		}
+	})
+	t.Run("nor when it asks for one as a date", func(t *testing.T) {
+		sent := time.Date(2026, time.December, 7, 10, 0, 0, 0, time.UTC)
+		model := scriptedmodel.New(t, scriptedmodel.Status(http.StatusTooManyRequests, "Rate limit reached.").
+			WithHeader("Date", sent.Format(http.TimeFormat)).
+			WithHeader("Retry-After", sent.Add(90*time.Second).Format(http.TimeFormat)))
 		code, events, _ := run(t, model, g, runOpts{configEdit: retry(2, 0, 5, 0)})
 		if e := last(t, events, proto.TypeError); code != harness.ExitFailed || e.Class != proto.ClassRateLimit || e.RetryAfterSeconds != 90 || len(model.Requests()) != 1 {
 			t.Errorf("exit %d, error %+v", code, e)

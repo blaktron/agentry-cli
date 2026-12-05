@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 )
 
@@ -381,6 +383,70 @@ func TestAgentryHarnessSessionAPromptErrorCarriesTheHarnessesWords(t *testing.T)
 	}
 	if len(credits) != 1 || !strings.Contains(credits[0], "Insufficient credits") {
 		t.Errorf("out-of-credits events: %q", credits)
+	}
+}
+
+func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
+	rw, _ := startFakeHarness(t, func(h *fakeHarness) {
+		h.opened(false)
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Text: "the model's provider refused the reply: I can't help with that."})
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused})
+		// One the provider refused in a category it named.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Category: "cyber", Text: `the model's provider refused the reply ("refusal"), category "cyber"`})
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused, Category: "cyber"})
+		// The session is there for the next turn, whose reply the server
+		// ends for a reason of its own.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeWarning, Code: proto.WarnStopReason, StopReason: "pause_turn", Text: "The model's server ended a reply"})
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndStopReason, StopReason: "pause_turn", Text: "Half an answer"})
+		// One in which the model's reply held nothing, twice.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 1})
+		h.write(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: 2})
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndEmpty})
+		// One that ends in a way this driver has no name for.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: "an ending of a later harness", Text: "Half an answer"})
+		// And one that answers.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndAnswered, Text: "Done."})
+	})
+	drv, closeAndCollect := driveHarnessSession(t, rw, SessionOptions{})
+	ctx := harnessTestContext(t)
+	if err := drv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := drv.Prompt(ctx, "go")
+	if err == nil || !strings.Contains(err.Error(), "provider refused to answer;") || !reflect.DeepEqual(receipt.ReasonOf(err), &receipt.Reason{Code: receipt.ReasonModelRefused}) {
+		t.Errorf("the refused turn: %v, reason %+v", err, receipt.ReasonOf(err))
+	}
+	_, err = drv.Prompt(ctx, "go")
+	if err == nil || !strings.Contains(err.Error(), "provider refused to answer (category cyber);") || !reflect.DeepEqual(receipt.ReasonOf(err), &receipt.Reason{Code: receipt.ReasonModelRefused, Detail: receipt.RefusalCyber}) {
+		t.Errorf("the turn refused in a category: %v, reason %+v", err, receipt.ReasonOf(err))
+	}
+	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), `"pause_turn"`) {
+		t.Errorf("the turn the server ended: %v", err)
+	}
+	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), "the model returned nothing") {
+		t.Errorf("the turn of empty replies: %v", err)
+	}
+	if turn, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), "an ending of a later harness") {
+		t.Errorf("the turn that ended in a way the driver does not know: %+v, %v", turn, err)
+	}
+	if turn, err := drv.Prompt(ctx, "go"); err != nil || turn.Text != "Done." || turn.StopReason != stopEndTurn {
+		t.Errorf("the answered turn: %+v, %v", turn, err)
+	}
+	var errs []string
+	for _, ev := range closeAndCollect() {
+		if ev.Kind == EventError {
+			errs = append(errs, ev.Text)
+		}
+	}
+	// Each failure is said once.
+	if len(errs) != 4 || !strings.Contains(errs[0], "provider refused") || !strings.Contains(errs[1], "(category cyber)") || !strings.Contains(errs[2], `"pause_turn"`) || !strings.Contains(errs[3], "the model returned nothing") {
+		t.Errorf("error events: %q", errs)
 	}
 }
 
@@ -773,8 +839,8 @@ func TestAgentryHarnessCompilesAPersistentAgentsSegment(t *testing.T) {
 	// A persistent agent's summary also keeps what its memory does not hold
 	// yet, so the save that follows a compaction has it to save; a
 	// session's has no memory to keep it for.
-	if !strings.HasPrefix(cfg.Compaction.Checkpoint, checkpointText) || !strings.Contains(cfg.Compaction.Checkpoint, "to save") ||
-		plain.Compaction.Checkpoint != checkpointText {
+	if !strings.HasPrefix(cfg.Compaction.Checkpoint, agentryHarnessCheckpointText) || !strings.Contains(cfg.Compaction.Checkpoint, "to save") ||
+		plain.Compaction.Checkpoint != agentryHarnessCheckpointText {
 		t.Errorf("the checkpoint: a persistent agent's %q, a session's %q", cfg.Compaction.Checkpoint, plain.Compaction.Checkpoint)
 	}
 	if cfg.ColdClear == nil || cfg.ColdClear.KeepTurns != 2 {

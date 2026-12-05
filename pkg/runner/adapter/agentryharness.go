@@ -7,10 +7,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/browser"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
+	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
+	"github.com/blaktron/agentry-cli/runnerimage/applink"
+	"github.com/blaktron/agentry-cli/runnerimage/desktoplink"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
+	"github.com/blaktron/agentry-cli/runnerimage/hostlink"
+	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 	"github.com/blaktron/agentry/pkg/manifest"
 )
 
@@ -26,6 +32,11 @@ import (
 
 // AgentryHarnessAdapterName is the registry key and --adapter value.
 const AgentryHarnessAdapterName = policy.AgentryHarnessAdapter
+
+// CallsTogether is whether the harness an adapter names runs the calls of
+// one reply at the same time, so its model may be told to make independent
+// calls in one reply. Only the Agentry harness is configured to.
+func CallsTogether(name string) bool { return name == AgentryHarnessAdapterName }
 
 const (
 	// agentryHarnessConfig is the harness's configuration in the plan.
@@ -71,6 +82,12 @@ const (
 	// model that stops reasoning mid-run goes on calling tools to no end,
 	// and one that is still working rarely makes so many in silence.
 	agentryHarnessOwnQuiet = 60
+	// On a server of the person's own, with a model whose family reasons,
+	// agentryHarnessOwnUnreasoned replies in a row that make calls with no
+	// reasoning, after the model has reasoned in the turn, are a streak
+	// too: a local model that stops reasoning on a long run has lost its
+	// thread, and goes on to repeat itself before a repeat is seen.
+	agentryHarnessOwnUnreasoned = 8
 	// agentryHarnessOwnCompactAt is the size, in tokens, at which a
 	// conversation on a server of the person's own is summarised when the
 	// share of the window comes later: a model served locally loses its
@@ -80,19 +97,46 @@ const (
 	// agentryHarnessLengthRecoveries is how many replies cut off at the
 	// output limit one turn goes on from.
 	agentryHarnessLengthRecoveries = 2
+	// agentryHarnessCallTimeout is how many seconds the harness waits for
+	// one tool call. It is longer than the longest limit a tool of the
+	// runner's own sets for itself, half an hour (a command on a target
+	// host, a file transfer to one, a call the person answers in the
+	// application), with room for the layers such a call passes through:
+	// no tool with a limit of its own is cut short by this one. It ends
+	// the wait for a tool that has none, or that hangs.
+	agentryHarnessCallTimeout = 35 * 60
 	// A failed model request is sent again agentryHarnessRetries times,
-	// after 2, 4 and 8 seconds, or after the wait the server asks for when
-	// that is no longer than agentryHarnessRetryMax seconds.
+	// after at most 2, 4 and 8 seconds and at least half of each, or after
+	// the wait the server asks for when that is no longer than
+	// agentryHarnessRetryMax seconds.
 	agentryHarnessRetries   = 3
 	agentryHarnessRetryBase = 2
 	agentryHarnessRetryMax  = 60
+	// A request a server refused as overloaded or unavailable is sent
+	// again on a schedule of its own, counted apart: an overload passes in
+	// minutes, not seconds. agentryHarnessOverloadRetries times, after at
+	// most 5, 10, 20 and 40 seconds and then a minute each, at least half
+	// of each: from two and a half to five and a quarter minutes in all.
+	agentryHarnessOverloadRetries   = 8
+	agentryHarnessOverloadRetryBase = 5
+	agentryHarnessOverloadRetryMax  = 60
 	// A reply that sends nothing for this long is taken as a broken
 	// connection: five minutes on a hosted model, and half an hour on a
 	// server of the person's own, which may read a long conversation for
 	// minutes before its first token.
 	agentryHarnessIdleHosted = 5 * 60
 	agentryHarnessIdleOwn    = 30 * 60
+	// agentryHarnessInFlight is the most calls of one reply the harness
+	// sends and waits on at once. Only calls that read are sent together.
+	agentryHarnessInFlight = 8
 )
+
+// agentryHarnessCheckpointText is the headings the Agentry harness's summary
+// keeps. The task, the checklist and the calls made follow the summary from
+// the harness's own record, so it does not ask the model to copy them, as
+// Docker Agent's checkpointText does.
+const agentryHarnessCheckpointText = "Keep, under these headings: done, in progress, and blocked with why; " +
+	"the files, paths and identifiers in play; the next step."
 
 // persistentCheckpointText is what a persistent agent's summary keeps beside
 // checkpointText: what the conversation brought of lasting use that the
@@ -102,6 +146,24 @@ const (
 const persistentCheckpointText = " Then, under the heading to save, what the person told you or you found out in this conversation " +
 	"that will still matter later and is not saved in your memory yet, if you keep one: facts about them and the people around them, " +
 	"plans, dates, amounts, preferences, decisions with their reasons, and what you promised to do. Write none if there is nothing."
+
+// agentryHarnessColdAfter is how long after a model response the runner's
+// own harness takes its prompt cache on model as expired: five minutes for
+// a Claude model behind a router that passes Anthropic's cache marks
+// through, as on Anthropic's own API; thirty on OpenAI's own API for a
+// model that takes explicit breakpoints, OpenAI's default lifetime for
+// those; otherwise the adapter's row for provider.
+func agentryHarnessColdAfter(m proto.Model, provider string) time.Duration {
+	switch {
+	case m.CacheControl:
+		return 5 * time.Minute
+	case m.API == proto.APIResponses:
+		if v := gptVersion.FindStringSubmatch(m.Name); v != nil && version(v[1], v[2]) >= 506 {
+			return 30 * time.Minute
+		}
+	}
+	return ColdAfter(AgentryHarnessAdapterName, provider)
+}
 
 // agentryHarnessLongRun fills the parts of the configuration that carry a
 // long run: the result policy, the scrub, the answer to a repeated call,
@@ -119,8 +181,9 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 		EscalateAfter: agentryHarnessEscalateAfter, Summaries: agentryHarnessLoopSummaries,
 	}
 	cfg.LengthRecoveries = agentryHarnessLengthRecoveries
+	cfg.CallTimeoutSeconds = agentryHarnessCallTimeout
 	cfg.ColdClear = &proto.ColdClear{
-		AfterSeconds: int(ColdAfter(AgentryHarnessAdapterName, in.Model.Provider).Seconds()),
+		AfterSeconds: int(agentryHarnessColdAfter(cfg.Model, in.Model.Provider).Seconds()),
 		KeepTurns:    coldKeepTurns,
 		KeepBrowser:  coldKeepBrowser,
 		BrowserTools: in.BrowserTools,
@@ -130,13 +193,24 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 	if in.Model.OwnEndpoint() {
 		threshold, compactAt, idle = ownEndpointCompaction, agentryHarnessOwnCompactAt, agentryHarnessIdleOwn
 		cfg.Loop.Quiet = agentryHarnessOwnQuiet
+		if Reasons(in.Model) {
+			cfg.Loop.Unreasoned = agentryHarnessOwnUnreasoned
+		}
 	}
-	notes, checkpoint := spec.ChecklistForHarness, checkpointText
+	notes, checkpoint := spec.ChecklistForHarness, agentryHarnessCheckpointText
 	if in.Persistent {
-		notes, checkpoint = spec.AgentChecklistForHarness, checkpointText+persistentCheckpointText
+		notes, checkpoint = spec.AgentChecklistForHarness, agentryHarnessCheckpointText+persistentCheckpointText
 	}
 	cfg.Compaction = &proto.Compaction{Threshold: threshold, MaxTokens: compactAt, Checkpoint: checkpoint, Notes: notes}
-	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle}
+	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle,
+		Capacity: &proto.Schedule{Attempts: agentryHarnessOverloadRetries, BaseSeconds: agentryHarnessOverloadRetryBase, MaxSeconds: agentryHarnessOverloadRetryMax}}
+	// The calls of a reply that only read are sent together. Which of the
+	// tools server's tools those are is its own to say, beside their
+	// definitions. Every other tool of the runner's own servers runs alone:
+	// the tools server's others, the browser's (one page) and the host
+	// link's (one shell). A tool of a declared server may overlap when the
+	// gateway lists it as read-only, and runs alone when it is not marked.
+	cfg.Calls = &proto.Calls{MaxInFlight: agentryHarnessInFlight, Overlap: toolsrv.Overlapping(), Alone: runnersAlone(), Hinted: true}
 }
 
 func init() { Register(&agentryHarnessAdapter{}) }
@@ -193,7 +267,9 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 			if model.ContextWindow <= 0 {
 				model.ContextWindow = int(facts.ContextWindow)
 			}
-			if model.MaxOutputTokens <= 0 && api == proto.APIAnthropic {
+			// A router's own limit may be lower, and one that holds
+			// credit against the limit asked for would hold the most.
+			if model.MaxOutputTokens <= 0 && api != proto.APIChat {
 				model.MaxOutputTokens = int(facts.MaxOutput)
 			}
 			if facts.Priced {
@@ -207,8 +283,11 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 			model.MaxOutputTokens = agentryHarnessMaxOutput
 		}
 	} else {
-		agentryHarnessModelSettings(&model, in.Model)
+		agentryHarnessModelSettings(&model, in.Model, in.Endpoint)
 	}
+	hostedEffort(&model, in.Model.Effort)
+	hostedFallback(&model, in.Model.Provider)
+	hostedSystemNotes(&model, in.Model.Provider)
 	cfg := proto.Config{
 		Version:    proto.Version,
 		Model:      model,
@@ -217,6 +296,7 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 		SessionDir: spec.SessionMount,
 	}
 	agentryHarnessLongRun(&cfg, in)
+	hostedStructured(&cfg, in.Model, in.Endpoint, in.SchemaJSON)
 	file, err := cfg.Encode()
 	if err != nil {
 		return Result{}, fmt.Errorf("%s adapter: %w", AgentryHarnessAdapterName, err)
@@ -325,9 +405,16 @@ func AgentryHarnessReaches(m policy.Model) error {
 
 // agentryHarnessModelSettings fills a Chat Completions model's sampling,
 // answer limit and reasoning settings from the model family's profile and
-// the policy's own keys, the same ones every container harness is given.
-func agentryHarnessModelSettings(out *proto.Model, m policy.Model) {
+// the policy's own keys, the same ones every container harness is given,
+// and then from what the endpoint check found a server of the person's own
+// does: reasoning sent back in the member it reads, calls asked for one at
+// a time where it sends one a reply, and an explicit answer limit where its
+// own would cut an answer short.
+func agentryHarnessModelSettings(out *proto.Model, m policy.Model, found *spec.EndpointSpec) {
 	sampling, opts := modelSettings(m)
+	if !m.OwnEndpoint() {
+		found = nil
+	}
 	if sampling.MaxTokens > 0 {
 		out.MaxOutputTokens = int(sampling.MaxTokens)
 	}
@@ -341,6 +428,7 @@ func agentryHarnessModelSettings(out *proto.Model, m policy.Model) {
 	if opts.ReplayReasoning != nil {
 		out.ReplayReasoning = *opts.ReplayReasoning
 	}
+	extra := map[string]any{}
 	if opts.ExtraBody != nil && opts.ExtraBody.ChatTemplateKwargs != nil {
 		k := opts.ExtraBody.ChatTemplateKwargs
 		kwargs := map[string]bool{}
@@ -351,10 +439,33 @@ func agentryHarnessModelSettings(out *proto.Model, m policy.Model) {
 			kwargs["preserve_thinking"] = *k.PreserveThinking
 		}
 		if len(kwargs) > 0 {
-			// Map keys are written in order, so the bytes are the same
-			// for the same settings.
-			out.ExtraBody, _ = json.Marshal(map[string]any{"chat_template_kwargs": kwargs})
+			extra["chat_template_kwargs"] = kwargs
 		}
+	}
+	if found != nil {
+		if out.ReplayReasoning && found.ReplayField != "" && found.ReplayField != "reasoning_content" {
+			out.ReasoningField = found.ReplayField
+		}
+		if found.OneCallAReply {
+			extra["parallel_tool_calls"] = false
+		}
+		// The answer limit a run would have without the server's own: the
+		// usual cap, held to a quarter of the window.
+		if limit := (&profile{answerCap: defaultAnswerCap}).answerLimit(m.ContextWindow); out.MaxOutputTokens == 0 && found.DefaultOutputLimit > 0 && limit > found.DefaultOutputLimit {
+			out.MaxOutputTokens = int(limit)
+		}
+	}
+	// OpenRouter passes Anthropic's cache markers through to a Claude
+	// model, whichever provider the policy names it under; without them it
+	// caches nothing for one. Another address may not pass them.
+	if out.BaseURL == agentryHarnessBaseURLs[policy.ProviderOpenRouter] &&
+		(strings.HasPrefix(m.Name, "anthropic/") || strings.HasPrefix(m.Name, "~anthropic/")) {
+		out.CacheControl = true
+	}
+	if len(extra) > 0 {
+		// Map keys are written in order, so the bytes are the same for the
+		// same settings.
+		out.ExtraBody, _ = json.Marshal(extra)
 	}
 }
 
@@ -435,6 +546,30 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventCompaction, Text: ev.Reason, Raw: raw}}
 		case proto.WarnRetry:
 			return []Event{{Kind: EventModelRetry, Text: ev.Text, Raw: raw}}
+		case proto.WarnCompactionFailed:
+			// Why a summary was wanted, as for one made; the harness's
+			// words when it gave no reason.
+			text := ev.Reason
+			if text == "" {
+				text = ev.Text
+			}
+			return []Event{{Kind: EventCompactionFailed, Text: text, Raw: raw}}
+		case proto.WarnCommandRefused:
+			return []Event{{Kind: EventCommandRefused, Text: ev.Text, Raw: raw}}
+		case proto.WarnEmptyReply:
+			return []Event{{Kind: EventEmptyReply, Text: ev.Text, Raw: raw}}
+		case proto.WarnStopReason:
+			return []Event{{Kind: EventStopReason, Text: ev.Text, Raw: raw}}
+		case proto.WarnFirstByteSlow:
+			return []Event{{Kind: EventFirstByteSlow, Text: ev.Text, Raw: raw}}
+		case proto.WarnEffort:
+			return []Event{{Kind: EventEffortNotSent, Text: ev.Text, Raw: raw}}
+		case proto.WarnFallback:
+			return []Event{{Kind: EventModelFallback, Text: ev.Text, Raw: raw}}
+		case proto.WarnAnswerFormat:
+			return []Event{{Kind: EventAnswerShapeNotSent, Text: ev.Text, Raw: raw}}
+		case proto.WarnToolsChanged:
+			return []Event{{Kind: EventToolsChanged, Text: ev.Text, Raw: raw}}
 		}
 	case proto.TypeSteered:
 		return []Event{{Kind: EventSteered, Raw: raw}}
@@ -442,10 +577,18 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 		return []Event{{Kind: EventTurnEnding, Raw: raw}}
 	case proto.TypeTurnEnd:
 		switch ev.Reason {
+		case proto.EndInterrupted:
+			return []Event{{Kind: EventTurnStopped, Raw: raw}}
 		case proto.EndAnswerCut:
 			return []Event{{Kind: EventAnswerCut, Raw: raw}}
+		case proto.EndRefused:
+			return []Event{{Kind: EventModelRefused, Text: receipt.RefusalCategory(ev.Category), Raw: raw}}
 		case proto.EndMaxSteps:
 			return []Event{{Kind: EventError, Text: "the harness reached its limit of model requests for one turn", Raw: raw}}
+		case proto.EndStopReason:
+			return []Event{{Kind: EventError, Text: agentryHarnessStopReasonText(ev), Raw: raw}}
+		case proto.EndEmpty:
+			return []Event{{Kind: EventError, Text: agentryHarnessEmptyText, Raw: raw}}
 		}
 	}
 	return []Event{{Kind: EventOther, Raw: raw}}
@@ -489,8 +632,31 @@ func agentryHarnessErrorText(ev proto.Event) string {
 		return "the connection to the model was closed unexpectedly (" + text + ")"
 	case proto.ClassGateway:
 		return "the tool gateway failed (" + text + ")"
+	case proto.ClassRefusal:
+		// A refusal ends the run, whatever its words are: they are the
+		// provider's or the model's, and the engine must not read a
+		// failure to wait out into them. They are left to the recorded
+		// event. The category it named is said in the closed list's word.
+		said := "the model's provider refused to answer"
+		if c := receipt.RefusalCategory(ev.Category); c != "" {
+			said += " (category " + c + ")"
+		}
+		return said + "; what it said, where it said anything, is in the run's recorded events"
 	}
 	return text
+}
+
+// agentryHarnessEmptyText is the failure of a turn in which the model's
+// reply held nothing, and held nothing again when the model was asked again.
+const agentryHarnessEmptyText = "the model returned nothing: its reply held no text and no tool call, and neither did its reply when it was asked again"
+
+// agentryHarnessStopReasonText is the failure of a turn that ended because
+// the model's server ended a reply for a reason the harness does not know.
+func agentryHarnessStopReasonText(ev proto.Event) string {
+	if ev.StopReason == "" {
+		return "the model's server ended its reply early and gave no reason, so the reply was not taken for an answer"
+	}
+	return fmt.Sprintf("the model's server ended its reply for a reason the harness does not know (%q), so the reply was not taken for an answer", ev.StopReason)
 }
 
 // PromptCommand frames a turn's first message as the harness reads it.
@@ -506,7 +672,43 @@ func (a *agentryHarnessAdapter) EndingAnswer(message string) []byte {
 	return agentryHarnessCommand(proto.Command{Type: proto.CmdContinue, Text: message})
 }
 
+// WordsAnswer frames an answer to a turn about to end that the model
+// answers in words only, the turn ending on that answer.
+func (a *agentryHarnessAdapter) WordsAnswer(message string) []byte {
+	return agentryHarnessCommand(proto.Command{Type: proto.CmdContinue, Text: message, NoCalls: true})
+}
+
+// SteerCommand frames a message the harness adds while its turn goes on.
+// It is the runner's own, never the person's, and reaches the model as the
+// runtime's.
+func (a *agentryHarnessAdapter) SteerCommand(message string) []byte {
+	return agentryHarnessCommand(proto.Command{Type: proto.CmdSteer, Text: message, Runtime: true})
+}
+
+// LastAskCommands frame the stop of the turn under way and the run's last
+// ask, answered in words only.
+func (a *agentryHarnessAdapter) LastAskCommands(message string) []byte {
+	return append(agentryHarnessCommand(proto.Command{Type: proto.CmdInterrupt}),
+		agentryHarnessCommand(proto.Command{Type: proto.CmdPrompt, Text: message, NoCalls: true})...)
+}
+
 func agentryHarnessCommand(c proto.Command) []byte {
-	line, _ := json.Marshal(c) // a struct of strings always encodes
+	line, _ := json.Marshal(c) // a struct of strings and a bool always encodes
 	return append(line, '\n')
+}
+
+// runnersAlone is every tool of the runner's own servers whose calls run
+// alone, in name order: the tools server's that change something or hold
+// one thing at a time, the browser server's (they share one page), the host
+// link's (they share one shell), and the app link's and the desktop
+// computer's, which act for the person. Their marks are not read. A name
+// the tools server classes to overlap keeps that class: the app link's
+// registry_search shares the tools server's name and, like it, only reads.
+func runnersAlone() []string {
+	names := slices.Concat(toolsrv.Alone(), browser.Tools(false), hostlink.Tools,
+		applink.Tools(applink.Compose(applink.Parts()...)), desktoplink.ComputerToolNames())
+	overlap := toolsrv.Overlapping()
+	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(overlap, n) })
+	slices.Sort(names)
+	return slices.Compact(names)
 }

@@ -53,10 +53,17 @@ type Step struct {
 	reasoning string
 	calls     []Call
 	usage     Usage
-	cut       bool // the answer ended at the output limit
-	filtered  bool // the server's content filter ended the answer
-	garbled   bool // the stream also holds what no API sends
-	noCallIDs bool // the calls carry no id
+	cut       bool   // the answer ended at the output limit
+	filtered  bool   // the server's content filter ended the answer
+	stop      string // the reason the server gives for ending the answer, when it is one of its own
+	garbled   bool   // the stream also holds what no API sends
+	noCallIDs bool   // the calls carry no id
+	// reasoningField is the Chat Completions member the reasoning is
+	// sent in, reasoning_content when it is empty.
+	reasoningField string
+	// callsAsText writes Chat Completions calls into the reply's text, as
+	// a server does whose tool-call parsing is off.
+	callsAsText bool
 
 	// An HTTP answer.
 	status      int
@@ -76,6 +83,17 @@ type Step struct {
 	// model is the model the answer names, when it is not the one asked
 	// for.
 	model string
+	// held is how long a reply is held before it ends the turn, and
+	// heldEvery how often a streamed Chat Completions reply sends a
+	// keep-alive delta meanwhile.
+	held, heldEvery time.Duration
+
+	// category is the area of its policy the server names for a refusal
+	// or a filtered reply.
+	category string
+	// fallback, when set, makes the reply the answer of a model the
+	// server sent the request on to after the model asked declined it.
+	fallback *Fallback
 
 	// choose picks the answer once the request is read.
 	choose func(Request) Step
@@ -155,7 +173,8 @@ func Raw(code int, contentType, body string) Step {
 // client goes away.
 func Stall(text string) Step { return Step{kind: kindStall, text: text} }
 
-// Drop starts a stream, sends text, and then closes the connection.
+// Drop starts a stream, sends the first half of text, and then closes the
+// connection. With reasoning, that is sent whole before the text.
 func Drop(text string) Step { return Step{kind: kindDrop, text: text} }
 
 // Repeat is step n times.
@@ -211,7 +230,14 @@ func (s Step) play(x *exchange) {
 	if s.wait > 0 && !x.pause(s.wait) {
 		return
 	}
-	if s.model != "" {
+	if s.held > 0 && (x.req.API != ChatCompletions || !x.req.Stream) {
+		if !x.pause(s.held) {
+			return
+		}
+		s.held = 0
+	}
+	if s.model != "" && s.fallback == nil {
+		// A fallback names both models itself.
 		x.req.Model = s.model
 	}
 	x.bodyWait = s.bodyWait

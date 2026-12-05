@@ -370,11 +370,11 @@ func runHostHarness(ctx context.Context, p Params, rd *runDirs, token string, re
 	case errors.As(turnErr, &refused):
 		out.err = orgPolicyError(&adapter.Event{Policy: refused.Policy, Text: refused.Text})
 	case context.Cause(agentCtx) == errBudget:
-		out.err = Classify(ExitBudget, fmt.Errorf("turn budget exceeded (%d tool calls)", p.Budgets.MaxTurns))
+		out.err = Classify(ExitBudget, limitReached(&p, LimitTurns, fmt.Errorf("turn budget exceeded (%d tool calls)", p.Budgets.MaxTurns)))
 	case context.Cause(agentCtx) == errCostBudget:
-		out.err = Classify(ExitBudget, fmt.Errorf("cost budget exceeded (harness reported $%.4f, budget $%.2f)", collector.usage().CostUSD, p.Budgets.MaxCostUSD))
+		out.err = Classify(ExitBudget, limitReached(&p, LimitCost, fmt.Errorf("cost budget exceeded (harness reported $%.4f, budget $%.2f)", collector.usage().CostUSD, p.Budgets.MaxCostUSD)))
 	case errors.Is(context.Cause(agentCtx), context.DeadlineExceeded):
-		out.err = Classify(ExitTimeout, fmt.Errorf("run timed out after %ds", p.Budgets.TimeoutSeconds))
+		out.err = Classify(ExitTimeout, limitReached(&p, LimitTime, fmt.Errorf("run timed out after %ds", p.Budgets.TimeoutSeconds)))
 	case turnErr != nil:
 		out.err = Classify(ExitHarness, turnFailure(turnErr, collector.harnessErrReported, stderrPath))
 	case runErr != nil:
@@ -388,7 +388,7 @@ func runHostHarness(ctx context.Context, p Params, rd *runDirs, token string, re
 		if collector.harnessErrReported != "" {
 			detail = "\nharness error: " + collector.harnessErrReported + detail
 		}
-		out.err = Classify(ExitHarness, fmt.Errorf("harness exited %d%s", exit, detail))
+		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("harness exited %d%s", exit, detail)))
 		out.atCapacity = exitedAtCapacity(p, collector.harnessErrReported, stderrPath)
 	case collector.answerCut:
 		out.err = answerCutError()
