@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 )
 
@@ -390,6 +392,10 @@ func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
 		h.expect(proto.CmdPrompt)
 		h.write(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Text: "the model's provider refused the reply: I can't help with that."})
 		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused})
+		// One the provider refused in a category it named.
+		h.expect(proto.CmdPrompt)
+		h.write(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Category: "cyber", Text: `the model's provider refused the reply ("refusal"), category "cyber"`})
+		h.write(proto.Event{Type: proto.TypeTurnEnd, Reason: proto.EndRefused, Category: "cyber"})
 		// The session is there for the next turn, whose reply the server
 		// ends for a reason of its own.
 		h.expect(proto.CmdPrompt)
@@ -412,8 +418,13 @@ func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
 	if err := drv.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), "provider refused") {
-		t.Errorf("the refused turn: %v", err)
+	_, err := drv.Prompt(ctx, "go")
+	if err == nil || !strings.Contains(err.Error(), "provider refused to answer;") || !reflect.DeepEqual(receipt.ReasonOf(err), &receipt.Reason{Code: receipt.ReasonModelRefused}) {
+		t.Errorf("the refused turn: %v, reason %+v", err, receipt.ReasonOf(err))
+	}
+	_, err = drv.Prompt(ctx, "go")
+	if err == nil || !strings.Contains(err.Error(), "provider refused to answer (category cyber);") || !reflect.DeepEqual(receipt.ReasonOf(err), &receipt.Reason{Code: receipt.ReasonModelRefused, Detail: receipt.RefusalCyber}) {
+		t.Errorf("the turn refused in a category: %v, reason %+v", err, receipt.ReasonOf(err))
 	}
 	if _, err := drv.Prompt(ctx, "go"); err == nil || !strings.Contains(err.Error(), `"pause_turn"`) {
 		t.Errorf("the turn the server ended: %v", err)
@@ -434,7 +445,7 @@ func TestAgentryHarnessSessionATurnTheProviderEndedIsAnError(t *testing.T) {
 		}
 	}
 	// Each failure is said once.
-	if len(errs) != 3 || !strings.Contains(errs[0], "provider refused") || !strings.Contains(errs[1], `"pause_turn"`) || !strings.Contains(errs[2], "the model returned nothing") {
+	if len(errs) != 4 || !strings.Contains(errs[0], "provider refused") || !strings.Contains(errs[1], "(category cyber)") || !strings.Contains(errs[2], `"pause_turn"`) || !strings.Contains(errs[3], "the model returned nothing") {
 		t.Errorf("error events: %q", errs)
 	}
 }

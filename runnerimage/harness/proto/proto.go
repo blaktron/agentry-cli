@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -198,6 +199,21 @@ type Retry struct {
 	// IdleSeconds ends a request whose reply has sent nothing for this
 	// long, as a failure of the connection. Zero sets no limit.
 	IdleSeconds int `json:"idleSeconds,omitempty"`
+	// Capacity is the schedule for a server that answered that it is
+	// overloaded or unavailable, which passes in minutes where a rate
+	// limit or a broken connection passes in seconds: it stands in for
+	// Attempts, BaseSeconds and MaxSeconds for those failures, whose
+	// attempts are counted apart from the others. Absent, an overloaded
+	// server is retried on the schedule above.
+	Capacity *Schedule `json:"capacity,omitempty"`
+}
+
+// Schedule is a retry schedule of its own, read as Retry's figures of the
+// same names are.
+type Schedule struct {
+	Attempts    int `json:"attempts"`
+	BaseSeconds int `json:"baseSeconds"`
+	MaxSeconds  int `json:"maxSeconds"`
 }
 
 // Wire APIs a model is reached by.
@@ -266,6 +282,17 @@ type Model struct {
 	// Prices is what the model's provider charges, when the runner knows.
 	// With it the harness reports what the conversation has cost.
 	Prices *Prices `json:"prices,omitempty"`
+	// Fallback asks the model's provider to send a request the model
+	// declines on to the model the provider recommends for what it was
+	// declined for, where it has one: the Messages API's own fallback.
+	// Each such answer is reported as a fallback warning. Only the
+	// Messages API.
+	Fallback bool `json:"fallback,omitempty"`
+	// OtherPrices is what the provider charges for the models it may
+	// answer with in this one's place, by the model's id as the provider
+	// names it. A request one of them answered is costed at its prices;
+	// one answered by a model named nowhere, at Prices.
+	OtherPrices map[string]Prices `json:"otherPrices,omitempty"`
 }
 
 // ReasoningFields are the members a Chat Completions server may read earlier
@@ -315,6 +342,9 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	if c.Version != Version {
 		return Config{}, fmt.Errorf("harness configuration: version %d, this harness reads version %d", c.Version, Version)
 	}
+	if c.Model.Fallback && c.Model.API != APIAnthropic {
+		return Config{}, fmt.Errorf("harness configuration: model.fallback is for model.api %q", APIAnthropic)
+	}
 	switch c.Model.API {
 	case APIAnthropic, APIResponses, APIGemini:
 		switch {
@@ -349,6 +379,10 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	switch {
 	case c.Model.Prices != nil && (c.Model.Prices.Input < 0 || c.Model.Prices.CacheRead < 0 || c.Model.Prices.CacheWrite < 0 || c.Model.Prices.Output < 0):
 		return Config{}, fmt.Errorf("harness configuration: model.prices holds a negative price")
+	case slices.ContainsFunc(slices.Collect(maps.Values(c.Model.OtherPrices)), func(p Prices) bool {
+		return p.Input < 0 || p.CacheRead < 0 || p.CacheWrite < 0 || p.Output < 0
+	}):
+		return Config{}, fmt.Errorf("harness configuration: model.otherPrices holds a negative price")
 	case c.Model.Name == "":
 		return Config{}, fmt.Errorf("harness configuration: model.name is empty")
 	case c.Model.MaxOutputTokens < 0 || c.Model.MaxOutputTokens == 0 && c.Model.API == APIAnthropic:
@@ -383,6 +417,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, errors.New("harness configuration: a tool is named in both calls.overlap and calls.alone")
 	case c.Retry != nil && (c.Retry.Attempts < 0 || c.Retry.BaseSeconds < 0 || c.Retry.MaxSeconds < c.Retry.BaseSeconds || c.Retry.IdleSeconds < 0):
 		return Config{}, fmt.Errorf("harness configuration: retry holds a negative figure, or maxSeconds below baseSeconds")
+	case c.Retry != nil && c.Retry.Capacity != nil && (c.Retry.Capacity.Attempts < 0 || c.Retry.Capacity.BaseSeconds < 0 || c.Retry.Capacity.MaxSeconds < c.Retry.Capacity.BaseSeconds):
+		return Config{}, fmt.Errorf("harness configuration: retry.capacity holds a negative figure, or maxSeconds below baseSeconds")
 	}
 	return c, nil
 }
@@ -486,6 +522,11 @@ const (
 	// because it takes no such level. Reason is the policy's level; Text
 	// says what the model is sent instead, if anything.
 	WarnEffort = "effort"
+	// WarnFallback: the model declined a request, and its provider sent
+	// the request on to another model in its place. From and To name the
+	// two, Category what the provider named for the decline. The declined
+	// attempt's token count is a usage event of the request declined.
+	WarnFallback = "fallback"
 	// WarnFirstByteSlow: a request of the conversation waited far longer for
 	// the first byte of its reply than the requests before it, though it
 	// began with every message the request before it held, so the server
@@ -703,6 +744,16 @@ type Event struct {
 	// where the harness does not know the word (a stop_reason warning,
 	// and the turn_end of a turn that ended for it).
 	StopReason string `json:"stopReason,omitempty"`
+	// Category is the area of its policy the model's provider named for a
+	// reply it refused, in its own word in lower case: on the error of
+	// class refusal and the turn_end of a turn that ended refused, and on
+	// a fallback warning, for what the model that declined declined.
+	// Absent when the provider named none.
+	Category string `json:"category,omitempty"`
+	// From and To are the model that declined a request and the model its
+	// provider sent it on to, which answered it (a fallback warning).
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
 	// Conversation is the id of the conversation (ready, turn_end).
 	Conversation string `json:"conversation,omitempty"`
 	// Continued says the conversation already held a message when it was
@@ -721,6 +772,11 @@ type Event struct {
 // RequestSummary marks the token count of a request that asked the model
 // for a summary of the conversation (a usage event's request).
 const RequestSummary = "summary"
+
+// RequestDeclined marks the token count of an attempt at a request that its
+// model declined, before another model answered the request in its place
+// (a usage event's request).
+const RequestDeclined = "declined"
 
 // Usage is the token count of one model request.
 type Usage struct {

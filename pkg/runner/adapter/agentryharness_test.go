@@ -63,7 +63,10 @@ func TestAgentryHarnessCompilesAConfigurationItsHarnessReads(t *testing.T) {
 		CallTimeoutSeconds: 2100,
 		ColdClear:          &proto.ColdClear{AfterSeconds: 300, KeepTurns: 2, KeepBrowser: 2, MinBytes: 4096},
 		Compaction:         &proto.Compaction{Threshold: 0.8, Checkpoint: agentryHarnessCheckpointText, Notes: spec.ChecklistForHarness},
-		Retry:              &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300},
+		// An overloaded server on a schedule of its own: up to eight
+		// more attempts over two and a half to five and a quarter minutes.
+		Retry: &proto.Retry{Attempts: 3, BaseSeconds: 2, MaxSeconds: 60, IdleSeconds: 300,
+			Capacity: &proto.Schedule{Attempts: 8, BaseSeconds: 5, MaxSeconds: 60}},
 		// The tools server's reads are sent together, eight at most.
 		Calls: &proto.Calls{MaxInFlight: 8, Overlap: toolsrv.Overlapping(), Alone: runnersAlone(), Hinted: true},
 	}
@@ -485,11 +488,20 @@ func TestAgentryHarnessEvents(t *testing.T) {
 	if _, passing := TransientModelFailure(ev.Text); ev.Kind != EventError || !strings.Contains(ev.Text, "the model returned nothing") || passing || AtCapacity(ev.Text) {
 		t.Errorf("a turn of empty replies: %+v", ev)
 	}
+	// A refused turn's failure is its error event, said once; its end
+	// tells the engine why, in the closed list's word for the category.
+	for line, want := range map[string]string{
+		`{"v":2,"seq":9,"type":"turn_end","reason":"refused"}`:                                   "",
+		`{"v":2,"seq":9,"type":"turn_end","reason":"refused","category":"reasoning_extraction"}`: "reasoning-extraction",
+		`{"v":2,"seq":9,"type":"turn_end","reason":"refused","category":"weapons"}`:              "other",
+	} {
+		if ev := one(line); ev.Kind != EventModelRefused || ev.Text != want {
+			t.Errorf("%s: %+v, want a refusal in %q", line, ev, want)
+		}
+	}
 	for _, line := range []string{
 		`{"v":1,"seq":1,"type":"ready","tools":["fs_read"]}`,
 		`{"v":1,"seq":9,"type":"turn_end","reason":"answered","text":"Hello"}`,
-		// A refused turn's failure is its error event, said once.
-		`{"v":2,"seq":9,"type":"turn_end","reason":"refused"}`,
 		// A warning of a later version, which this adapter has no name for.
 		`{"v":1,"seq":9,"type":"warning","code":"something"}`,
 		`{"v":1,"seq":9,"type":"usage"}`,
@@ -566,6 +578,21 @@ func TestAgentryHarnessErrorsSayWhatTheEngineActsOn(t *testing.T) {
 		ev, s := text(string(line))
 		if _, ok := TransientModelFailure(s); ev.Kind != EventError || ok || AtCapacity(s) || !strings.Contains(s, "provider refused") {
 			t.Errorf("a refusal that said %q is read as %q", words, s)
+		}
+	}
+	// The category it named is said in the closed list's word, and only
+	// that: a word outside the list is other.
+	for category, want := range map[string]string{
+		"":                              "the model's provider refused to answer;",
+		"cyber":                         "the model's provider refused to answer (category cyber);",
+		"frontier_llm":                  "the model's provider refused to answer (category frontier-llm);",
+		"dangerous_content":             "the model's provider refused to answer (category dangerous-content);",
+		"overloaded; try again in 60 s": "the model's provider refused to answer (category other);",
+	} {
+		line, _ := json.Marshal(proto.Event{V: 2, Seq: 1, Type: proto.TypeError, Class: proto.ClassRefusal, Category: category, Text: "the model's provider refused the reply"})
+		ev, s := text(string(line))
+		if _, ok := TransientModelFailure(s); ev.Kind != EventError || ok || AtCapacity(s) || !strings.HasPrefix(s, want) {
+			t.Errorf("a refusal in category %q is read as %q", category, s)
 		}
 	}
 	ev, s = text(`{"v":1,"seq":1,"type":"error","class":"credits","status":400,"text":"Your credit balance is too low to access the Anthropic API."}`)

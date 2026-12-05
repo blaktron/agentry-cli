@@ -166,6 +166,22 @@ func TestDecodeConfigRefuses(t *testing.T) {
 		"notes of two lines":             edit(func(m map[string]any) { m["compaction"] = map[string]any{"threshold": 0.8, "notes": "a\nb"} }),
 		"a longest wait below the first": edit(func(m map[string]any) { m["retry"] = map[string]any{"attempts": 3, "baseSeconds": 10, "maxSeconds": 5} }),
 		"negative retries":               edit(func(m map[string]any) { m["retry"] = map[string]any{"attempts": -1, "baseSeconds": 1, "maxSeconds": 5} }),
+		"negative overload retries": edit(func(m map[string]any) {
+			m["retry"] = map[string]any{"attempts": 3, "baseSeconds": 1, "maxSeconds": 5, "capacity": map[string]any{"attempts": -1, "baseSeconds": 1, "maxSeconds": 5}}
+		}),
+		"an overload's longest wait below its first": edit(func(m map[string]any) {
+			m["retry"] = map[string]any{"attempts": 3, "baseSeconds": 1, "maxSeconds": 5, "capacity": map[string]any{"attempts": 3, "baseSeconds": 10, "maxSeconds": 5}}
+		}),
+		"an overload schedule with a limit of its own for a reply": edit(func(m map[string]any) {
+			m["retry"] = map[string]any{"attempts": 3, "baseSeconds": 1, "maxSeconds": 5, "capacity": map[string]any{"attempts": 3, "baseSeconds": 1, "maxSeconds": 5, "idleSeconds": 60}}
+		}),
+		"a fallback asked of an API without one": edit(func(m map[string]any) {
+			mm := m["model"].(map[string]any)
+			mm["api"], mm["fallback"] = APIGemini, true
+		}),
+		"a negative price for a fallback model": edit(func(m map[string]any) {
+			m["model"].(map[string]any)["otherPrices"] = map[string]any{"claude-opus-4-8": map[string]any{"input": 5, "cacheRead": 0.5, "cacheWrite": 6.25, "output": -25}}
+		}),
 	}
 	for name, raw := range cases {
 		if _, err := DecodeConfig(strings.NewReader(raw)); err == nil {
@@ -190,7 +206,8 @@ func TestTheContractIsWhatTheSchemaSays(t *testing.T) {
 			"command.type":                   {CmdPrompt, CmdAccept, CmdContinue, CmdOpen, CmdSteer, CmdInterrupt, CmdPermit, CmdDeny, CmdCompact},
 			"event.type":                     {TypeReady, TypeText, TypeReasoning, TypeToolCall, TypeToolResult, TypeUsage, TypeWarning, TypeError, TypeTurnEnding, TypeTurnEnd, TypePermission, TypeSteered},
 			"event.reason":                   {EndAnswered, EndAnswerCut, EndError, EndMaxSteps, EndLoop, EndInterrupted, EndRefused, EndEmpty, EndStopReason},
-			"event.code":                     {WarnLoopNudge, WarnLengthRecovery, WarnColdClear, WarnCompaction, WarnCompactionFailed, WarnRetry, WarnEmptyReply, WarnStopReason, WarnCommandRefused},
+			"event.code":                     {WarnLoopNudge, WarnLengthRecovery, WarnColdClear, WarnCompaction, WarnCompactionFailed, WarnRetry, WarnEmptyReply, WarnStopReason, WarnCommandRefused, WarnEffort, WarnFallback},
+			"usage.request":                  {RequestSummary, RequestDeclined},
 			"warning.reason.length_recovery": {CutAnswer, CutReasoning, CutToolCall},
 			"warning.reason.compaction":      {CompactionThreshold, CompactionOverflow, CompactionRequest, CompactionLoop},
 			"event.class":                    {ClassOverflow, ClassCapacity, ClassRateLimit, ClassCredits, ClassAuth, ClassRequest, ClassTransport, ClassServer, ClassGateway, ClassLoop, ClassRefusal, ClassHarness},
@@ -232,6 +249,8 @@ func describe(t reflect.Type) any {
 			return "json"
 		}
 		return []any{describe(t.Elem())}
+	case reflect.Map:
+		return map[string]any{"*": describe(t.Elem())}
 	case reflect.Struct:
 		fields := map[string]any{}
 		for i := 0; i < t.NumField(); i++ {

@@ -27,12 +27,25 @@ func retried(class llm.Class) bool {
 	return false
 }
 
+// schedule is the retry schedule for a failure of class under the
+// configuration's policy: its own for an overloaded server when the policy
+// gives one, the policy's otherwise. overloaded says which.
+func schedule(policy *proto.Retry, class llm.Class) (s *proto.Retry, overloaded bool) {
+	if c := policy.Capacity; class == llm.Capacity && c != nil {
+		return &proto.Retry{Attempts: c.Attempts, BaseSeconds: c.BaseSeconds, MaxSeconds: c.MaxSeconds}, true
+	}
+	return policy, false
+}
+
 // stream sends one model request, and sends it again after a failure that
-// may pass, as the configuration's retry policy says. Each new attempt is
-// reported as a warning before its wait. The times it returns are those of
-// the attempt that was answered.
+// may pass, as the configuration's retry policy says: an overloaded server
+// on its own schedule, every other failure on the ordinary one, each with
+// its own count of attempts. Each new attempt is reported as a warning
+// before its wait. The times it returns are those of the attempt that was
+// answered.
 func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.Delta)) (*answered, error) {
-	for attempt := 1; ; attempt++ {
+	var tries [2]int // the ordinary schedule's attempts, the overload one's
+	for {
 		// What a failed attempt wrote is part of no reply.
 		h.said.Reset()
 		watched, first := watchFirstByte(ctx, h.Now)
@@ -42,8 +55,17 @@ func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.
 			return &answered{Response: reply, started: started, firstByte: first.time(), ended: h.Now()}, nil
 		}
 		var me *llm.Error
-		policy := h.cfg.Retry
-		if policy == nil || attempt > policy.Attempts || !errors.As(err, &me) || !retried(me.Class) || ctx.Err() != nil {
+		if h.cfg.Retry == nil || !errors.As(err, &me) || !retried(me.Class) || ctx.Err() != nil {
+			return nil, err
+		}
+		policy, overloaded := schedule(h.cfg.Retry, me.Class)
+		which := 0
+		if overloaded {
+			which = 1
+		}
+		tries[which]++
+		attempt := tries[which]
+		if attempt > policy.Attempts {
 			return nil, err
 		}
 		longest := time.Duration(policy.MaxSeconds) * time.Second

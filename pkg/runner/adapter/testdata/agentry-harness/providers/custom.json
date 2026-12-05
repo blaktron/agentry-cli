@@ -65,7 +65,12 @@
     "attempts": 3,
     "baseSeconds": 2,
     "maxSeconds": 60,
-    "idleSeconds": 1800
+    "idleSeconds": 1800,
+    "capacity": {
+      "attempts": 8,
+      "baseSeconds": 5,
+      "maxSeconds": 60
+    }
   },
   "calls": {
     "maxInFlight": 8,

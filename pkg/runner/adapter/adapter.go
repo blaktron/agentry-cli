@@ -217,6 +217,16 @@ const (
 	// the run's policy named, because it takes no such level. Text says
 	// what it is sent instead.
 	EventEffortNotSent EventKind = "effort_not_sent"
+	// EventModelFallback says the model declined a request and its
+	// provider sent the request on to another model, which answered in its
+	// place. Text is the harness's words, naming both models and what the
+	// provider named for the decline.
+	EventModelFallback EventKind = "model_fallback"
+	// EventModelRefused says the model's provider refused the turn's
+	// reply, which ends it. Text is the category the provider named, in the
+	// envelope's closed list (receipt.RefusalCategories); empty when it
+	// named none.
+	EventModelRefused EventKind = "model_refused"
 	// EventSteered says the harness put the messages it was handed during
 	// a turn into the conversation, at this point of the turn.
 	EventSteered EventKind = "steered"

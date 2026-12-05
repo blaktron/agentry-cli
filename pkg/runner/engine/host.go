@@ -388,7 +388,7 @@ func runHostHarness(ctx context.Context, p Params, rd *runDirs, token string, re
 		if collector.harnessErrReported != "" {
 			detail = "\nharness error: " + collector.harnessErrReported + detail
 		}
-		out.err = Classify(ExitHarness, fmt.Errorf("harness exited %d%s", exit, detail))
+		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("harness exited %d%s", exit, detail)))
 		out.atCapacity = exitedAtCapacity(p, collector.harnessErrReported, stderrPath)
 	case collector.answerCut:
 		out.err = answerCutError()

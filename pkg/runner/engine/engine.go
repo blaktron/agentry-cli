@@ -1541,7 +1541,7 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 		if collector.harnessErrReported != "" {
 			detail = "\nharness error: " + collector.harnessErrReported + detail
 		}
-		out.err = Classify(ExitHarness, fmt.Errorf("agent exited %d%s", exit, detail))
+		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("agent exited %d%s", exit, detail)))
 		out.atCapacity = exitedAtCapacity(p, collector.harnessErrReported, stderrPath)
 		out.transient = exitedOnPassingFailure(p, collector.harnessErrReported, stderrPath)
 		out.loopExit = exitedOnLoop(p, collector.harnessErrReported, stderrPath)
@@ -1551,6 +1551,15 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 		out.emptyAnswer = collector.emptyEnd()
 	}
 	return rd.woundDownOutcome(out, p, collector.turnStopped)
+}
+
+// refused gives err the reason of a run whose model's provider refused its
+// reply, with the category the provider named, when it did refuse one.
+func (c *eventCollector) refused(err error) error {
+	if c.refusal == nil {
+		return err
+	}
+	return receipt.WithReason(err, receipt.ReasonModelRefused, *c.refusal)
 }
 
 // answerCutError ends a run whose last answer stopped at the model's output
@@ -1723,7 +1732,11 @@ type eventCollector struct {
 	stoppedText string
 	turnStopped bool
 	// answerCut: the harness's last answer ended at the output limit.
-	answerCut     bool
+	answerCut bool
+	// refusal is the category the model's provider named for a reply it
+	// refused (adapter.EventModelRefused), empty for none; nil when no
+	// reply was refused.
+	refusal       *string
 	inTok, outTok int64
 	costUSD       float64
 	// curText accumulates the streamed deltas of the assistant message in
@@ -1882,6 +1895,9 @@ func (c *eventCollector) record(ev adapter.Event) {
 		c.discardText()
 	case adapter.EventAnswerCut:
 		c.answerCut = true
+	case adapter.EventModelRefused:
+		category := ev.Text
+		c.refusal = &category
 	case adapter.EventResultsCleared:
 		c.resultClears++
 	case adapter.EventCompaction:

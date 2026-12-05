@@ -78,6 +78,23 @@ func (s Step) playAnthropic(x *exchange) {
 	usage := s.anthropicUsage()
 	id := fmt.Sprintf("msg_%d", x.n)
 	signature := fmt.Sprintf("signature-%d", x.n)
+	// A request a model declined names, at its start, the model that
+	// answered when the decline came before anything was written, and the
+	// model asked for otherwise.
+	served, started := x.req.Model, x.req.Model
+	if f := s.fallback; f != nil {
+		if !x.req.Stream {
+			x.unsupported("fallback in a whole message")
+			return
+		}
+		served = s.model
+		if served == "" {
+			served = "claude-opus-4-8"
+		}
+		if f.Partial == "" && f.Reasoning == "" {
+			started = served
+		}
+	}
 
 	if !x.req.Stream && s.kind == kindReply {
 		var blocks []string
@@ -101,8 +118,12 @@ func (s Step) playAnthropic(x *exchange) {
 	}
 
 	x.sse()
+	first := s.usage
+	if f := s.fallback; f != nil && started == x.req.Model {
+		first = f.Declined
+	}
 	x.event("message_start", fmt.Sprintf(`{"type":"message_start","message":{"id":%s,"type":"message","role":"assistant","model":%s,"content":[],"stop_reason":null,"stop_sequence":null,"usage":%s}}`,
-		q(id), q(x.req.Model), fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":0}`, s.usage.Input, s.usage.CacheWrite, s.usage.CacheRead)))
+		q(id), q(started), fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":0}`, first.Input, first.CacheWrite, first.CacheRead)))
 	s.garble(x)
 
 	index := 0
@@ -117,6 +138,24 @@ func (s Step) playAnthropic(x *exchange) {
 		index++
 	}
 
+	if f := s.fallback; f != nil {
+		if f.Reasoning != "" {
+			block(`{"type":"thinking","thinking":"","signature":""}`,
+				`{"type":"thinking_delta","thinking":`+q(f.Reasoning)+`}`,
+				`{"type":"signature_delta","signature":`+q("declined-"+signature)+`}`)
+			end()
+		}
+		if f.Partial != "" {
+			block(`{"type":"text","text":""}`, `{"type":"text_delta","text":`+q(f.Partial)+`}`)
+			end()
+		}
+		category := "null"
+		if f.Category != "" {
+			category = q(f.Category)
+		}
+		block(fmt.Sprintf(`{"type":"fallback","from":{"model":%s},"to":{"model":%s},"trigger":{"type":"refusal","category":%s}}`, q(x.req.Model), q(served), category))
+		end()
+	}
 	if s.reasoning != "" {
 		a, b := halves(s.reasoning)
 		block(`{"type":"thinking","thinking":"","signature":""}`,
@@ -142,7 +181,18 @@ func (s Step) playAnthropic(x *exchange) {
 		block(start, `{"type":"input_json_delta","partial_json":`+q(a)+`}`, `{"type":"input_json_delta","partial_json":`+q(b)+`}`)
 		end()
 	}
-	x.event("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%s,"stop_sequence":null},"usage":{"output_tokens":%d}}`, q(stop), s.usage.Output))
+	details, iterations := "", ""
+	if stop == "refusal" {
+		details = `,"stop_details":` + s.stopDetails()
+	}
+	if f := s.fallback; f != nil {
+		count := func(u Usage) string {
+			return fmt.Sprintf(`"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d`, u.Input, u.CacheWrite, u.CacheRead, u.Output)
+		}
+		iterations = fmt.Sprintf(`,"iterations":[{"type":"message","model":%s,%s},{"type":"fallback_message","model":%s,%s}]`,
+			q(x.req.Model), count(f.Declined), q(served), count(s.usage))
+	}
+	x.event("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%s,"stop_sequence":null%s},"usage":{"output_tokens":%d%s}}`, q(stop), details, s.usage.Output, iterations))
 	x.event("message_stop", `{"type":"message_stop"}`)
 }
 
@@ -434,6 +484,9 @@ func (s Step) playGemini(x *exchange) {
 		return fmt.Sprintf(`{"candidates":[{"content":%s,"index":0%s}]%s,"modelVersion":%s}`, content, tail, "", q(x.req.Model))
 	}
 	last := fmt.Sprintf(`,"finishReason":%s`, q(finish))
+	if s.filtered {
+		last += s.geminiBlocked()
+	}
 
 	if !x.req.Stream && s.kind == kindReply {
 		x.json(http.StatusOK, fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[%s]},"index":0%s}],"usageMetadata":%s,"modelVersion":%s}`, join(parts), last, usage, q(x.req.Model)))

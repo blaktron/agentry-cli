@@ -389,6 +389,7 @@ func modelClient(cfg proto.Config, client *http.Client, env Env) llm.Client {
 		HTTP:          client,
 		Effort:        cfg.Model.Effort,
 		ShowReasoning: cfg.Model.ShowReasoning,
+		Fallback:      cfg.Model.Fallback,
 	}
 }
 

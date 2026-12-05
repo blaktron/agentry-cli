@@ -508,7 +508,7 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 			if err := h.refused(reply.Response); err != nil {
 				return h.endFailed(proto.ClassHarness, err)
 			}
-			return h.end(proto.EndRefused, ""), nil
+			return h.endWith(proto.Event{Reason: proto.EndRefused, Category: clip(reply.Category, stopWordLimit)}), nil
 		}
 
 		// Calls are run only when the reply ended by asking for them. A
@@ -693,9 +693,22 @@ func (h *Harness) unanswered(text string) bool {
 // later than that would have no room to be written in), or the configured
 // size in tokens, whichever comes first.
 func (h *Harness) nearWindow() bool {
+	at := h.summariseAt()
+	if at <= 0 {
+		return false
+	}
+	now := h.contextTokens()
+	return float64(now) >= at && now > h.compactPast
+}
+
+// summariseAt is the size in tokens at which the conversation is
+// summarised, zero when it never is. It follows from the configuration and
+// the window alone; how many bytes a token has run at moves the estimate of
+// the conversation, never this.
+func (h *Harness) summariseAt() float64 {
 	c, w := h.cfg.Compaction, h.window()
 	if c == nil {
-		return false
+		return 0
 	}
 	at := float64(c.MaxTokens)
 	if w > 0 {
@@ -704,11 +717,7 @@ func (h *Harness) nearWindow() bool {
 			at = share
 		}
 	}
-	if at <= 0 {
-		return false
-	}
-	now := h.contextTokens()
-	return float64(now) >= at && now > h.compactPast
+	return max(at, 0)
 }
 
 // ending asks the runner whether the turn ends on the model's answer. With
@@ -809,10 +818,14 @@ func (h *Harness) refused(reply *llm.Response) error {
 	if word := clip(reply.Stop, stopWordLimit); word != "" {
 		text += fmt.Sprintf(" (%q)", word)
 	}
+	category := clip(reply.Category, stopWordLimit)
+	if category != "" {
+		text += fmt.Sprintf(", category %q", category)
+	}
 	if words := clip(reply.Refusal, refusalLimit); words != "" {
 		text += ": " + words
 	}
-	h.fail(proto.ClassRefusal, text)
+	h.emit(proto.Event{Type: proto.TypeError, Class: proto.ClassRefusal, Category: category, Text: text})
 	return nil
 }
 
@@ -946,6 +959,9 @@ func (h *Harness) record(reply *answered) error {
 // that answered and its times) and reports it. what is "" for a request of
 // the conversation, and says what else the request was.
 func (h *Harness) usage(reply *answered, what string) error {
+	if err := h.declined(reply); err != nil {
+		return err
+	}
 	u := reply.Usage
 	model := modelName(reply.Model)
 	started, first, ended := stamp(reply.started), stamp(reply.firstByte), stamp(reply.ended)
@@ -968,18 +984,65 @@ func (h *Harness) usage(reply *answered, what string) error {
 	return nil
 }
 
+// declined records and reports each attempt at a request that its model
+// declined before the provider's fallback model answered it: the decline,
+// as a fallback warning naming both models, and the attempt's token count,
+// as the usage of a declined request.
+func (h *Harness) declined(reply *answered) error {
+	for i, d := range reply.Declined {
+		to := reply.Model
+		if i+1 < len(reply.Declined) {
+			to = reply.Declined[i+1].Model
+		}
+		from, to, category := modelName(d.Model), modelName(to), clip(d.Category, stopWordLimit)
+		u := d.Usage
+		if err := h.log.Append(convo.Entry{Kind: convo.KindUsage, Usage: &u, Reason: proto.RequestDeclined, Model: from}); err != nil {
+			return err
+		}
+		text := "The model declined the request"
+		if from != "" {
+			text = "The model " + from + " declined the request"
+		}
+		if category != "" {
+			text += fmt.Sprintf(" (category %q)", category)
+		}
+		text += ", and its provider sent it on to"
+		if to != "" {
+			text += " " + to
+		} else {
+			text += " another model"
+		}
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnFallback, From: from, To: to, Category: category, Text: text + "."})
+		h.emit(proto.Event{Type: proto.TypeUsage, Usage: &proto.Usage{
+			Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output,
+			CacheReported: u.CacheReported,
+			ContextTokens: u.Input + u.CacheRead + u.CacheWrite,
+			ContextLimit:  h.window(),
+			CostUSD:       h.cost(),
+			Model:         from,
+			Request:       proto.RequestDeclined,
+		}})
+	}
+	return nil
+}
+
 // cost is what the conversation's recorded requests have cost at the
-// configuration's prices, zero when it gave none. It is counted from the
-// record, so it is the same after the harness is started again.
+// configuration's prices, zero when it gave none: a request another model
+// answered in the configured one's place at that model's prices where the
+// configuration gives them. It is counted from the record, so it is the
+// same after the harness is started again.
 func (h *Harness) cost() float64 {
-	p := h.cfg.Model.Prices
-	if p == nil {
+	if h.cfg.Model.Prices == nil {
 		return 0
 	}
 	var total float64
 	for _, e := range h.log.Entries() {
 		if e.Kind != convo.KindUsage || e.Usage == nil {
 			continue
+		}
+		p := *h.cfg.Model.Prices
+		if other, ok := h.cfg.Model.OtherPrices[e.Model]; ok {
+			p = other
 		}
 		u := e.Usage
 		total += float64(u.Input)*p.Input + float64(u.CacheRead)*p.CacheRead + float64(u.CacheWrite)*p.CacheWrite + float64(u.Output)*p.Output

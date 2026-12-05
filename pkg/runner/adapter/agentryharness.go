@@ -10,6 +10,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/browser"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelfacts"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
+	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/applink"
 	"github.com/blaktron/agentry-cli/runnerimage/desktoplink"
@@ -111,6 +112,14 @@ const (
 	agentryHarnessRetries   = 3
 	agentryHarnessRetryBase = 2
 	agentryHarnessRetryMax  = 60
+	// A request a server refused as overloaded or unavailable is sent
+	// again on a schedule of its own, counted apart: an overload passes in
+	// minutes, not seconds. agentryHarnessOverloadRetries times, after at
+	// most 5, 10, 20 and 40 seconds and then a minute each, at least half
+	// of each: from two and a half to five and a quarter minutes in all.
+	agentryHarnessOverloadRetries   = 8
+	agentryHarnessOverloadRetryBase = 5
+	agentryHarnessOverloadRetryMax  = 60
 	// A reply that sends nothing for this long is taken as a broken
 	// connection: five minutes on a hosted model, and half an hour on a
 	// server of the person's own, which may read a long conversation for
@@ -193,7 +202,8 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 		notes, checkpoint = spec.AgentChecklistForHarness, agentryHarnessCheckpointText+persistentCheckpointText
 	}
 	cfg.Compaction = &proto.Compaction{Threshold: threshold, MaxTokens: compactAt, Checkpoint: checkpoint, Notes: notes}
-	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle}
+	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle,
+		Capacity: &proto.Schedule{Attempts: agentryHarnessOverloadRetries, BaseSeconds: agentryHarnessOverloadRetryBase, MaxSeconds: agentryHarnessOverloadRetryMax}}
 	// The calls of a reply that only read are sent together. Which of the
 	// tools server's tools those are is its own to say, beside their
 	// definitions. Every other tool of the runner's own servers runs alone:
@@ -276,6 +286,7 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 		agentryHarnessModelSettings(&model, in.Model, in.Endpoint)
 	}
 	hostedEffort(&model, in.Model.Effort)
+	hostedFallback(&model, in.Model.Provider)
 	cfg := proto.Config{
 		Version:    proto.Version,
 		Model:      model,
@@ -551,6 +562,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventFirstByteSlow, Text: ev.Text, Raw: raw}}
 		case proto.WarnEffort:
 			return []Event{{Kind: EventEffortNotSent, Text: ev.Text, Raw: raw}}
+		case proto.WarnFallback:
+			return []Event{{Kind: EventModelFallback, Text: ev.Text, Raw: raw}}
 		}
 	case proto.TypeSteered:
 		return []Event{{Kind: EventSteered, Raw: raw}}
@@ -562,6 +575,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventTurnStopped, Raw: raw}}
 		case proto.EndAnswerCut:
 			return []Event{{Kind: EventAnswerCut, Raw: raw}}
+		case proto.EndRefused:
+			return []Event{{Kind: EventModelRefused, Text: receipt.RefusalCategory(ev.Category), Raw: raw}}
 		case proto.EndMaxSteps:
 			return []Event{{Kind: EventError, Text: "the harness reached its limit of model requests for one turn", Raw: raw}}
 		case proto.EndStopReason:
@@ -615,8 +630,12 @@ func agentryHarnessErrorText(ev proto.Event) string {
 		// A refusal ends the run, whatever its words are: they are the
 		// provider's or the model's, and the engine must not read a
 		// failure to wait out into them. They are left to the recorded
-		// event.
-		return "the model's provider refused to answer; what it said, where it said anything, is in the run's recorded events"
+		// event. The category it named is said in the closed list's word.
+		said := "the model's provider refused to answer"
+		if c := receipt.RefusalCategory(ev.Category); c != "" {
+			said += " (category " + c + ")"
+		}
+		return said + "; what it said, where it said anything, is in the run's recorded events"
 	}
 	return text
 }

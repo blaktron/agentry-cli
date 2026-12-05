@@ -74,8 +74,9 @@ func (h *Harness) contextTokens() int64 {
 	last := -1
 	for i := len(entries) - 1; i >= 0 && entries[i].Kind != convo.KindCompaction; i-- {
 		// A summary request measures the conversation and the summary
-		// both, so it is no measure of the conversation.
-		if entries[i].Kind == convo.KindUsage && entries[i].Usage != nil && entries[i].Reason == "" {
+		// both, so it is no measure of the conversation; and a server that
+		// reported no count measured nothing.
+		if u := entries[i].Usage; entries[i].Kind == convo.KindUsage && u != nil && entries[i].Reason == "" && u.Input+u.CacheRead+u.CacheWrite > 0 {
 			last = i
 			break
 		}
@@ -84,12 +85,12 @@ func (h *Harness) contextTokens() int64 {
 		size := len(h.cfg.System) + h.toolBytes + messagesBytes(convo.Project(entries))
 		return int64(float64(size) / h.rate())
 	}
+	// A reply is recorded before its count, so the count's output is the
+	// reply before it, and every reply after it is one no count measured.
 	u := entries[last].Usage
 	tail := 0
 	for _, e := range entries[last+1:] {
-		if e.Kind != convo.KindAssistant {
-			tail += entrySize(e)
-		}
+		tail += entrySize(e)
 	}
 	return u.Input + u.CacheRead + u.CacheWrite + u.Output + int64(float64(tail)/h.rate())
 }

@@ -88,6 +88,13 @@ type Step struct {
 	// keep-alive delta meanwhile.
 	held, heldEvery time.Duration
 
+	// category is the area of its policy the server names for a refusal
+	// or a filtered reply.
+	category string
+	// fallback, when set, makes the reply the answer of a model the
+	// server sent the request on to after the model asked declined it.
+	fallback *Fallback
+
 	// choose picks the answer once the request is read.
 	choose func(Request) Step
 }
@@ -229,7 +236,8 @@ func (s Step) play(x *exchange) {
 		}
 		s.held = 0
 	}
-	if s.model != "" {
+	if s.model != "" && s.fallback == nil {
+		// A fallback names both models itself.
 		x.req.Model = s.model
 	}
 	x.bodyWait = s.bodyWait
