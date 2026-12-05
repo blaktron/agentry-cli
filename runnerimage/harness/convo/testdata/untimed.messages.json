@@ -8,7 +8,8 @@
       },
       {
         "kind": "text",
-        "text": "A message from the runtime: your reply was cut off."
+        "text": "A message from the runtime: your reply was cut off.",
+        "runtime": true
       }
     ]
   },

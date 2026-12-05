@@ -3,6 +3,7 @@
     "callId": "string, optional",
     "conversation": "string, optional",
     "noCalls": "bool, optional",
+    "runtime": "bool, optional",
     "text": "string, optional",
     "type": "string"
   },
@@ -86,7 +87,8 @@
         "topK": "int64, optional",
         "topP": "float64, optional"
       },
-      "showReasoning": "bool, optional"
+      "showReasoning": "bool, optional",
+      "systemNotes": "bool, optional"
     },
     "results": {
       "maxBytes": "int"

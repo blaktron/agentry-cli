@@ -133,10 +133,9 @@ type Harness struct {
 	// for the first byte of its reply.
 	firstBytes firstByteWatch
 
-	// steers are the runner's messages waiting for a place in the
-	// conversation.
+	// steers are the messages waiting for a place in the conversation.
 	steerMu sync.Mutex
-	steers  []string
+	steers  []steer
 	// turn is the context of the turn under way. said is what the reply
 	// being read has written of its answer so far, kept when the turn is
 	// stopped in it.
@@ -290,17 +289,46 @@ func (h *Harness) connect(ctx context.Context) error {
 	return nil
 }
 
-// Steer hands the harness a message of the runner's for the conversation.
+// steer is a message waiting for a place in the conversation: the
+// person's, or the runtime's own when runtime is set.
+type steer struct {
+	text    string
+	runtime bool
+}
+
+// Steer hands the harness a message of the person's for the conversation.
 // A turn under way takes it after the results of the calls it is running,
 // or when the model next answers with no call; with no turn under way it
 // goes ahead of the next prompt. It may be called at any time.
-func (h *Harness) Steer(text string) {
-	if strings.TrimSpace(text) == "" {
+func (h *Harness) Steer(text string) { h.hold(steer{text: text}) }
+
+// Notice hands the harness a message the runner sends in its own name,
+// placed as Steer places the person's. It reaches the model as the
+// runtime's, never as the person's words.
+func (h *Harness) Notice(text string) { h.hold(steer{text: text, runtime: true}) }
+
+func (h *Harness) hold(s steer) {
+	if strings.TrimSpace(s.text) == "" {
 		return
 	}
 	h.steerMu.Lock()
-	h.steers = append(h.steers, text)
+	h.steers = append(h.steers, s)
 	h.steerMu.Unlock()
+}
+
+// say adds a message of the runtime's own to the conversation, of the kind
+// note names. Its text opens with the runtime's mark, so that on every API
+// the model can tell it from the person's words; a client that sends the
+// runtime's messages apart reads the note, not the mark, which anyone can
+// write.
+func (h *Harness) say(note, text string) error {
+	if !convo.Runtime(note) {
+		return fmt.Errorf("a %q entry is not the runtime's message", note)
+	}
+	if !strings.HasPrefix(text, runtimeNote) {
+		text = runtimeNote + text
+	}
+	return h.log.Append(convo.Entry{Kind: convo.KindUser, Note: note, Text: text})
 }
 
 // steered puts the messages that are waiting into the conversation, each an
@@ -310,8 +338,14 @@ func (h *Harness) steered() (int, error) {
 	waiting := h.steers
 	h.steers = nil
 	h.steerMu.Unlock()
-	for _, text := range waiting {
-		if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Text: text, Note: convo.NoteSteer}); err != nil {
+	for _, s := range waiting {
+		var err error
+		if s.runtime {
+			err = h.say(convo.NoteNotice, s.text)
+		} else {
+			err = h.log.Append(convo.Entry{Kind: convo.KindUser, Text: s.text, Note: convo.NoteSteer})
+		}
+		if err != nil {
 			return 0, err
 		}
 	}
@@ -345,7 +379,7 @@ func (h *Harness) Prompt(ctx context.Context, text string) (string, error) {
 // only: no call it makes is run, and the runner is not asked whether the
 // turn ends. It returns as Prompt does.
 func (h *Harness) Finish(ctx context.Context, text string) (string, error) {
-	return h.prompt(ctx, runtimeNote+text, convo.NoteFinal)
+	return h.prompt(ctx, text, convo.NoteFinal)
 }
 
 // prompt runs a turn that starts with text, recorded with note: a prompt
@@ -363,10 +397,15 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 	}
 	// A prompt the conversation already ends with, which no reply followed,
 	// is the same message sent again after a failure: it is there once.
-	if note != "" || !h.unanswered(text) {
-		if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Text: text, Note: note}); err != nil {
-			return h.endFailed(proto.ClassHarness, err)
-		}
+	var err error
+	switch {
+	case note != "":
+		err = h.say(note, text)
+	case !h.unanswered(text):
+		err = h.log.Append(convo.Entry{Kind: convo.KindUser, Text: text})
+	}
+	if err != nil {
+		return h.endFailed(proto.ClassHarness, err)
 	}
 	if err := h.coldClear(); err != nil {
 		return h.endFailed(proto.ClassHarness, err)
@@ -586,7 +625,7 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 			}
 			// The message is the runner's, and is said to be: the model
 			// must not take it for the person's.
-			if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Text: runtimeNote + more.Text, Note: convo.NoteContinue}); err != nil {
+			if err := h.say(convo.NoteContinue, more.Text); err != nil {
 				return h.endFailed(proto.ClassHarness, err)
 			}
 			// Asked for words only, the model's next answer ends the turn.
@@ -754,7 +793,7 @@ func (h *Harness) recoverCut(reply *llm.Response, n int) error {
 		return err
 	}
 	last := n >= h.cfg.LengthRecoveries
-	if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteCut, Text: cutInstruction(kind, calls, chars, last)}); err != nil {
+	if err := h.say(convo.NoteCut, cutInstruction(kind, calls, chars, last)); err != nil {
 		return err
 	}
 	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnLengthRecovery, Reason: kind, Count: n,
@@ -795,7 +834,7 @@ func (h *Harness) emptyReply(n int, words bool) error {
 	text := "A reply of the model held no text and no tool call, and the model was asked again."
 	if n > emptyReplies {
 		text = "A reply of the model held no text and no tool call, as the one before it did, and the turn ended there."
-	} else if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteEmpty, Text: note}); err != nil {
+	} else if err := h.say(convo.NoteEmpty, note); err != nil {
 		return err
 	}
 	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnEmptyReply, Count: n, Text: text})
@@ -871,7 +910,7 @@ func (h *Harness) nudge(s streak, last bool) error {
 			earlier++
 		}
 	}
-	if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteNudge, Text: nudgeText(s, earlier, last)}); err != nil {
+	if err := h.say(convo.NoteNudge, nudgeText(s, earlier, last)); err != nil {
 		return err
 	}
 	switch {
@@ -924,7 +963,7 @@ func (h *Harness) summariseLoop(ctx context.Context, s streak) error {
 	if err != nil {
 		return err
 	}
-	return h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteNudge, Text: loopSummaryNote(s)})
+	return h.say(convo.NoteNudge, loopSummaryNote(s))
 }
 
 // endLoop ends a turn in which the model went on repeating calls after it
@@ -1362,7 +1401,7 @@ func (h *Harness) endStopped() string {
 			_ = h.result(p, place, llm.Part{Failed: true, Text: notRunStopped})
 		}
 	}
-	_ = h.log.Append(convo.Entry{Kind: convo.KindUser, Note: convo.NoteStopped, Text: stoppedNote})
+	_ = h.say(convo.NoteStopped, stoppedNote)
 	return h.end(proto.EndInterrupted, said)
 }
 

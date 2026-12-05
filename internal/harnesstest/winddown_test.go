@@ -45,7 +45,7 @@ func TestAStoppedRunAnswersTheRunnersLastAskInWordsOnly(t *testing.T) {
 	// The steer is taken after the results of the calls under way, or,
 	// when it lands after them, ahead of the next prompt: either way it
 	// reaches the model before the last ask is answered.
-	s.send(proto.Command{Type: proto.CmdSteer, Text: windNotice})
+	s.send(proto.Command{Type: proto.CmdSteer, Text: windNotice, Runtime: true})
 	close(releaseA)
 	<-startedB
 	s.send(proto.Command{Type: proto.CmdInterrupt})
@@ -93,8 +93,8 @@ func TestAStoppedRunAnswersTheRunnersLastAskInWordsOnly(t *testing.T) {
 			notes = append(notes, e.Note)
 		}
 	}
-	if got := strings.Join(notes, ","); got != ","+convo.NoteSteer+","+convo.NoteStopped+","+convo.NoteFinal &&
-		got != ","+convo.NoteStopped+","+convo.NoteSteer+","+convo.NoteFinal {
+	if got := strings.Join(notes, ","); got != ","+convo.NoteNotice+","+convo.NoteStopped+","+convo.NoteFinal &&
+		got != ","+convo.NoteStopped+","+convo.NoteNotice+","+convo.NoteFinal {
 		t.Errorf("the record's messages are noted %q", notes)
 	}
 }

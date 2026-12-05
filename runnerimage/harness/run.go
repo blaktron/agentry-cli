@@ -180,7 +180,11 @@ func (r *router) route(ctx context.Context, cmds *commands) {
 		}
 		switch cmd.Type {
 		case proto.CmdSteer:
-			r.h.Steer(cmd.Text)
+			if cmd.Runtime {
+				r.h.Notice(cmd.Text)
+			} else {
+				r.h.Steer(cmd.Text)
+			}
 		case proto.CmdInterrupt:
 			stopped = true
 			r.mu.Lock()
@@ -390,6 +394,7 @@ func modelClient(cfg proto.Config, client *http.Client, env Env) llm.Client {
 		Effort:        cfg.Model.Effort,
 		ShowReasoning: cfg.Model.ShowReasoning,
 		Fallback:      cfg.Model.Fallback,
+		SystemNotes:   cfg.Model.SystemNotes,
 	}
 }
 

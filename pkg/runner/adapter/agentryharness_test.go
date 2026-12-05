@@ -709,7 +709,7 @@ func TestAgentryHarnessFramesTheRunnersCommands(t *testing.T) {
 	if !ok {
 		t.Fatal("the adapter's harness takes a message mid-turn, and the adapter does not say so")
 	}
-	if c := read(w.SteerCommand("Time is short.")); c.Type != proto.CmdSteer || c.Text != "Time is short." {
+	if c := read(w.SteerCommand("Time is short.")); c.Type != proto.CmdSteer || c.Text != "Time is short." || !c.Runtime {
 		t.Errorf("the notice: %+v", c)
 	}
 	last := w.LastAskCommands("Answer now.")

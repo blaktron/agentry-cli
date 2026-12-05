@@ -287,6 +287,7 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 	}
 	hostedEffort(&model, in.Model.Effort)
 	hostedFallback(&model, in.Model.Provider)
+	hostedSystemNotes(&model, in.Model.Provider)
 	cfg := proto.Config{
 		Version:    proto.Version,
 		Model:      model,
@@ -673,8 +674,10 @@ func (a *agentryHarnessAdapter) WordsAnswer(message string) []byte {
 }
 
 // SteerCommand frames a message the harness adds while its turn goes on.
+// It is the runner's own, never the person's, and reaches the model as the
+// runtime's.
 func (a *agentryHarnessAdapter) SteerCommand(message string) []byte {
-	return agentryHarnessCommand(proto.Command{Type: proto.CmdSteer, Text: message})
+	return agentryHarnessCommand(proto.Command{Type: proto.CmdSteer, Text: message, Runtime: true})
 }
 
 // LastAskCommands frame the stop of the turn under way and the run's last
