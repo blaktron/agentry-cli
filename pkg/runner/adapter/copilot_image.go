@@ -134,6 +134,28 @@ type copilotSessionConfig struct {
 	ToolSearch                         copilotEnabled              `json:"toolSearch"`
 	Streaming                          bool                        `json:"streaming"`
 	InfiniteSessions                   copilotInfiniteSessions     `json:"infiniteSessions"`
+	// LargeOutput is set only for a page past the copilot budget
+	// (copilotLargeOutputFor).
+	LargeOutput *copilotLargeOutput `json:"largeOutput,omitempty"`
+}
+
+// copilotLargeOutput is when Copilot saves a tool result to a file and shows
+// the model only its start (copilot-sdk LargeToolOutputConfig): past
+// maxSizeBytes, 20,480 bytes unless set.
+type copilotLargeOutput struct {
+	Enabled      bool  `json:"enabled"`
+	MaxSizeBytes int64 `json:"maxSizeBytes"`
+}
+
+// copilotLargeOutputFor raises Copilot's large-output threshold to pass the
+// run's page whole, where the page is past the copilot budget; within it,
+// nil, and Copilot keeps its own.
+func copilotLargeOutputFor(m policy.Model) *copilotLargeOutput {
+	page := PageBudget(CopilotImageAdapterName, m, "")
+	if !Raised(CopilotImageAdapterName, page) {
+		return nil
+	}
+	return &copilotLargeOutput{Enabled: true, MaxSizeBytes: ToolResultLimit(page).Bytes}
 }
 
 // copilotInfiniteSessions is when Copilot compacts a session's context
@@ -210,6 +232,7 @@ func (c *copilotImageAdapter) Compile(in Input) (Result, error) {
 		MCPOAuthTokenStorage:   "in-memory",
 		EnvValueMode:           "direct",
 		InfiniteSessions:       copilotInfiniteSessions{Enabled: true, BackgroundCompactionThreshold: 0.90, BufferExhaustionThreshold: 0.95},
+		LargeOutput:            copilotLargeOutputFor(in.Model),
 	}, "", "  ")
 	if err != nil {
 		return Result{}, err
