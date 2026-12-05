@@ -2527,6 +2527,19 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/winddown_test.go",
+          "tests": [
+            "TestAStoppedRunAnswersTheRunnersLastAskInWordsOnly",
+            "TestACallMadeInReplyToTheLastAskIsNeverRun",
+            "TestARunNotAskedAgainEndsAsItWould",
+            "TestAOneShotRunRefusesASessionsCommand"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -8267,6 +8280,29 @@
           "dependencyHints": [
             "docker interface (real or fake)"
           ]
+        },
+        {
+          "path": "pkg/runner/engine/winddown_test.go",
+          "tests": [
+            "TestARunOutOfTimeIsToldOnceAndAskedForItsAnswer",
+            "TestARunThatFinishesAfterTheNoticeSucceeds",
+            "TestALastAskWithNoAnswerEndsAtTheLimit",
+            "TestARunWithNoTimeLimitIsToldNothing",
+            "TestARunThatWindsDownIsToldItsLimits",
+            "TestTheLimitsAreSaidInOneSentence",
+            "TestTheLastAskComesBeforeTheLimitWithItsOwnAllowance",
+            "TestARunToldToFinishIsNotAskedAboutItsOpenSteps",
+            "TestAHarnessStartedAgainIsNotToldTwice",
+            "TestAnAnswerToTheLastAskWithAnOpenStepIsATimeout",
+            "TestAHarnessStartedAgainAfterTheLastAskIsNotAskedAgain"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "source/file contract"
+          ]
         }
       ]
     },
@@ -12330,6 +12366,16 @@
           "dependencyHints": [
             "HTTP transport"
           ]
+        },
+        {
+          "path": "runnerimage/harness/llm/nocalls_test.go",
+          "tests": [
+            "TestARequestForWordsOnlyKeepsTheToolsAndForbidsCalls"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "runnerimage/harness/llm/parallel_test.go",

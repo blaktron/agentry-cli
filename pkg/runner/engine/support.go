@@ -190,6 +190,12 @@ type runDirs struct {
 	// spec.PHRunMode; set by StartSession before the harness files are
 	// rendered.
 	interactive bool
+	// wind is an autonomous run's wind-down (winddown.go), nil for a run
+	// with no time limit and for a session; budgets are the run's limits,
+	// for spec.PHRunLimits. Both are set before the harness files are
+	// rendered.
+	wind    *windDown
+	budgets spec.Budgets
 	// conns are the run's connections as it holds them, for the renewer
 	// (writeConnectionFiles, renewConnections), and its model sign-in's
 	// token (writeModelSignIn).
@@ -338,6 +344,7 @@ func (rd *runDirs) replacerWith(hostPath func(string) string) *strings.Replacer 
 		spec.PHRunID, filepath.Base(rd.root),
 		spec.PHSecretsAbsent, rd.absentForPrompt(),
 		spec.PHRunMode, rd.modeForPrompt(),
+		spec.PHRunLimits, rd.limitsForPrompt(),
 		spec.PHModelSignIn, hostPath(rd.modelSignIn),
 		spec.PHReviewHost, rd.review.reviewHost(),
 	}

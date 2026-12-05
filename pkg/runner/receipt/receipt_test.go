@@ -542,6 +542,10 @@ web.searchResults
 web.searches
 web.unreviewed
 web.withheld
+windDown
+windDown.askedAt
+windDown.available
+windDown.noticeAt
 `
 
 // The keys an empty block leaves out.
@@ -608,6 +612,8 @@ web.model
 web.questionSet
 web.search
 web.unreviewed
+windDown.askedAt
+windDown.noticeAt
 `
 
 // The keys of an envelope that carries no optional block.

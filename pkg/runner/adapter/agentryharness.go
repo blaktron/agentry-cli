@@ -528,6 +528,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 		return []Event{{Kind: EventTurnEnding, Raw: raw}}
 	case proto.TypeTurnEnd:
 		switch ev.Reason {
+		case proto.EndInterrupted:
+			return []Event{{Kind: EventTurnStopped, Raw: raw}}
 		case proto.EndAnswerCut:
 			return []Event{{Kind: EventAnswerCut, Raw: raw}}
 		case proto.EndMaxSteps:
@@ -615,8 +617,20 @@ func (a *agentryHarnessAdapter) EndingAnswer(message string) []byte {
 	return agentryHarnessCommand(proto.Command{Type: proto.CmdContinue, Text: message})
 }
 
+// SteerCommand frames a message the harness adds while its turn goes on.
+func (a *agentryHarnessAdapter) SteerCommand(message string) []byte {
+	return agentryHarnessCommand(proto.Command{Type: proto.CmdSteer, Text: message})
+}
+
+// LastAskCommands frame the stop of the turn under way and the run's last
+// ask, answered in words only.
+func (a *agentryHarnessAdapter) LastAskCommands(message string) []byte {
+	return append(agentryHarnessCommand(proto.Command{Type: proto.CmdInterrupt}),
+		agentryHarnessCommand(proto.Command{Type: proto.CmdPrompt, Text: message, NoCalls: true})...)
+}
+
 func agentryHarnessCommand(c proto.Command) []byte {
-	line, _ := json.Marshal(c) // a struct of strings always encodes
+	line, _ := json.Marshal(c) // a struct of strings and a bool always encodes
 	return append(line, '\n')
 }
 

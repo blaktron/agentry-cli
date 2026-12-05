@@ -11,7 +11,7 @@
   "policySha256": "fixedpolicysha",
   "instruction": {
     "sourcePath": "AGENT.md",
-    "sha256": "965d9d5ac030df6b05d1315aa05046c3503e1c35c86e95b3ef4f68f90d884854",
+    "sha256": "67a177ea88ff4922d24da8c261453ed632033d060dbc4c3620a76b3a57efbc58",
     "bodySha256": "ea04f9c2aced19c2b7daccfaf1beb2b5fd5e4301a18ecd1a922bf738ffd87b9a"
   },
   "capabilities": {
@@ -202,6 +202,6 @@
     "gateway/registry.yaml": "e5062e24456af9287a9376e986c8b29c6bf9f3802904ce0aa9852244b6ebc11d",
     "gateway/tools.yaml": "ebb8548e7da63f022678fbd7eaec43572b521127b1e35b17530910ff4a352eaa",
     "gateway/toolspec.json": "9acd2489e22f11b81bb8bb9ae4f624c7250331c99d079a8e6d955121a9515352",
-    "harness/agent.yaml": "0bd4f8e4ffc162c44f53b05f2ef28a5d669dca31cd651d815d7a9c04432a4eb9"
+    "harness/agent.yaml": "346f6096774fc26c671d9605f0ca0f2b896508ef4d86b7307774a88e100b2832"
   }
 }

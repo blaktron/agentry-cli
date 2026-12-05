@@ -38,19 +38,21 @@ type gatedHarness struct {
 
 // gatedIO is one start's stdin and stdout.
 type gatedIO struct {
+	// ctx ends when the engine stops the container.
+	ctx context.Context
 	h   *gatedHarness
 	in  *bufio.Reader
 	out io.Writer
 	seq int64
 }
 
-func (g *gatedHarness) handler(_ context.Context, _ dockerx.RunSpec, stdin io.Reader, stdout, _ io.Writer) (int, error) {
+func (g *gatedHarness) handler(ctx context.Context, _ dockerx.RunSpec, stdin io.Reader, stdout, _ io.Writer) (int, error) {
 	g.mu.Lock()
 	g.starts++
 	g.mu.Unlock()
 	// The tools server's first line: it could write the run's receipts.
 	appendLines(filepath.Join(g.receipts, CallsLedgerFile), []string{startLine})
-	return g.script(&gatedIO{h: g, in: bufio.NewReader(stdin), out: stdout}), nil
+	return g.script(&gatedIO{ctx: ctx, h: g, in: bufio.NewReader(stdin), out: stdout}), nil
 }
 
 func (g *gatedHarness) snapshot() (int, []proto.Command) {

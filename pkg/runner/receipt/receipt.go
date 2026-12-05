@@ -164,6 +164,21 @@ type Envelope struct {
 	// on its stored conversation. At most two per run, all reasons together.
 	// Absent when there were none.
 	Restarts []Restart `json:"restarts,omitempty"`
+	// WindDown is how an autonomous run with a time limit was told its
+	// time was running out: whether its harness could be told while it
+	// worked, when it was told a fifth of the time was left, and when its
+	// turn was stopped and it was asked for its answer with no tool call.
+	// A run whose harness cannot be told runs to its limit and is stopped
+	// there. Absent for a run with no time limit and for a session.
+	WindDown *WindDown `json:"windDown,omitempty"`
+}
+
+// WindDown is a run's wind-down as its envelope records it. The times are
+// RFC 3339, absent for what did not happen.
+type WindDown struct {
+	Available bool   `json:"available"`
+	NoticeAt  string `json:"noticeAt,omitempty"`
+	AskedAt   string `json:"askedAt,omitempty"`
 }
 
 // The reasons a harness is started again on its conversation.

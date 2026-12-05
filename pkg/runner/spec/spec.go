@@ -51,6 +51,10 @@ const (
 	// guides both modes and only the run says which one it is. Text, like
 	// PHSecretsAbsent.
 	PHRunMode = "@@RUN_MODE@@"
+	// PHRunLimits is the System Prompt's sentence on the run's limits: their
+	// figures for a run that is told its time is running out, and a
+	// sentence naming none for any other. Text, like PHSecretsAbsent.
+	PHRunLimits = "@@RUN_LIMITS@@"
 	// PHInputs is the host path of the per-run read-only inputs dir —
 	// operator-provided files, mounted :ro into the tools container, empty when
 	// the run got no --file.

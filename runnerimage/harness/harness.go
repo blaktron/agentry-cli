@@ -472,14 +472,12 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 		}
 
 		// A reply asked for in words is its text alone: a call its server
-		// let through is never run. Beside text it is answered as not run;
-		// with no text the reply is no answer, and a stub stands for it.
+		// let through is answered as not run. A reply of calls alone is
+		// then no answer, and a stub stands for it.
 		if words && len(calls) > 0 {
-			if strings.TrimSpace(answer.String()) != "" {
-				for i, c := range calls {
-					if err := h.result(c, i+1, llm.Part{Failed: true, Text: notRunWords}); err != nil {
-						return h.endFailed(proto.ClassHarness, err)
-					}
+			for i, c := range calls {
+				if err := h.result(c, i+1, llm.Part{Failed: true, Text: notRunWords}); err != nil {
+					return h.endFailed(proto.ClassHarness, err)
 				}
 			}
 			calls = nil

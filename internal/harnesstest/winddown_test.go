@@ -42,18 +42,23 @@ func TestAStoppedRunAnswersTheRunnersLastAskInWordsOnly(t *testing.T) {
 	s := oneShot(t, model, g, dir, "run-1", nil)
 	s.send(proto.Command{Type: proto.CmdPrompt, Text: "Read a and b."})
 	<-startedA
+	// The steer is taken after the results of the calls under way, or,
+	// when it lands after them, ahead of the next prompt: either way it
+	// reaches the model before the last ask is answered.
 	s.send(proto.Command{Type: proto.CmdSteer, Text: windNotice})
 	close(releaseA)
-	if ev, _ := s.until(proto.TypeSteered); ev.Count != 1 {
-		t.Errorf("steered: %+v", ev)
-	}
 	<-startedB
 	s.send(proto.Command{Type: proto.CmdInterrupt})
-	if end, _ := s.until(proto.TypeTurnEnd); end.Reason != proto.EndInterrupted {
+	end, passed := s.until(proto.TypeTurnEnd)
+	if end.Reason != proto.EndInterrupted {
 		t.Fatalf("the stopped turn's end: %+v", end)
 	}
+	steered := strings.Contains(types(passed), proto.TypeSteered)
 	s.send(proto.Command{Type: proto.CmdPrompt, Text: lastAsk, NoCalls: true})
-	end, passed := s.until(proto.TypeTurnEnd)
+	end, passed = s.until(proto.TypeTurnEnd)
+	if steered == strings.Contains(types(passed), proto.TypeSteered) {
+		t.Errorf("the steer was not taken once: during the stopped turn %v", steered)
+	}
 	if end.Reason != proto.EndAnswered || end.Text != "What I found: a holds A." {
 		t.Errorf("the last turn's end: %+v", end)
 	}
@@ -68,8 +73,8 @@ func TestAStoppedRunAnswersTheRunnersLastAskInWordsOnly(t *testing.T) {
 	if len(reqs) != 3 {
 		t.Fatalf("%d requests", len(reqs))
 	}
-	if got := lastMessage(t, reqs[1]).Text; !strings.Contains(got, windNotice) {
-		t.Errorf("the second request ends with %q, not the notice", got)
+	if got := lastMessage(t, reqs[1]).Text + lastMessage(t, reqs[2]).Text; strings.Count(got, windNotice) != 1 {
+		t.Errorf("the notice did not reach the model once: %q", got)
 	}
 	for i, r := range reqs {
 		if words := strings.Contains(string(r.Body), `"tool_choice":{"type":"none"}`); words != (i == 2) {
@@ -88,7 +93,8 @@ func TestAStoppedRunAnswersTheRunnersLastAskInWordsOnly(t *testing.T) {
 			notes = append(notes, e.Note)
 		}
 	}
-	if strings.Join(notes, ",") != ","+convo.NoteSteer+","+convo.NoteStopped+","+convo.NoteFinal {
+	if got := strings.Join(notes, ","); got != ","+convo.NoteSteer+","+convo.NoteStopped+","+convo.NoteFinal &&
+		got != ","+convo.NoteStopped+","+convo.NoteSteer+","+convo.NoteFinal {
 		t.Errorf("the record's messages are noted %q", notes)
 	}
 }

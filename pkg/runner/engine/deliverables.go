@@ -391,6 +391,17 @@ func finishDeliverables(ctx context.Context, d dockerx.Client, env *receipt.Enve
 	}
 }
 
+// listDeliverables lists a failed run's deliverables in its envelope, after
+// teardown as finishDeliverables does, and copies them nowhere.
+func listDeliverables(env *receipt.Envelope, rd *runDirs, p Params) {
+	if env.Deliverables = deliverablesRecord(rd, env.PDFs, ""); env.Deliverables == nil {
+		return
+	}
+	if err := env.Write(p.OutDir); err != nil {
+		_, _ = fmt.Fprintf(p.Stderr, "warning: %v\n", err)
+	}
+}
+
 // plainResultText is a run's final result as the plain text a deliverable.md may
 // hold: the string a text result is, and "" for a structured result.
 func plainResultText(result json.RawMessage) string {

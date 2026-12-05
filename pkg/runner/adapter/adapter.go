@@ -224,6 +224,9 @@ const (
 	// the harness asks, before the turn ends, whether the runner has more
 	// for it (a Gated adapter). The harness waits for the answer.
 	EventTurnEnding EventKind = "turn_ending"
+	// EventTurnStopped says the runner stopped the turn under way (a
+	// WindsDown adapter): what the model had written of it is no answer.
+	EventTurnStopped EventKind = "turn_stopped"
 	// EventOther is an unrecognized-but-valid harness event.
 	EventOther EventKind = "other"
 )
@@ -445,6 +448,19 @@ type Gated interface {
 	// EndingAnswer frames the answer to EventTurnEnding: message is what
 	// the model is told to go on with, and "" lets the turn end.
 	EndingAnswer(message string) []byte
+}
+
+// WindsDown is a Gated adapter whose harness takes a message while a turn
+// is under way, and can be stopped and asked once more for an answer in
+// words only. The engine uses it when a run's time is running out.
+type WindsDown interface {
+	Gated
+	// SteerCommand frames message as one the harness adds to the
+	// conversation while its turn goes on.
+	SteerCommand(message string) []byte
+	// LastAskCommands frame the stop of the turn under way and message as
+	// the run's last ask, which the model answers with no tool call.
+	LastAskCommands(message string) []byte
 }
 
 // Continuing is a SessionDriver that can continue a conversation an earlier
