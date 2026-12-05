@@ -665,12 +665,16 @@ func TestNoStreamIsOpenedWhenTheServerSaysNothingOfChanges(t *testing.T) {
 }
 
 func TestAServerWithNoStreamOfItsOwnIsNotAskedAgainAndAFailingOneIs(t *testing.T) {
-	was := listenWait
-	listenWait = 5 * time.Millisecond
-	t.Cleanup(func() { listenWait = was })
-
+	// openSoon opens a client that waits at most 5ms between attempts.
+	openSoon := func(s *server) {
+		c := s.client()
+		c.longestWait = 5 * time.Millisecond
+		if err := c.Initialize(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s := newServer(t)
-	open(t, s)
+	openSoon(s)
 	time.Sleep(150 * time.Millisecond)
 	if n := len(s.getsMade()); n != 1 {
 		t.Errorf("a server that answered 405 was asked %d times", n)
@@ -680,7 +684,7 @@ func TestAServerWithNoStreamOfItsOwnIsNotAskedAgainAndAFailingOneIs(t *testing.T
 	s.notices = func(w http.ResponseWriter, _ *http.Request, _ string) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}
-	open(t, s)
+	openSoon(s)
 	if !eventually(t, func() bool { return len(s.getsMade()) >= 3 }) {
 		t.Errorf("a server that failed was asked %d times", len(s.getsMade()))
 	}

@@ -39,7 +39,7 @@ const (
 
 // listenWait is the longest the client waits before it opens again the
 // stream on which the server tells it its tool list changed.
-var listenWait = 30 * time.Second
+const listenWait = 30 * time.Second
 
 // Client is a connection to one MCP server.
 type Client struct {
@@ -64,6 +64,8 @@ type Client struct {
 	changed atomic.Bool
 	// listening is set once the stream of the server's notices is open.
 	listening atomic.Bool
+	// longestWait, when set, replaces listenWait.
+	longestWait time.Duration
 }
 
 // Tool is a tool the server offers.
@@ -201,7 +203,11 @@ func (c *Client) ToolsChanged() bool { return c.changed.Swap(false) }
 // that ends, or a server that cannot be reached, is opened again after a
 // wait that grows to listenWait. It returns when ctx ends.
 func (c *Client) listen(ctx context.Context) {
-	wait := min(time.Second, listenWait)
+	longest := listenWait
+	if c.longestWait > 0 {
+		longest = c.longestWait
+	}
+	wait := min(time.Second, longest)
 	for {
 		res, err := c.get(ctx, "")
 		var e *Error
@@ -210,9 +216,9 @@ func (c *Client) listen(ctx context.Context) {
 			end := c.readStream(res.Body, -1)
 			_ = res.Body.Close()
 			if end.retry > 0 {
-				wait = min(end.retry, listenWait)
+				wait = min(end.retry, longest)
 			} else {
-				wait = min(time.Second, listenWait)
+				wait = min(time.Second, longest)
 			}
 		case errors.As(err, &e) && e.Status == http.StatusMethodNotAllowed:
 			return
@@ -223,7 +229,7 @@ func (c *Client) listen(ctx context.Context) {
 		case <-time.After(wait):
 		}
 		if err != nil {
-			wait = min(wait*2, listenWait)
+			wait = min(wait*2, longest)
 		}
 	}
 }
