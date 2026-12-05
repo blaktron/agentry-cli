@@ -38,6 +38,7 @@ var jsonCommands = map[string]string{
 	"run":                       "the result envelope; the plan with --plan; the plan in words with --dry-run",
 	"runs":                      "{dir, runs[]}",
 	"runs show":                 "what the run did: {run, requests[], tools[], repeats[], reasoning, conversation, summaries[], notices[], ending, unavailable[]}",
+	"runs export":               "where the export was written: {path, format, schemaVersion, steps, notInRecord[]}",
 	"runhost add":               "{runhost, preflight[], runKeyRefused[], status, doctor}",
 	"runhost list":              "{runhosts[]}",
 	"runhost status":            "the runhost's state",

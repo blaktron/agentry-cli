@@ -186,6 +186,15 @@ func TestEveryJSONCommandEmitsOneObject(t *testing.T) {
 			}
 			return stdout
 		}},
+		"runs export": {run: func(t *testing.T) string {
+			work := t.TempDir()
+			dir := recordedRun(t, repoPath(t, "internal/runreport/testdata/agentry-harness"), work, "notes-report-4f2c9a1e")
+			stdout, _, err := runCLI(t, nil, "--json", "runs", "export", dir, "--out", filepath.Join(work, "trajectory.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return stdout
+		}},
 		"destinations list":         {run: local("destinations", "list")},
 		"connections list":          {run: local("connections", "list")},
 		"connections remove":        {run: local("connections", "remove", "--all")},

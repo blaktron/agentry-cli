@@ -1588,6 +1588,23 @@
           ]
         },
         {
+          "path": "cmd/agentry/cmd_runs_export_test.go",
+          "tests": [
+            "TestRunsExportWritesAFinishedRunAsATrajectory",
+            "TestRunsExportRefusesWhatItCannotDo",
+            "TestRunsExportWritesNothingThroughALink",
+            "TestRunsExportOpensNoNetworkConnection"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "source/file contract",
+            "explicit skip"
+          ]
+        },
+        {
           "path": "cmd/agentry/cmd_runs_test.go",
           "tests": [
             "TestRunsListsTheRunsNewestFirst",
@@ -2725,6 +2742,22 @@
       "behavior": "Reads what a finished run did from its output folder: the model requests, the tools, the repeats, the conversation's size, the summaries and the notices, as text, as JSON and as a transcript",
       "disposition": "retain",
       "files": [
+        {
+          "path": "internal/runreport/atif_test.go",
+          "tests": [
+            "TestARecordedRunOfTheAgentryHarnessIsExportedWhole",
+            "TestARecordedRunOfAnotherHarnessIsExportedAsFarAsItsEventsGo",
+            "TestASessionIsExportedFromItsTurns",
+            "TestCallsThatShareAnIdAreToldApart",
+            "TestAReplyAskedForAgainIsExportedOnce"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
         {
           "path": "internal/runreport/report_test.go",
           "tests": [

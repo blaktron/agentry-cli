@@ -76,6 +76,8 @@ type Report struct {
 	// blind says the events do not say how each call went, and full that
 	// they are the Agentry harness's.
 	blind, full bool
+	// traj builds the run's trajectory, when it is asked for.
+	traj *trajectoryBuilder
 }
 
 // Run identifies the run.
@@ -312,7 +314,11 @@ func unfinished(folder string) bool {
 }
 
 // Load reads the report of the run in folder dir.
-func Load(dir string) (*Report, error) {
+func Load(dir string) (*Report, error) { return load(dir, false) }
+
+// load reads the report of the run in folder dir, and its trajectory with
+// it when trajectory is set.
+func load(dir string, trajectory bool) (*Report, error) {
 	run, err := pastruns.Read(dir)
 	if err != nil {
 		return nil, err
@@ -326,6 +332,9 @@ func Load(dir string) (*Report, error) {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(dir, resultFile), err)
 	}
 	r.Run = Run{Run: run, Harness: r.env.Harness.Adapter, Model: r.env.Harness.Model, Mode: r.env.Harness.Mode}
+	if trajectory {
+		r.traj = newTrajectoryBuilder()
+	}
 
 	var meta struct {
 		Adapter string `json:"adapter"`
