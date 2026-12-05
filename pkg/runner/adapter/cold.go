@@ -28,7 +28,8 @@ var coldAfter = map[coldKey]time.Duration{
 	{CodexImageAdapterName, ""}:   coldAfterLong,
 	{CopilotImageAdapterName, ""}: coldAfterLong,
 	// The runner's own harness marks its cache points for 5 minutes on
-	// Anthropic's API, and leaves every other server's cache to the server.
+	// Anthropic's API; agentryHarnessColdAfter reads the model for the
+	// rest.
 	{AgentryHarnessAdapterName, policy.ProviderAnthropic}: 5 * time.Minute,
 	{AgentryHarnessAdapterName, ""}:                       coldAfterLong,
 }

@@ -30,6 +30,9 @@ type Responses struct {
 	Key func() string
 	// HTTP sends the requests. It must not set a response timeout.
 	HTTP *http.Client
+	// Effort, when set, is the reasoning effort every request asks for.
+	// Empty leaves it to the model.
+	Effort string
 }
 
 type (
@@ -66,16 +69,20 @@ type (
 		Strict      bool            `json:"strict"`
 	}
 	rRequest struct {
-		Model           string   `json:"model"`
-		Instructions    string   `json:"instructions,omitempty"`
-		Input           []any    `json:"input"`
-		Tools           []rTool  `json:"tools,omitempty"`
-		Choice          string   `json:"tool_choice,omitempty"`
-		Parallel        bool     `json:"parallel_tool_calls,omitempty"`
-		Stream          bool     `json:"stream"`
-		Store           bool     `json:"store"`
-		Include         []string `json:"include"`
-		MaxOutputTokens int      `json:"max_output_tokens,omitempty"`
+		Model           string      `json:"model"`
+		Instructions    string      `json:"instructions,omitempty"`
+		Input           []any       `json:"input"`
+		Tools           []rTool     `json:"tools,omitempty"`
+		Choice          string      `json:"tool_choice,omitempty"`
+		Parallel        bool        `json:"parallel_tool_calls,omitempty"`
+		Stream          bool        `json:"stream"`
+		Store           bool        `json:"store"`
+		Include         []string    `json:"include"`
+		MaxOutputTokens int         `json:"max_output_tokens,omitempty"`
+		Reasoning       *rReasoning `json:"reasoning,omitempty"`
+	}
+	rReasoning struct {
+		Effort string `json:"effort"`
 	}
 )
 
@@ -105,6 +112,9 @@ func (c *Responses) body(req Request) ([]byte, error) {
 		Model: c.Model, Instructions: req.System, Stream: true, Store: false,
 		Include: []string{"reasoning.encrypted_content"}, MaxOutputTokens: req.MaxTokens,
 		Input: []any{},
+	}
+	if c.Effort != "" {
+		out.Reasoning = &rReasoning{Effort: c.Effort}
 	}
 	if c.breakpoints() && req.System != "" {
 		// The system prompt opens the input as a developer message whose

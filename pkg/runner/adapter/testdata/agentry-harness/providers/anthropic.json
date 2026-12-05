@@ -2,9 +2,18 @@
   "version": 2,
   "model": {
     "api": "anthropic",
-    "name": "fixture-model",
+    "name": "claude-sonnet-5-5",
     "keyEnv": "AGENTRY_MODEL_KEY",
-    "maxOutputTokens": 32000
+    "maxOutputTokens": 128000,
+    "contextWindow": 1000000,
+    "effort": "high",
+    "showReasoning": true,
+    "prices": {
+      "input": 2,
+      "cacheRead": 0.1,
+      "cacheWrite": 2.5,
+      "output": 10
+    }
   },
   "system": "You are an agent.",
   "gateway": {

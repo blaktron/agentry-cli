@@ -250,6 +250,19 @@ type Model struct {
 	// system prompt's end, and the conversation's latest block by the
 	// router's automatic caching. Chat Completions only.
 	CacheControl bool `json:"cacheControl,omitempty"`
+	// Effort asks the model to reason before it answers, at this level in
+	// its API's own word: the Messages API's adaptive thinking at an
+	// output_config effort, the Responses API's reasoning effort, Gemini's
+	// thinking level. Empty asks for nothing. Not Chat Completions.
+	Effort string `json:"effort,omitempty"`
+	// EffortAsked is the level the run's policy named, when the model is
+	// sent another or none; the harness says so at the start of the run.
+	EffortAsked string `json:"effortAsked,omitempty"`
+	// ShowReasoning asks for the model's reasoning in words, where the
+	// server returns none unless asked: a summary on the Messages API, the
+	// thoughts on Gemini. It is recorded with the reply. Neither Chat
+	// Completions nor Responses.
+	ShowReasoning bool `json:"showReasoning,omitempty"`
 	// Prices is what the model's provider charges, when the runner knows.
 	// With it the harness reports what the conversation has cost.
 	Prices *Prices `json:"prices,omitempty"`
@@ -305,12 +318,17 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	switch c.Model.API {
 	case APIAnthropic, APIResponses, APIGemini:
 		switch {
+		case c.Model.ShowReasoning && c.Model.API == APIResponses:
+			return Config{}, fmt.Errorf("harness configuration: model.showReasoning is for model.api %q and %q", APIAnthropic, APIGemini)
 		case c.Model.KeyEnv == "":
 			return Config{}, fmt.Errorf("harness configuration: model.keyEnv is empty")
 		case c.Model.Sampling != nil || len(c.Model.ExtraBody) > 0 || c.Model.ReplayReasoning || c.Model.ReasoningField != "" || c.Model.CacheControl:
 			return Config{}, fmt.Errorf("harness configuration: model.sampling, model.extraBody, model.replayReasoning, model.reasoningField and model.cacheControl are for model.api %q", APIChat)
 		}
 	case APIChat:
+		if c.Model.Effort != "" || c.Model.ShowReasoning {
+			return Config{}, fmt.Errorf("harness configuration: model.effort and model.showReasoning are not for model.api %q", APIChat)
+		}
 		if c.Model.BaseURL == "" {
 			return Config{}, fmt.Errorf("harness configuration: model.baseUrl is empty, and model.api %q has no address of its own", APIChat)
 		}
@@ -462,6 +480,10 @@ const (
 	// things stood (a prompt while a turn is under way, an answer to nothing
 	// asked). Reason is the command's type. The session goes on.
 	WarnCommandRefused = "command_refused"
+	// WarnEffort: the model is not sent the effort the run's policy named,
+	// because it takes no such level. Reason is the policy's level; Text
+	// says what the model is sent instead, if anything.
+	WarnEffort = "effort"
 	// WarnFirstByteSlow: a request of the conversation waited far longer for
 	// the first byte of its reply than the requests before it, though it
 	// began with every message the request before it held, so the server

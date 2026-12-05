@@ -2287,6 +2287,21 @@
           "dependencyHints": []
         },
         {
+          "path": "internal/harnesstest/effort_test.go",
+          "tests": [
+            "TestEveryRequestAsksForTheEffortTheConfigurationNames",
+            "TestARequestWithNoEffortNamedAsksForNone",
+            "TestReasoningSettingsAnAPIDoesNotTakeAreRefused",
+            "TestAnEffortNotSentAsNamedIsReportedAtTheStart",
+            "TestReasoningIsLeftOutAfterASummaryOnEveryAPI",
+            "TestReasoningIsLeftOutAfterOldResultsAreClearedOnEveryAPI"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/harness_test.go",
           "tests": [
             "TestOneRunEndToEnd",
@@ -5127,6 +5142,19 @@
             "TestDockerAgentCompileRefusesASubscriptionToken",
             "TestDockerAgentCompileDropsThinkingBoundToAnEarlierPrompt",
             "TestAnEndpointThatTakesNoKeyIsGivenNoneToResolve"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/adapter/effort_test.go",
+          "tests": [
+            "TestEachHostedModelTakesTheEffortLevelsItsAPIDocuments",
+            "TestAHostedModelIsAskedForTheHighestLevelItTakesUpToThePolicys",
+            "TestAgentryHarnessSendsThePolicysEffortAndItsCacheLifetime",
+            "TestAnEffortTheModelWasNotSentReachesTheEngineInTheHarnesssWords"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -10714,6 +10742,20 @@
           ]
         },
         {
+          "path": "pkg/runner/policy/effort_test.go",
+          "tests": [
+            "TestTheModelBlockTakesEachEffortLevelAndNoOther",
+            "TestTheEffortIsKeptThroughASaveAndRead",
+            "TestASavedModelCarriesItsOwnEffort",
+            "TestAChangeToTheModelBlocksEffortMovesTheDefaultSavedModel",
+            "TestAHarnessBlocksSavedModelTakesTheModelBlocksEffort"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/policy/ensure_race_test.go",
           "tests": [
             "TestEnsureDefaultConcurrentFirstRuns"
@@ -12400,6 +12442,21 @@
             "TestChatReadsAReply",
             "TestChatReadsWhatServersDoDifferently",
             "TestChatFailures"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
+          "path": "runnerimage/harness/llm/effort_test.go",
+          "tests": [
+            "TestAnthropicAsksForAdaptiveThinkingAtTheEffortItIsGiven",
+            "TestAnthropicNamesTheAPIVersionItIsWrittenAgainst",
+            "TestResponsesAsksForTheEffortItIsGiven",
+            "TestGeminiAsksForTheThinkingLevelAndTheThoughtsItIsGiven"
           ],
           "fuzz": [],
           "benchmarks": [],

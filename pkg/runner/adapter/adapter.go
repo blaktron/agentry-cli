@@ -213,6 +213,10 @@ const (
 	// conversation again. Nothing in the turn changes for it. Text is the
 	// harness's words.
 	EventFirstByteSlow EventKind = "first_byte_slow"
+	// EventEffortNotSent says the model is not sent the reasoning effort
+	// the run's policy named, because it takes no such level. Text says
+	// what it is sent instead.
+	EventEffortNotSent EventKind = "effort_not_sent"
 	// EventSteered says the harness put the messages it was handed during
 	// a turn into the conversation, at this point of the turn.
 	EventSteered EventKind = "steered"

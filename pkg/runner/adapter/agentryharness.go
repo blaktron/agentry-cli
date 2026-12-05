@@ -138,6 +138,24 @@ const persistentCheckpointText = " Then, under the heading to save, what the per
 	"that will still matter later and is not saved in your memory yet, if you keep one: facts about them and the people around them, " +
 	"plans, dates, amounts, preferences, decisions with their reasons, and what you promised to do. Write none if there is nothing."
 
+// agentryHarnessColdAfter is how long after a model response the runner's
+// own harness takes its prompt cache on model as expired: five minutes for
+// a Claude model behind a router that passes Anthropic's cache marks
+// through, as on Anthropic's own API; thirty on OpenAI's own API for a
+// model that takes explicit breakpoints, OpenAI's default lifetime for
+// those; otherwise the adapter's row for provider.
+func agentryHarnessColdAfter(m proto.Model, provider string) time.Duration {
+	switch {
+	case m.CacheControl:
+		return 5 * time.Minute
+	case m.API == proto.APIResponses:
+		if v := gptVersion.FindStringSubmatch(m.Name); v != nil && version(v[1], v[2]) >= 506 {
+			return 30 * time.Minute
+		}
+	}
+	return ColdAfter(AgentryHarnessAdapterName, provider)
+}
+
 // agentryHarnessLongRun fills the parts of the configuration that carry a
 // long run: the result policy, the scrub, the answer to a repeated call,
 // the recovery from a cut-off reply, the clearing of old results, the
@@ -156,7 +174,7 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 	cfg.LengthRecoveries = agentryHarnessLengthRecoveries
 	cfg.CallTimeoutSeconds = agentryHarnessCallTimeout
 	cfg.ColdClear = &proto.ColdClear{
-		AfterSeconds: int(ColdAfter(AgentryHarnessAdapterName, in.Model.Provider).Seconds()),
+		AfterSeconds: int(agentryHarnessColdAfter(cfg.Model, in.Model.Provider).Seconds()),
 		KeepTurns:    coldKeepTurns,
 		KeepBrowser:  coldKeepBrowser,
 		BrowserTools: in.BrowserTools,
@@ -239,7 +257,9 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 			if model.ContextWindow <= 0 {
 				model.ContextWindow = int(facts.ContextWindow)
 			}
-			if model.MaxOutputTokens <= 0 && api == proto.APIAnthropic {
+			// A router's own limit may be lower, and one that holds
+			// credit against the limit asked for would hold the most.
+			if model.MaxOutputTokens <= 0 && api != proto.APIChat {
 				model.MaxOutputTokens = int(facts.MaxOutput)
 			}
 			if facts.Priced {
@@ -255,6 +275,7 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 	} else {
 		agentryHarnessModelSettings(&model, in.Model, in.Endpoint)
 	}
+	hostedEffort(&model, in.Model.Effort)
 	cfg := proto.Config{
 		Version:    proto.Version,
 		Model:      model,
@@ -528,6 +549,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventStopReason, Text: ev.Text, Raw: raw}}
 		case proto.WarnFirstByteSlow:
 			return []Event{{Kind: EventFirstByteSlow, Text: ev.Text, Raw: raw}}
+		case proto.WarnEffort:
+			return []Event{{Kind: EventEffortNotSent, Text: ev.Text, Raw: raw}}
 		}
 	case proto.TypeSteered:
 		return []Event{{Kind: EventSteered, Raw: raw}}
