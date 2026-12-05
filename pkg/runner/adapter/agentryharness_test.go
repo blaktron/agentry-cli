@@ -631,6 +631,12 @@ func TestAgentryHarnessFramesTheRunnersCommands(t *testing.T) {
 	if c := read(g.EndingAnswer("Your checklist has open steps:\n- one (pending)")); c.Type != proto.CmdContinue || c.Text != "Your checklist has open steps:\n- one (pending)" {
 		t.Errorf("an answer to go on: %+v", c)
 	}
+	if c := read(g.EndingAnswer("Go on.")); c.NoCalls {
+		t.Errorf("an answer to go on forbids calls: %+v", c)
+	}
+	if c := read(g.WordsAnswer("Correct the output.")); c.Type != proto.CmdContinue || c.Text != "Correct the output." || !c.NoCalls {
+		t.Errorf("an answer to go on in words only: %+v", c)
+	}
 	if c := read(g.EndingAnswer("")); c.Type != proto.CmdAccept || c.Text != "" {
 		t.Errorf("an answer to end: %+v", c)
 	}

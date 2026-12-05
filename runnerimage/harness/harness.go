@@ -64,6 +64,14 @@ const (
 // errCallTimeout is the cause a tool call's wait ends with at its limit.
 var errCallTimeout = errors.New("the call reached its time limit")
 
+// Ending is the runner's answer to a turn about to end: Text to go on
+// with, or "" to end it; with NoCalls the model answers Text in words only,
+// and the turn ends on that answer.
+type Ending struct {
+	Text    string
+	NoCalls bool
+}
+
 // ErrStopped is the cause a turn's context is cancelled with to stop the
 // turn: the turn then ends as interrupted, with every open call given a
 // result, where any other cancellation ends it as a failure.
@@ -92,7 +100,7 @@ type Harness struct {
 	// It is called before the turn_ending event is written, and what it
 	// returns waits for the runner's answer: a message to go on with, or ""
 	// to end the turn.
-	Gate func() func(ctx context.Context) (string, error)
+	Gate func() func(ctx context.Context) (Ending, error)
 	// Permit, when set, is asked before a call is offered to the gateway.
 	// It is called before the permission event is written, and what it
 	// returns waits for the runner's answer: whether the call may run.
@@ -560,7 +568,7 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 			if err != nil {
 				return h.endFailed(proto.ClassHarness, err)
 			}
-			if more == "" {
+			if more.Text == "" {
 				// One that arrived while the runner was asked.
 				if n, err := h.steered(); err != nil {
 					return h.endFailed(proto.ClassHarness, err)
@@ -571,9 +579,11 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 			}
 			// The message is the runner's, and is said to be: the model
 			// must not take it for the person's.
-			if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Text: runtimeNote + more, Note: convo.NoteContinue}); err != nil {
+			if err := h.log.Append(convo.Entry{Kind: convo.KindUser, Text: runtimeNote + more.Text, Note: convo.NoteContinue}); err != nil {
 				return h.endFailed(proto.ClassHarness, err)
 			}
+			// Asked for words only, the model's next answer ends the turn.
+			words = words || more.NoCalls
 			continue
 		}
 		results, err := h.runCalls(ctx, calls)
@@ -696,9 +706,9 @@ func (h *Harness) nearWindow() bool {
 
 // ending asks the runner whether the turn ends on the model's answer. With
 // no one to ask it does.
-func (h *Harness) ending(ctx context.Context) (string, error) {
+func (h *Harness) ending(ctx context.Context) (Ending, error) {
 	if h.Gate == nil {
-		return "", nil
+		return Ending{}, nil
 	}
 	// The wait is set up before the event is written, so an answer that
 	// comes at once finds it.

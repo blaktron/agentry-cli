@@ -222,21 +222,21 @@ func (r *router) ending(c commandOrError) {
 
 // gate is the harness's Gate: the turn waits for the runner's accept or
 // continue. A stdin that has ended is an accept.
-func (r *router) gate() func(context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) {
+func (r *router) gate() func(context.Context) (Ending, error) {
+	return func(ctx context.Context) (Ending, error) {
 		select {
 		case <-ctx.Done():
-			return "", ctx.Err()
+			return Ending{}, ctx.Err()
 		case l, ok := <-r.endings:
 			switch {
 			case !ok:
-				return "", nil
+				return Ending{}, nil
 			case l.err != nil:
-				return "", l.err
+				return Ending{}, l.err
 			case l.cmd.Type == proto.CmdContinue && strings.TrimSpace(l.cmd.Text) != "":
-				return l.cmd.Text, nil
+				return Ending{Text: l.cmd.Text, NoCalls: l.cmd.NoCalls}, nil
 			}
-			return "", nil
+			return Ending{}, nil
 		}
 	}
 }

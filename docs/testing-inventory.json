@@ -2540,6 +2540,16 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "internal/harnesstest/wordsonly_test.go",
+          "tests": [
+            "TestAContinueInWordsOnlyEndsTheTurnOnTheNextAnswer"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -7713,6 +7723,27 @@
             "HTTP transport",
             "source/file contract",
             "real-time wait"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/asks_test.go",
+          "tests": [
+            "TestOnlyTheRunnersOwnHarnessCountsEachReasonApart",
+            "TestEachReasonIsCountedApartWithinAStatedTotal",
+            "TestAnAsksNumberIsOfItsOwnKind",
+            "TestBothEmptyAnswerAsksLeaveTheFinishChecks",
+            "TestBothLoopAsksLeaveTheFinishChecks",
+            "TestAnAnswerThatDoesNotMatchTheSchemaIsSentBackOnce",
+            "TestAnAnswerThatMatchesIsNotSentBack",
+            "TestASchemaRepairsMessageIsBounded",
+            "TestAnEmptyReplyAfterAFinishCheckIsAskedAboutTwiceAtMost"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "source/file contract"
           ]
         },
         {

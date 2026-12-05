@@ -161,11 +161,11 @@ func Serve(ctx context.Context, args []string, stdin io.Reader, stdout, stderr i
 					stop(ErrStopped)
 				}
 			case proto.CmdAccept, proto.CmdContinue:
-				text := ""
+				var e Ending
 				if cmd.Type == proto.CmdContinue {
-					text = cmd.Text
+					e = Ending{Text: cmd.Text, NoCalls: cmd.NoCalls}
 				}
-				if !s.answerEnding(text) {
+				if !s.answerEnding(e) {
 					s.refuse(cmd, "no turn is waiting to end")
 				}
 			case proto.CmdPermit, proto.CmdDeny:
@@ -190,7 +190,7 @@ type server struct {
 	mu sync.Mutex
 	// ending receives the answer to the turn_ending event last written, nil
 	// when none is waited for.
-	ending chan string
+	ending chan Ending
 	// permissions receive the answers to the permission events waiting
 	// for one, under the id of the call each is for, oldest first: a reply
 	// may use one id for more than one call.
@@ -207,29 +207,29 @@ func (s *server) refuse(cmd proto.Command, why string) {
 
 // askEnding is the harness's Gate: the turn waits for the runner's accept
 // or continue.
-func (s *server) askEnding() func(context.Context) (string, error) {
-	ch := make(chan string, 1)
+func (s *server) askEnding() func(context.Context) (Ending, error) {
+	ch := make(chan Ending, 1)
 	s.mu.Lock()
 	s.ending = ch
 	s.mu.Unlock()
-	return func(ctx context.Context) (string, error) {
+	return func(ctx context.Context) (Ending, error) {
 		select {
-		case text := <-ch:
-			return text, nil
+		case e := <-ch:
+			return e, nil
 		case <-ctx.Done():
 			s.mu.Lock()
 			if s.ending == ch {
 				s.ending = nil
 			}
 			s.mu.Unlock()
-			return "", ctx.Err()
+			return Ending{}, ctx.Err()
 		}
 	}
 }
 
 // answerEnding hands the waiting turn the runner's answer. It reports
 // whether a turn was waiting.
-func (s *server) answerEnding(text string) bool {
+func (s *server) answerEnding(e Ending) bool {
 	s.mu.Lock()
 	ch := s.ending
 	s.ending = nil
@@ -237,7 +237,7 @@ func (s *server) answerEnding(text string) bool {
 	if ch == nil {
 		return false
 	}
-	ch <- text
+	ch <- e
 	return true
 }
 
