@@ -522,6 +522,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		review:       in.Review,
 		budget:       budget,
 		together:     adapter.CallsTogether(adapterName),
+		own:          adapterName == adapter.AgentryHarnessAdapterName,
 		persistent:   mode == manifest.ModePersistent,
 	}, body)
 

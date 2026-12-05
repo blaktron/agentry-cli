@@ -6060,12 +6060,16 @@
           "path": "pkg/runner/compile/systemprompt_size_test.go",
           "tests": [
             "TestEachGoldenPlansSystemPromptStaysUnderItsCeiling",
-            "TestTheKnowledgeStepsFollowOneBlankLine"
+            "TestTheKnowledgeStepsFollowOneBlankLine",
+            "TestOnlyTheRunnersOwnHarnessHasTheFinishingPassage",
+            "TestTheDenserWordingKeepsItsFacts"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
-          "dependencyHints": []
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "pkg/runner/compile/systemprompt_test.go",
