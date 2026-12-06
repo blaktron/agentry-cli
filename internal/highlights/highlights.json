@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.7.68",
+      "highlights": [
+        "On a model server of your own, the Agentry harness summarises at 70% of the model's window, not at 160,000 tokens.",
+        "A saved model can set its own summary size with agentry models add or edit --compact-at, and 0 clears it.",
+        "agentry models list shows that size, and an edit to a model with a smaller window clears a size past it and says so."
+      ]
+    },
+    {
       "version": "0.7.67",
       "highlights": [
         "A run's tool results can now take up to a fifth of the model's context window before they are cut.",
