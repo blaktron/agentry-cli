@@ -50,7 +50,7 @@ AGENTRY=$(cd "$(dirname "$AGENTRY")" && pwd)/$(basename "$AGENTRY")
 # digest like the runtime images: an anonymous pull from Docker Hub is rate
 # limited on a shared address, and then every step fails before it tests the
 # engine.
-IMG=${ENGINE_PROBE_IMAGE:-ghcr.io/blaktron/agentry-alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a}
+IMG=${ENGINE_PROBE_IMAGE:-ghcr.io/blaktron/agentry-alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc}
 
 if [ "${AGENTRY_ENGINE:-}" = podman ]; then
   C=${AGENTRY_PODMAN:-podman}

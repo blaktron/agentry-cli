@@ -42,8 +42,8 @@
 # repointing it means building this context yourself with
 # --build-arg RUNTIME_IMAGE=… and naming the result in the policy's
 # images.runner. Nothing in policy.yaml changes it.
-ARG GO_IMAGE=ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:eb61c3873c97416fff0116553fff65d67a3549f72e11d9758849a689cdd8b523
-ARG RUNTIME_IMAGE=ghcr.io/blaktron/agentry-alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a
+ARG GO_IMAGE=ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG RUNTIME_IMAGE=ghcr.io/blaktron/agentry-alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # export_pdf's renderer: agentry-dockerimages' files-only image of Typst
 # built from pinned source without its package downloader, the Noto fonts
 # for every script, the report designs' fourteen open-licence families and
@@ -51,13 +51,13 @@ ARG RUNTIME_IMAGE=ghcr.io/blaktron/agentry-alpine:3.24@sha256:be2656061b536c1883
 # (scripts/verify-typst-image.sh holds the pin to that signature). Like
 # RUNTIME_IMAGE it has no policy field: repointing it means building this
 # context yourself.
-ARG TYPST_IMAGE=ghcr.io/blaktron/agentry-typst:2026.11.04.4@sha256:87accffe3133df6e9ee1e53597c7e45548fd1ca3f3766d433f28e87593e04c37
+ARG TYPST_IMAGE=ghcr.io/blaktron/agentry-typst:2026.12.06.5@sha256:38f85de76751d3d69e774d3cded6921ba7778d824c3d0ba6386ef980669f0a2a
 # grep and glob's search engine: agentry-dockerimages' files-only image of
-# ripgrep 15.2.0 built from pinned source with its default features (no
+# ripgrep 16.0.0 built from pinned source with its default features (no
 # PCRE2), static, signed by its ripgrep workflow on main
 # (scripts/verify-ripgrep-image.sh holds the pin to that signature). Like
 # TYPST_IMAGE it has no policy field.
-ARG RIPGREP_IMAGE=ghcr.io/blaktron/agentry-ripgrep:2026.10.30.3@sha256:afa712469aa8f18c42c3f2729d731be2f3c53a3c7f0fa9c70242c106c26c812e
+ARG RIPGREP_IMAGE=ghcr.io/blaktron/agentry-ripgrep:2026.12.06.4@sha256:1bd1ddf20c022996446fd154dbd1b0b1276cd62b37866467474e4bde962ff802
 FROM ${TYPST_IMAGE} AS typst
 FROM ${RIPGREP_IMAGE} AS ripgrep
 
