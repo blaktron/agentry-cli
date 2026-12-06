@@ -253,3 +253,5 @@ agentry/assistant@1.23.0 sha256:4a07e3b130e980c56efaa5c7ba0c4cd1c525bfdab73facd8
 agentry/main@1.3.0 sha256:5aa6d7c8d735adfc980ce87f0a837e0fa8cf58e25639be176050a8e790bfb7a3
 # 1.23.1, over 1.23.0: the archive encoder moved to klauspost/compress v1.20.5; the tree is unchanged.
 agentry/assistant@1.23.1 sha256:ac5af2da9c01327c727d3b9b23e4f7fd81ef0660944a3db6832e93c061959942
+# 1.22.3, over 1.22.2: the runtime facts and the servers page say npm servers run on Node 26.14.0.
+agentry/drafter@1.22.3 sha256:dc8dc5318299c39094ddd8a5a70f52f5b64784b4e1b0ab5429ded111ca7865d6

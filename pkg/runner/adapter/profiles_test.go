@@ -144,8 +144,11 @@ func TestProfileUnknownFamilyRendersNothingNew(t *testing.T) {
 			t.Errorf("renders %s", k)
 		}
 	}
-	if want := map[string]any{"context_size": 131072, "stream_idle_timeout": "30m"}; !reflect.DeepEqual(opts(t, m), want) {
+	if want := map[string]any{"stream_idle_timeout": "30m"}; !reflect.DeepEqual(opts(t, m), want) {
 		t.Errorf("provider_opts %v, want %v", opts(t, m), want)
+	}
+	if m["context_window"] != 131072 {
+		t.Errorf("context_window = %v, want 131072", m["context_window"])
 	}
 }
 

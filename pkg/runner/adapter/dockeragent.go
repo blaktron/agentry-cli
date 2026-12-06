@@ -99,23 +99,26 @@ type modelYAML struct {
 	Model    string `yaml:"model"`
 	// BaseURL points OpenAI-compatible providers at custom endpoints.
 	BaseURL string `yaml:"base_url,omitempty"`
+	// ContextWindow is the model's window in tokens when the policy names
+	// one. docker-agent reads it for its context accounting, its compaction
+	// threshold and its answer cap, and never sends it to the server; it is
+	// the only window setting it accepts for a provider other than its own
+	// model runner (provider_opts.context_size is refused for any other).
+	ContextWindow int64 `yaml:"context_window,omitempty"`
 	// modelSampling is the model's sampling and answer cap (modelSettings).
 	modelSampling `yaml:",inline"`
 	// ProviderOpts is set for the Claude models whose thinking blocks are
-	// bound to the conversation (thinkingBinding), for a model whose context
-	// window the policy names, and for an endpoint of the person's own
-	// (providerOpts).
+	// bound to the conversation (thinkingBinding) and for an endpoint of the
+	// person's own (providerOpts).
 	ProviderOpts *providerOptsYAML `yaml:"provider_opts,omitempty"`
 }
 
 // providerOptsYAML is the part of docker-agent's provider_opts the runner
-// writes: the anthropic client's thinking binding; context_size, the model's
-// window in tokens, which every client reads; and stream_idle_timeout, how
-// long the harness waits on a silent model stream before it gives up.
+// writes: the anthropic client's thinking binding, and stream_idle_timeout,
+// how long the harness waits on a silent model stream before it gives up.
 type providerOptsYAML struct {
 	ThinkingPrefixMismatch string `yaml:"thinking_prefix_mismatch,omitempty"`
 	ThinkingDisplay        string `yaml:"thinking_display,omitempty"`
-	ContextSize            int64  `yaml:"context_size,omitempty"`
 	StreamIdleTimeout      string `yaml:"stream_idle_timeout,omitempty"`
 	// The sampling keys docker-agent reads from provider_opts, whether
 	// earlier turns' reasoning is sent back, and the free body fields merged
@@ -156,26 +159,20 @@ type chatTemplateKwargsYAML struct {
 const ownEndpointStreamIdle = "30m"
 
 // providerOpts is the rendered model's provider_opts: thinkingBinding's,
-// with the policy's context window when it names one. docker-agent sizes a
-// model from context_size first, its catalogue second; a model it cannot
-// size (an endpoint of the operator's own) is never compacted at the
-// threshold, and the compaction it tries once the endpoint refuses the
-// conversation as too long fails for the same want of a window.
+// with an endpoint of the person's own's stream limit and sampling. The
+// model's window is the model's context_window, not an option here.
 func providerOpts(provider string, m policy.Model) *providerOptsYAML {
 	opts := thinkingBinding(provider, m.Name)
-	if m.ContextWindow <= 0 && !m.OwnEndpoint() {
+	if !m.OwnEndpoint() {
 		return opts
 	}
 	if opts == nil {
 		opts = &providerOptsYAML{}
 	}
-	opts.ContextSize = m.ContextWindow
-	if m.OwnEndpoint() {
-		opts.StreamIdleTimeout = ownEndpointStreamIdle
-		_, set := modelSettings(m)
-		opts.TopK, opts.MinP, opts.RepetitionPenalty = set.TopK, set.MinP, set.RepetitionPenalty
-		opts.ReplayReasoning, opts.ExtraBody = set.ReplayReasoning, set.ExtraBody
-	}
+	opts.StreamIdleTimeout = ownEndpointStreamIdle
+	_, set := modelSettings(m)
+	opts.TopK, opts.MinP, opts.RepetitionPenalty = set.TopK, set.MinP, set.RepetitionPenalty
+	opts.ReplayReasoning, opts.ExtraBody = set.ReplayReasoning, set.ExtraBody
 	return opts
 }
 
@@ -646,6 +643,7 @@ func (d *dockerAgent) Compile(in Input) (Result, error) {
 				Provider:      provider,
 				Model:         in.Model.Name,
 				BaseURL:       in.Model.BaseURL,
+				ContextWindow: max(in.Model.ContextWindow, 0),
 				modelSampling: samplingOf(in.Model),
 				ProviderOpts:  providerOpts(provider, in.Model),
 			},
