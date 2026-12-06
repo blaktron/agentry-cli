@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.7.69",
+      "highlights": [
+        "Runs use the newest builds of the harness and of every image they start: files, browser, coder, Codex and more.",
+        "Runs that need Node use Node 26.14.0, and the runner image is built on Alpine 3.25."
+      ]
+    },
+    {
       "version": "0.7.68",
       "highlights": [
         "On a model server of your own, the Agentry harness summarises at 70% of the model's window, not at 160,000 tokens.",
