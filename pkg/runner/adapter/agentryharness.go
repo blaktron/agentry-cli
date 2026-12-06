@@ -88,12 +88,6 @@ const (
 	// too: a local model that stops reasoning on a long run has lost its
 	// thread, and goes on to repeat itself before a repeat is seen.
 	agentryHarnessOwnUnreasoned = 8
-	// agentryHarnessOwnCompactAt is the size, in tokens, at which a
-	// conversation on a server of the person's own is summarised when the
-	// share of the window comes later: a model served locally loses its
-	// reasoning in a conversation of some hundred thousand tokens long
-	// before a window of a million is near.
-	agentryHarnessOwnCompactAt = 160_000
 	// agentryHarnessLengthRecoveries is how many replies cut off at the
 	// output limit one turn goes on from.
 	agentryHarnessLengthRecoveries = 2
@@ -189,9 +183,11 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 		BrowserTools: in.BrowserTools,
 		MinBytes:     coldMinBytes,
 	}
-	threshold, compactAt, idle := hostedCompaction, 0, agentryHarnessIdleHosted
+	// The conversation is summarised at the threshold share of the window,
+	// or at the model's own compactAt when that is set and comes first.
+	threshold, idle := hostedCompaction, agentryHarnessIdleHosted
 	if in.Model.OwnEndpoint() {
-		threshold, compactAt, idle = ownEndpointCompaction, agentryHarnessOwnCompactAt, agentryHarnessIdleOwn
+		threshold, idle = ownEndpointCompaction, agentryHarnessIdleOwn
 		cfg.Loop.Quiet = agentryHarnessOwnQuiet
 		if Reasons(in.Model) {
 			cfg.Loop.Unreasoned = agentryHarnessOwnUnreasoned
@@ -201,7 +197,7 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 	if in.Persistent {
 		notes, checkpoint = spec.AgentChecklistForHarness, agentryHarnessCheckpointText+persistentCheckpointText
 	}
-	cfg.Compaction = &proto.Compaction{Threshold: threshold, MaxTokens: compactAt, Checkpoint: checkpoint, Notes: notes}
+	cfg.Compaction = &proto.Compaction{Threshold: threshold, MaxTokens: int(in.Model.CompactAt), Checkpoint: checkpoint, Notes: notes}
 	cfg.Retry = &proto.Retry{Attempts: agentryHarnessRetries, BaseSeconds: agentryHarnessRetryBase, MaxSeconds: agentryHarnessRetryMax, IdleSeconds: idle,
 		Capacity: &proto.Schedule{Attempts: agentryHarnessOverloadRetries, BaseSeconds: agentryHarnessOverloadRetryBase, MaxSeconds: agentryHarnessOverloadRetryMax}}
 	// The calls of a reply that only read are sent together. Which of the

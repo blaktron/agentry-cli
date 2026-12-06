@@ -753,6 +753,30 @@ func TestAgentryHarnessLongRunSettings(t *testing.T) {
 	if cfg.Compaction.Threshold != 0.7 || cfg.Retry.IdleSeconds != 1800 || cfg.ColdClear.AfterSeconds != 3600 {
 		t.Errorf("compaction %+v, retry %+v, clear %+v", cfg.Compaction, cfg.Retry, cfg.ColdClear)
 	}
+	// A server of the person's own with a window of a million tokens is
+	// summarised at its share of the window, with no size of its own.
+	large := agentryHarnessInput()
+	large.Model = policy.Model{Provider: "custom", Name: "qwen4", BaseURL: "http://agentry-host.internal:1234/v1", ContextWindow: 1 << 20}
+	if cfg := config(large); cfg.Compaction.Threshold != 0.7 || cfg.Compaction.MaxTokens != 0 {
+		t.Errorf("a large window on a server of one's own: compaction %+v", cfg.Compaction)
+	}
+	// A hosted model with none is summarised at its share alone.
+	hosted := agentryHarnessInput()
+	hosted.Model = policy.Model{Provider: "anthropic", Name: "claude-sonnet-5-5"}
+	if cfg := config(hosted); cfg.Compaction.Threshold != 0.8 || cfg.Compaction.MaxTokens != 0 {
+		t.Errorf("a hosted model with no compactAt: compaction %+v", cfg.Compaction)
+	}
+	// The model's own compactAt is the size of its own, on any provider.
+	for _, m := range []policy.Model{
+		{Provider: "custom", Name: "qwen4", BaseURL: "http://agentry-host.internal:1234/v1", ContextWindow: 1 << 20, CompactAt: 300_000},
+		{Provider: "anthropic", Name: "claude-sonnet-5-5", CompactAt: 300_000},
+	} {
+		in := agentryHarnessInput()
+		in.Model = m
+		if cfg := config(in); cfg.Compaction.MaxTokens != 300_000 {
+			t.Errorf("%s with compactAt: compaction %+v", m.Provider, cfg.Compaction)
+		}
+	}
 	// The plan's own tools: the ones whose results are the host's own
 	// output, and the browser's.
 	plan := agentryHarnessInput()

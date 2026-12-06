@@ -152,6 +152,7 @@ type savedModelOut struct {
 	Provider      string `json:"provider"`
 	Model         string `json:"model"`
 	ContextWindow int64  `json:"contextWindow,omitempty"`
+	CompactAt     int64  `json:"compactAt,omitempty"`
 	Default       bool   `json:"default,omitempty"`
 	// Resolved is the id a Claude alias resolved to at the check.
 	Resolved string `json:"resolved,omitempty"`
@@ -162,7 +163,7 @@ type savedModelOut struct {
 }
 
 func modelOut(sm policy.SavedModel, def string) savedModelOut {
-	return savedModelOut{ID: sm.ID, Name: sm.Name, Provider: sm.Provider, Model: sm.Model, ContextWindow: sm.ContextWindow, Default: sm.ID == def}
+	return savedModelOut{ID: sm.ID, Name: sm.Name, Provider: sm.Provider, Model: sm.Model, ContextWindow: sm.ContextWindow, CompactAt: sm.CompactAt, Default: sm.ID == def}
 }
 
 // sayModel prints one saved model's line.
@@ -177,6 +178,9 @@ func sayModel(w io.Writer, sm policy.SavedModel, def, resolved string) {
 	}
 	if sm.ContextWindow > 0 {
 		extra += fmt.Sprintf(" · context %d", sm.ContextWindow)
+	}
+	if sm.CompactAt > 0 {
+		extra += fmt.Sprintf(" · summarised at %d", sm.CompactAt)
 	}
 	_, _ = fmt.Fprintf(w, "%s %s · %s · %s%s\n", mark, sm.Name, sm.Provider, sm.Model, extra)
 }
@@ -239,8 +243,21 @@ func newModelsListCmd() *cobra.Command {
 // modelFlags are add's and edit's.
 type modelFlags struct {
 	provider, model, name, policyPath string
-	window                            int64
+	window, compactAt                 int64
 	makeDefault, yes                  bool
+}
+
+// applyCompactAt sets sm's compactAt from --compact-at when it was given,
+// 0 clearing it.
+func applyCompactAt(cmd *cobra.Command, f modelFlags, sm *policy.SavedModel) error {
+	if !cmd.Flags().Changed("compact-at") {
+		return nil
+	}
+	if err := policy.CheckCompactAt(f.compactAt, sm.ContextWindow); err != nil {
+		return engine.Classify(engine.ExitUsage, fmt.Errorf("--compact-at: %w (0 clears it)", err))
+	}
+	sm.CompactAt = f.compactAt
+	return nil
 }
 
 func newModelsAddCmd() *cobra.Command {
@@ -268,6 +285,9 @@ func newModelsAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := applyCompactAt(cmd, f, &sm); err != nil {
+				return err
+			}
 			saved, err := pol.AddModel(sm)
 			if err != nil {
 				return engine.Classify(engine.ExitUsage, err)
@@ -290,6 +310,7 @@ func modelFlagSet(cmd *cobra.Command, f *modelFlags, add bool) {
 	fl.StringVar(&f.provider, "provider", "", "the provider's id (agentry providers list)")
 	fl.StringVar(&f.model, "model", "", "the model id the provider is asked for (a Claude subscription also takes an alias, such as sonnet)")
 	fl.Int64Var(&f.window, "context-window", 0, "the model's context window in tokens, for an endpoint of your own (default: what the endpoint reports)")
+	fl.Int64Var(&f.compactAt, "compact-at", 0, "summarise the conversation at this many tokens when that comes before the harness's share of the window, on the Agentry harness (0 clears it)")
 	fl.BoolVar(&f.yes, "yes", false, "check a Claude subscription's model without asking first (the check sends it one short message)")
 	fl.StringVar(&f.policyPath, "policy", "", "operator policy file (default ~/.agentry/runner/policy.yaml)")
 	if add {
@@ -320,7 +341,7 @@ func saveModels(cmd *cobra.Command, pol *policy.Policy, path string, sm policy.S
 func newModelsEditCmd() *cobra.Command {
 	var f modelFlags
 	cmd := &cobra.Command{
-		Use:   "edit <name> [--name <new name>] [--provider <id>] [--model <model id>] [--context-window <tokens>]",
+		Use:   "edit <name> [--name <new name>] [--provider <id>] [--model <model id>] [--context-window <tokens>] [--compact-at <tokens>]",
 		Short: "Change a saved model; a new provider or model id is checked first",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -350,11 +371,20 @@ func newModelsEditCmd() *cobra.Command {
 					return err
 				}
 				resolved = res.Resolved
+				// A summary size past the new model's window no longer
+				// means anything for it: it is cleared, and the person told.
+				if !cmd.Flags().Changed("compact-at") && policy.CheckCompactAt(sm.CompactAt, sm.ContextWindow) != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "summary size of %d tokens cleared: it is past %s's context window of %d (--compact-at sets another)\n", sm.CompactAt, sm.Model, sm.ContextWindow)
+					sm.CompactAt = 0
+				}
 			} else if f.window != 0 {
 				if err := policy.CheckContextWindow(f.window); err != nil {
 					return engine.Classify(engine.ExitUsage, fmt.Errorf("--context-window: %w", err))
 				}
 				sm.ContextWindow = f.window
+			}
+			if err := applyCompactAt(cmd, f, &sm); err != nil {
+				return err
 			}
 			saved, err := pol.EditModel(old.ID, sm)
 			if err != nil {

@@ -170,6 +170,48 @@ func TestTheSaveCheckRefusesAnUnknownIDAndAnUnreachableEndpoint(t *testing.T) {
 	}
 }
 
+// A saved model's summary size is set, shown, carried to the model a run
+// reads, refused past the window, and cleared with 0.
+func TestASavedModelsSummarySize(t *testing.T) {
+	_, path := modelsFixture(t)
+	srv := modelEndpoint(t, 262144, "qwen4")
+	cli(t, "providers", "add", "custom", "--name", "Lab", "--base-url", srv.URL+"/v1")
+	cli(t, "models", "add", "Qwen", "--provider", "custom-lab", "--model", "qwen4", "--compact-at", "120000", "--default")
+	if list := cli(t, "models", "list"); !strings.Contains(list, "summarised at 120000") {
+		t.Fatalf("models list:\n%s", list)
+	}
+	_, pol := readPolicy(t, path)
+	if sm, _ := pol.FindModel("Qwen"); sm.CompactAt != 120000 || pol.Model.CompactAt != 120000 {
+		t.Fatalf("saved %+v, run's model %+v", sm, pol.Model)
+	}
+	before, _ := os.ReadFile(path)
+	_, _, err := runCLI(t, strings.NewReader(""), "models", "edit", "Qwen", "--compact-at", "300000")
+	wantClassified(t, err, engine.ExitUsage)
+	if !strings.Contains(err.Error(), "past the context window") {
+		t.Fatalf("refusal: %v", err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("a refused edit changed the policy")
+	}
+	cli(t, "models", "edit", "Qwen", "--compact-at", "0")
+	text, pol := readPolicy(t, path)
+	if pol.Model.CompactAt != 0 || strings.Contains(text, "compactAt") {
+		t.Fatalf("not cleared, or the key still written: %+v\n%s", pol.Model, text)
+	}
+	// A move to a model whose window is smaller than the summary size
+	// clears the size and says so, and the edit is saved.
+	small := modelEndpoint(t, 32768, "qwen3")
+	cli(t, "providers", "add", "custom", "--name", "Small", "--base-url", small.URL+"/v1")
+	cli(t, "models", "edit", "Qwen", "--compact-at", "120000")
+	_, errOut, err := runCLI(t, strings.NewReader(""), "models", "edit", "Qwen", "--provider", "custom-small", "--model", "qwen3")
+	if err != nil || !strings.Contains(errOut, "summary size of 120000 tokens cleared") {
+		t.Fatalf("edit to a smaller window: %v\n%s", err, errOut)
+	}
+	if sm, _ := func() (policy.SavedModel, bool) { _, p := readPolicy(t, path); return p.FindModel("Qwen") }(); sm.Model != "qwen3" || sm.CompactAt != 0 || sm.ContextWindow != 32768 {
+		t.Fatalf("after the move: %+v", sm)
+	}
+}
+
 func TestTheEleventhSavedModelIsRefused(t *testing.T) {
 	_, _ = modelsFixture(t)
 	srv := modelEndpoint(t, 8192, "qwen3")
