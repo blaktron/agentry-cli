@@ -184,7 +184,7 @@ func agentryHarnessLongRun(cfg *proto.Config, in Input) {
 		MinBytes:     coldMinBytes,
 	}
 	// The conversation is summarised at the threshold share of the window,
-	// or at the model's own compactAt where the person set a smaller size.
+	// or at the model's own compactAt when that is set and comes first.
 	threshold, idle := hostedCompaction, agentryHarnessIdleHosted
 	if in.Model.OwnEndpoint() {
 		threshold, idle = ownEndpointCompaction, agentryHarnessIdleOwn

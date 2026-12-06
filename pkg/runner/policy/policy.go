@@ -861,8 +861,8 @@ type Model struct {
 	// server's own.
 	Sampling *Sampling `yaml:"sampling,omitempty"`
 	// CompactAt is the size of the conversation, in tokens, at which the
-	// runner's own harness summarises it when that comes before its share of
-	// the window, on any provider: for a person who wants a long conversation
+	// Agentry harness summarises it when that comes before its share of the
+	// window, on any provider: for a person who wants a long conversation
 	// summarised sooner, for cost or speed. 0 = the share of the window alone.
 	CompactAt int64 `yaml:"compactAt,omitempty"`
 	// MaxOutputTokens replaces the cap on one answer for a model on an
@@ -943,8 +943,9 @@ const (
 	MaxContextWindow = 1 << 30
 )
 
-// MinCompactAt is the smallest compactAt: below it a summary, which may
-// itself be up to this long, would be asked for again and again.
+// MinCompactAt is the smallest compactAt: the most output the Agentry
+// harness asks a summary for, so a summary always fits under the size it
+// was asked at and is not asked for again at once.
 const MinCompactAt = 16_384
 
 // CheckCompactAt refuses a summary size outside MinCompactAt and the

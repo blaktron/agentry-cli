@@ -97,7 +97,7 @@ type SavedModel struct {
 	// ContextWindow is as the model block's, for an endpoint of the
 	// person's own.
 	ContextWindow int64 `yaml:"contextWindow,omitempty"`
-	// CompactAt is as the model block's: the size at which the runner's own
+	// CompactAt is as the model block's: the size at which the Agentry
 	// harness summarises the conversation, when before its share of the
 	// window.
 	CompactAt int64 `yaml:"compactAt,omitempty"`

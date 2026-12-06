@@ -194,8 +194,21 @@ func TestASavedModelsSummarySize(t *testing.T) {
 		t.Fatal("a refused edit changed the policy")
 	}
 	cli(t, "models", "edit", "Qwen", "--compact-at", "0")
-	if _, pol = readPolicy(t, path); pol.Model.CompactAt != 0 {
-		t.Fatalf("not cleared: %+v", pol.Model)
+	text, pol := readPolicy(t, path)
+	if pol.Model.CompactAt != 0 || strings.Contains(text, "compactAt") {
+		t.Fatalf("not cleared, or the key still written: %+v\n%s", pol.Model, text)
+	}
+	// A move to a model whose window is smaller than the summary size
+	// clears the size and says so, and the edit is saved.
+	small := modelEndpoint(t, 32768, "qwen3")
+	cli(t, "providers", "add", "custom", "--name", "Small", "--base-url", small.URL+"/v1")
+	cli(t, "models", "edit", "Qwen", "--compact-at", "120000")
+	_, errOut, err := runCLI(t, strings.NewReader(""), "models", "edit", "Qwen", "--provider", "custom-small", "--model", "qwen3")
+	if err != nil || !strings.Contains(errOut, "summary size of 120000 tokens cleared") {
+		t.Fatalf("edit to a smaller window: %v\n%s", err, errOut)
+	}
+	if sm, _ := func() (policy.SavedModel, bool) { _, p := readPolicy(t, path); return p.FindModel("Qwen") }(); sm.Model != "qwen3" || sm.CompactAt != 0 || sm.ContextWindow != 32768 {
+		t.Fatalf("after the move: %+v", sm)
 	}
 }
 

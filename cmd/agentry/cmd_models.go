@@ -254,7 +254,7 @@ func applyCompactAt(cmd *cobra.Command, f modelFlags, sm *policy.SavedModel) err
 		return nil
 	}
 	if err := policy.CheckCompactAt(f.compactAt, sm.ContextWindow); err != nil {
-		return engine.Classify(engine.ExitUsage, fmt.Errorf("--compact-at: %w", err))
+		return engine.Classify(engine.ExitUsage, fmt.Errorf("--compact-at: %w (0 clears it)", err))
 	}
 	sm.CompactAt = f.compactAt
 	return nil
@@ -371,6 +371,12 @@ func newModelsEditCmd() *cobra.Command {
 					return err
 				}
 				resolved = res.Resolved
+				// A summary size past the new model's window no longer
+				// means anything for it: it is cleared, and the person told.
+				if !cmd.Flags().Changed("compact-at") && policy.CheckCompactAt(sm.CompactAt, sm.ContextWindow) != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "summary size of %d tokens cleared: it is past %s's context window of %d (--compact-at sets another)\n", sm.CompactAt, sm.Model, sm.ContextWindow)
+					sm.CompactAt = 0
+				}
 			} else if f.window != 0 {
 				if err := policy.CheckContextWindow(f.window); err != nil {
 					return engine.Classify(engine.ExitUsage, fmt.Errorf("--context-window: %w", err))
