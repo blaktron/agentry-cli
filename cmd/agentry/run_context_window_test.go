@@ -189,7 +189,7 @@ func TestRunProbesTheWindowForThisRunOnly(t *testing.T) {
 		}
 		return nil
 	})
-	if !strings.Contains(string(agentYAML), "context_size: 65536") {
+	if !strings.Contains(string(agentYAML), "context_window: 65536") {
 		t.Errorf("the harness config lacks the window:\n%s", agentYAML)
 	}
 	after, _ := os.ReadFile(policyPath)

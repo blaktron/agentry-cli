@@ -2198,7 +2198,7 @@ func hostSecretValues(vars []spec.EnvVar) []string {
 // tokensUnreportedLine is the receipt's line for a session whose harness
 // reported no usage at all. docker-agent 1.150.0 sends its ACP usage_update
 // only for a model whose context window it knows (its models.dev catalogue,
-// or a provider's context_size), so a session on any other model, an
+// or a model's context_window), so a session on any other model, an
 // operator's own endpoint among them, reports no tokens.
 const tokensUnreportedLine = "the harness reported no token usage on its session stream, so usage.totalTokens is 0 because nothing was reported, not because the session used none"
 

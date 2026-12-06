@@ -354,11 +354,11 @@ func TestDockerAgentCompileTellsTheHarnessTheContextWindow(t *testing.T) {
 		want  map[string]any
 	}{
 		{"custom", policy.Model{Provider: "custom", Name: "local-model", APIKeyEnv: "CUSTOM_API_KEY", BaseURL: "http://127.0.0.1:1234/v1", ContextWindow: 262144, ProxyAllow: []string{"127.0.0.1:1234"}},
-			map[string]any{"context_size": 262144, "stream_idle_timeout": "30m"}},
+			map[string]any{"stream_idle_timeout": "30m"}},
 		{"named provider", policy.Model{Provider: "vultr", Name: "qwen3.8-flash-next", APIKeyEnv: "VULTR_API_KEY", ContextWindow: 131072, ProxyAllow: []string{"api.vultrinference.com:443"}},
-			map[string]any{"context_size": 131072}},
+			nil},
 		{"beside the thinking binding", policy.Model{Provider: "anthropic", Name: "claude-sonnet-5-5", APIKeyEnv: "MODEL_KEY", ContextWindow: 200000, ProxyAllow: []string{"x:443"}},
-			map[string]any{"thinking_prefix_mismatch": "drop_block", "thinking_display": "omitted", "context_size": 200000}},
+			map[string]any{"thinking_prefix_mismatch": "drop_block", "thinking_display": "omitted"}},
 		{"unset", policy.Model{Provider: "custom", Name: "m", APIKeyEnv: "CUSTOM_API_KEY", BaseURL: "http://127.0.0.1:1234/v1", ProxyAllow: []string{"127.0.0.1:1234"}},
 			map[string]any{"stream_idle_timeout": "30m"}},
 		{"openai at a base URL", policy.Model{Provider: "openai", Name: "m", APIKeyEnv: "OPENAI_API_KEY", BaseURL: "http://192.168.1.20:8000/v1", ProxyAllow: []string{"192.168.1.20:8000"}},
@@ -382,6 +382,15 @@ func TestDockerAgentCompileTellsTheHarnessTheContextWindow(t *testing.T) {
 		got, _ := doc.Models["main"]["provider_opts"].(map[string]any)
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: provider_opts %v, want %v", c.name, got, c.want)
+		}
+		// The window is the model's own key: docker-agent refuses
+		// provider_opts.context_size on any provider but its model runner.
+		window, set := doc.Models["main"]["context_window"]
+		if c.model.ContextWindow > 0 && window != int(c.model.ContextWindow) {
+			t.Errorf("%s: context_window %v, want %d", c.name, window, c.model.ContextWindow)
+		}
+		if c.model.ContextWindow <= 0 && set {
+			t.Errorf("%s: context_window %v rendered with no window in the policy", c.name, window)
 		}
 	}
 }
