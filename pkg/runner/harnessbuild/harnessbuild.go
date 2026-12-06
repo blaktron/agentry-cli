@@ -73,11 +73,11 @@ printf 'agentry-open %s\n' "$1" > /proc/1/fd/2
 const ClaudeImageAdapter = "claude-image"
 
 // ClaudeBase is the image Claude Code is installed on: agentry-dockerimages'
-// mirror of node:24-alpine, pinned by digest. Alpine is musl, so the musl
+// mirror of node:26-alpine, pinned by digest. Alpine is musl, so the musl
 // native packages are the ones installed; the base carries the libstdc++
 // and libgcc they link against, and the Node the wrapper's own install
 // script runs on.
-const ClaudeBase = "ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94"
+const ClaudeBase = "ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb"
 
 // ClaudeConfigDir is where the image keeps Claude Code's config directory:
 // made by the build and owned by the image's user, so a docker volume
