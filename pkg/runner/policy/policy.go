@@ -860,6 +860,11 @@ type Model struct {
 	// out keeps the family's value; a family with no recommendation keeps the
 	// server's own.
 	Sampling *Sampling `yaml:"sampling,omitempty"`
+	// CompactAt is the size of the conversation, in tokens, at which the
+	// runner's own harness summarises it when that comes before its share of
+	// the window, on any provider: for a person who wants a long conversation
+	// summarised sooner, for cost or speed. 0 = the share of the window alone.
+	CompactAt int64 `yaml:"compactAt,omitempty"`
 	// MaxOutputTokens replaces the cap on one answer for a model on an
 	// endpoint of the person's own: by default the lesser of the family's
 	// output length and a quarter of the window. 0 = that default.
@@ -937,6 +942,24 @@ const (
 	MinContextWindow = 1024
 	MaxContextWindow = 1 << 30
 )
+
+// MinCompactAt is the smallest compactAt: below it a summary, which may
+// itself be up to this long, would be asked for again and again.
+const MinCompactAt = 16_384
+
+// CheckCompactAt refuses a summary size outside MinCompactAt and the
+// largest window, or past window where the window is known; 0 is unset.
+func CheckCompactAt(tokens, window int64) error {
+	switch {
+	case tokens == 0:
+		return nil
+	case tokens < MinCompactAt || tokens > MaxContextWindow:
+		return fmt.Errorf("a summary size of %d tokens is outside %d to %d", tokens, MinCompactAt, MaxContextWindow)
+	case window > 0 && tokens > window:
+		return fmt.Errorf("a summary size of %d tokens is past the context window of %d", tokens, window)
+	}
+	return nil
+}
 
 // CheckContextWindow refuses a context window outside the bounds; 0 is
 // unset and passes.
@@ -1991,6 +2014,9 @@ func checkModelBlock(field string, m Model) error {
 	}
 	if err := CheckContextWindow(m.ContextWindow); err != nil {
 		return fmt.Errorf("%s.contextWindow: %w (or leave it out, for the harness's own lookup)", field, err)
+	}
+	if err := CheckCompactAt(m.CompactAt, m.ContextWindow); err != nil {
+		return fmt.Errorf("%s.compactAt: %w (or leave it out, to summarise at the harness's share of the window)", field, err)
 	}
 	if err := m.Sampling.check(); err != nil {
 		return fmt.Errorf("%s.%w", field, err)

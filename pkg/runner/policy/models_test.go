@@ -252,6 +252,8 @@ func TestSavingAModelIsRefusedByName(t *testing.T) {
 		{SavedModel{Name: "", Provider: "anthropic", Model: "x"}, "needs a name"},
 		{SavedModel{Name: "no model", Provider: "anthropic"}, "needs a model id"},
 		{SavedModel{Name: "tiny", Provider: "anthropic", Model: "x", ContextWindow: 10}, "contextWindow"},
+		{SavedModel{Name: "soon", Provider: "anthropic", Model: "x", CompactAt: 1000}, "compactAt"},
+		{SavedModel{Name: "past", Provider: "anthropic", Model: "x", ContextWindow: 32768, CompactAt: 65536}, "past the context window"},
 	} {
 		if _, err := p.AddModel(c.sm); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("AddModel(%+v) = %v, want %q", c.sm, err, c.want)

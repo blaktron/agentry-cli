@@ -587,6 +587,7 @@
           "tests": [
             "TestProvidersAndSavedModelsFromTheTerminal",
             "TestTheSaveCheckRefusesAnUnknownIDAndAnUnreachableEndpoint",
+            "TestASavedModelsSummarySize",
             "TestTheEleventhSavedModelIsRefused",
             "TestRemovingASavedModelAScheduleNamesIsRefusedUntilItMoves",
             "TestAVersion1PolicyStaysVersion1UntilASecondModelIsSaved",

@@ -57,7 +57,6 @@
   },
   "compaction": {
     "threshold": 0.7,
-    "maxTokens": 160000,
     "checkpoint": "Keep, under these headings: done, in progress, and blocked with why; the files, paths and identifiers in play; the next step.",
     "notes": "checklist.md in your scratch folder, which the checklist tool reads"
   },
