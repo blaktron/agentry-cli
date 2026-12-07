@@ -126,11 +126,9 @@ func ledger(calls []doneCall, scrub bool) string {
 		}
 		l.times++
 		l.results[sha256.Sum256([]byte(withoutNote(c.result)))] = true
-		for _, p := range readPaths(c) {
-			if p = clean(p); p != "" {
-				files = slices.DeleteFunc(files, func(f string) bool { return f == p })
-				files = append(files, p)
-			}
+		if p := clean(readPath(c)); p != "" {
+			files = slices.DeleteFunc(files, func(f string) bool { return f == p })
+			files = append(files, p)
 		}
 	}
 
@@ -198,28 +196,24 @@ func ledger(calls []doneCall, scrub bool) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// readPaths are the files a call read, when its tool reads files by their
-// paths: a tool named for reading (fs_read, scratch_read, read_input) with a
-// path, or a list of paths, among its arguments.
-func readPaths(c doneCall) []string {
+// readPath is the file a call read, when its tool reads one by its path: a
+// tool named for reading (fs_read, scratch_read, read_input) with a path
+// among its arguments.
+func readPath(c doneCall) string {
 	if !strings.HasSuffix(c.name, "_read") && !strings.HasPrefix(c.name, "read_") {
-		return nil
+		return ""
 	}
 	var args struct {
-		Path  string   `json:"path"`
-		Paths []string `json:"paths"`
+		Path string `json:"path"`
 	}
 	if json.Unmarshal([]byte(c.args), &args) != nil {
-		return nil
+		return ""
 	}
-	var out []string
-	for _, p := range append([]string{args.Path}, args.Paths...) {
-		p = strings.TrimSpace(p)
-		if p != "" && !strings.ContainsAny(p, "\r\n") && len(p) <= ledgerArgsMost {
-			out = append(out, p)
-		}
+	p := strings.TrimSpace(args.Path)
+	if p == "" || strings.ContainsAny(p, "\r\n") || len(p) > ledgerArgsMost {
+		return ""
 	}
-	return out
+	return p
 }
 
 // utfStart reports whether b begins a character in UTF-8.

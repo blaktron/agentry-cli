@@ -107,12 +107,6 @@ type callState struct {
 	// beside its text, of callImageType (image/png when empty).
 	callImage     []byte
 	callImageType string
-	// callNotInput says the answer holds more than the person's input: a
-	// list call with an item that failed (list.go).
-	callNotInput bool
-	// callRoom, when it is not zero, is the budget the call's answer must
-	// fit in place of the run's: an item's share of a list call's (list.go).
-	callRoom budget
 	// ctx is the context the call runs under, which a cancel notice for it
 	// ends (cancel.go); nil for a call answered outside the read loop.
 	ctx context.Context
@@ -661,7 +655,7 @@ func (c *server) answerCall(id json.RawMessage, d toolDef, args json.RawMessage)
 	s := c
 	text, isErr := s.callTool(d, args)
 	content := map[string]any{"type": "text", "text": text}
-	if (d.personsInput || s.callPersonsInput) && !isErr && !s.callStubbed && !s.callNotInput {
+	if (d.personsInput || s.callPersonsInput) && !isErr && !s.callStubbed {
 		content = inputResult(text)
 	}
 	items := []map[string]any{content}
@@ -682,17 +676,8 @@ func (c *server) answerCall(id json.RawMessage, d toolDef, args json.RawMessage)
 // in every result first, whichever tool read them back: a program can leave
 // one in a file another tool reads.
 func (s *server) callTool(d toolDef, args json.RawMessage) (string, bool) {
-	if l, ok := listTools[d.name]; ok {
-		if text, isErr, listed := s.callList(d, l, args); listed {
-			return text, isErr
-		}
-	}
-	return s.callOne(d, args, s.spec.Limits.budget())
-}
-
-// callOne runs one granted tool once, its answer held to b.
-func (s *server) callOne(d toolDef, args json.RawMessage, b budget) (string, bool) {
-	s.callFault, s.callStubbed, s.callNote, s.callNotInput, s.callRoom = false, false, "", false, b
+	b := s.spec.Limits.budget()
+	s.callFault, s.callStubbed, s.callNote = false, false, ""
 	text, isErr := d.call(s, args)
 	s.recordCall(d.name, !isErr)
 	text = b.fitResult(d.name, s.scrubStoredSecrets(text))

@@ -36,13 +36,6 @@
           "description": "inputs-relative slash path of the file",
           "type": "string"
         },
-        "paths": {
-          "description": "several paths at once in place of path, at most 10; each read as path is, under its own heading",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
         "view": {
           "description": "which view of the file: \"text\" (a document's decoded text, HTML as Markdown) or \"original\" (the file as uploaded, a binary one as base64); default: the view list_inputs marks for that file, which says which views each file has",
           "enum": [
@@ -52,6 +45,9 @@
           "type": "string"
         }
       },
+      "required": [
+        "path"
+      ],
       "type": "object"
     },
     "name": "read_input"
@@ -125,13 +121,6 @@
           "description": "scratch-relative slash path of the file",
           "type": "string"
         },
-        "paths": {
-          "description": "several paths at once in place of path, at most 10; each read as path is, under its own heading",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
         "view": {
           "description": "\"text\" reads a text file as text; \"original\" reads the file's bytes, a binary file as base64; default: text for a text file, original for a binary one",
           "enum": [
@@ -141,6 +130,9 @@
           "type": "string"
         }
       },
+      "required": [
+        "path"
+      ],
       "type": "object"
     },
     "name": "scratch_read"
@@ -279,13 +271,6 @@
           "description": "a regular expression (ripgrep's syntax: Rust's regex, no look-around or back-references), in which { } ( ) [ ] . * + ? | ^ $ \\ are syntax and need a backslash to match themselves; with fixedStrings, the literal text, the better way to search for JSON or code as written",
           "type": "string"
         },
-        "patterns": {
-          "description": "several patterns at once in place of pattern, at most 10; each searched as pattern is, under its own heading",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
         "type": {
           "description": "search only files of this ripgrep type (\"md\", \"py\", \"go\", \"json\", \"html\")",
           "type": "string"
@@ -300,6 +285,7 @@
         }
       },
       "required": [
+        "pattern",
         "path"
       ],
       "type": "object"
