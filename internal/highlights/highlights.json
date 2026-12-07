@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.7.70",
+      "highlights": [
+        "The read, search and fetch tools take one path, pattern or address per call again, and a smaller tool list leaves more of the model's window for the work.",
+        "A model reads several files at once by sending several calls in one reply."
+      ]
+    },
+    {
       "version": "0.7.69",
       "highlights": [
         "Runs use the newest builds of the harness and of every image they start: files, browser, coder, Codex and more.",
