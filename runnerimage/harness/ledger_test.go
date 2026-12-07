@@ -238,14 +238,13 @@ func TestOnlyAToolThatReadsAPathNamesAFileRead(t *testing.T) {
 	}{
 		{doneCall{name: "fs_read", args: `{"path":" a.txt "}`}, "a.txt"},
 		{doneCall{name: "read_input", args: `{"path":"in/b.csv"}`}, "in/b.csv"},
-		{doneCall{name: "scratch_read", args: `{"paths":["c.txt"," ","d\ne","d.txt"]}`}, "c.txt d.txt"},
 		{doneCall{name: "fs_write", args: `{"path":"a.txt"}`}, ""},
 		{doneCall{name: "fs_read", args: `{"path":""}`}, ""},
 		{doneCall{name: "fs_read", args: `{"path":"a\nb"}`}, ""},
 		{doneCall{name: "fs_read", args: `{"path":"` + strings.Repeat("x", ledgerArgsMost+1) + `"}`}, ""},
 		{doneCall{name: "fs_read", args: `not json`}, ""},
 	} {
-		if got := strings.Join(readPaths(c.call), " "); got != c.want {
+		if got := readPath(c.call); got != c.want {
 			t.Errorf("%s %s read %q, want %q", c.call.name, c.call.args, got, c.want)
 		}
 	}

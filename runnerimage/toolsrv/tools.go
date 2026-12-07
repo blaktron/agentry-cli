@@ -131,7 +131,7 @@ func (s *server) buildTools() {
 	for _, name := range granted {
 		switch name {
 		case ToolFSRead:
-			add(name, s.fsReadDescription(), withList(fsReadSchema(s.pathWord(), s.spec.ShareChecks != nil), listTools[name], "read as path is"), (*server).toolFSRead)
+			add(name, s.fsReadDescription(), fsReadSchema(s.pathWord(), s.spec.ShareChecks != nil), (*server).toolFSRead)
 		case ToolFSList:
 			add(name, "List one directory level of "+s.workspaceName()+": directories as \"name/\", files as \"name<TAB>size\". Omit path (or pass \".\") for its root. A long listing stops at the result limit and says the offset to continue from.",
 				fsListSchema(s.pathWord()), (*server).toolFSList)
@@ -143,7 +143,7 @@ func (s *server) buildTools() {
 				scratchListSchema(), (*server).toolScratchList)
 		case ToolScratchRead:
 			add(name, "Read a file from this run's scratch folder, one page at a time: a partial page ends with its byte count and the offset to continue from. A text file is read as text; a binary file (one fetch saved: an image, a PDF, an archive) as a page of base64 with its size and detected type. view says which: \"text\" or \"original\"; by default the file decides.",
-				withList(scratchReadSchema(), listTools[name], "read as path is"), (*server).toolScratchRead)
+				scratchReadSchema(), (*server).toolScratchRead)
 		case ToolScratchSearch:
 			add(name, "Search the text files in this run's scratch folder for a word or phrase, without regard to case: a file fetch saved, or one you wrote. Returns each matching line as path:line: excerpt; read the file with scratch_read for more. A binary file is not searched."+orGrep,
 				scratchSearchSchema(), (*server).toolScratchSearch)
@@ -155,13 +155,13 @@ func (s *server) buildTools() {
 		case ToolSkillRead:
 			add(name, s.skillReadDescription(), skillReadSchema(), (*server).toolSkillRead)
 		case ToolGrep:
-			add(name, s.grepDescription(), withList(grepSchema(), listTools[name], "searched as pattern is"), (*server).toolGrep)
+			add(name, s.grepDescription(), grepSchema(), (*server).toolGrep)
 		case ToolGlob:
 			add(name, s.globDescription(), globSchema(), (*server).toolGlob)
 		case ToolFetch:
 			secrets := len(s.spec.Fetch.SecretEnv) > 0
 			add(name, fetchDescription(s.spec.ScratchDir != "", secrets),
-				withList(fetchSchema(s.spec.ScratchDir != "", secrets), listTools[name], "fetched as url is"), (*server).toolFetch)
+				fetchSchema(s.spec.ScratchDir != "", secrets), (*server).toolFetch)
 		case ToolRunCommand:
 			if s.spec.Exec.Any {
 				add(name, s.runAnyDescription(), runAnySchema(), (*server).toolRunAny)
@@ -179,7 +179,7 @@ func (s *server) buildTools() {
 				listInputsSchema(), (*server).toolListInputs)
 		case ToolReadInput:
 			addInput(name, "Read one of the run's provided input files (read-only), in the view list_inputs marks as its default unless view says which: \"text\" is the text decoded from a document, PDF or image before the run (HTML as Markdown), \"original\" the file as uploaded (a binary file as a page of base64, with its size and type). One page at a time: a partial page ends with its byte count and the offset to continue from.",
-				withList(readInputSchema(), listTools[name], "read as path is"), (*server).toolReadInput)
+				readInputSchema(), (*server).toolReadInput)
 		case ToolSearchInputs:
 			addInput(name, "Search the run's input files for a word or phrase, without regard to case, each in its default view (the one list_inputs marks) unless view says which; a document, PDF or image is searched in its text unless view is \"original\". Returns each matching line as path:line: excerpt; read the file with read_input for more."+orGrep,
 				searchInputsSchema(), (*server).toolSearchInputs)
