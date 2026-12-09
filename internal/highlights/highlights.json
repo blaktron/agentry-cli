@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "version": "0.7.71",
+      "highlights": [
+        "Runs build the runner image again after an update from 0.7.66 to 0.7.69, which failed under 0.7.70.",
+        "A file an earlier release left in the runner image's sources is removed before the image is built."
+      ]
+    },
+    {
       "version": "0.7.70",
       "highlights": [
         "The read, search and fetch tools take one path, pattern or address per call again.",

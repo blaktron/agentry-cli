@@ -14872,6 +14872,7 @@
             "TestMaterializeLayout",
             "TestMaterializeStripsMainConstraint",
             "TestMaterializeIsRerunnable",
+            "TestMaterializeRemovesWhatTheReleaseNoLongerEmbeds",
             "TestEmbeddedSourcesStdlibOnly",
             "TestImageTag",
             "TestContextGoModFollowsTheModule"
