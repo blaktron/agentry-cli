@@ -142,6 +142,66 @@ func TestMaterializeIsRerunnable(t *testing.T) {
 	}
 }
 
+// TestMaterializeRemovesWhatTheReleaseNoLongerEmbeds: a context left by an
+// earlier release may hold a source file this one deleted. go build compiles
+// every file of a package, so a leftover names what the new sources no
+// longer define and the image fails to build. After Materialize the
+// context's runnerimage/ holds the embedded files and nothing else, and a
+// directory that held only leftovers is gone.
+func TestMaterializeRemovesWhatTheReleaseNoLongerEmbeds(t *testing.T) {
+	dir := t.TempDir()
+	if err := Materialize(dir); err != nil {
+		t.Fatalf("first Materialize: %v", err)
+	}
+	leftovers := []string{
+		filepath.Join(dir, "runnerimage", "toolsrv", "gone.go"),
+		filepath.Join(dir, "runnerimage", "retired", "old.go"),
+		filepath.Join(dir, "runnerimage", "retired", "deeper", "older.go"),
+	}
+	for _, p := range leftovers {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("package toolsrv\n\nvar _ = undefinedByThisRelease\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Materialize(dir); err != nil {
+		t.Fatalf("Materialize over an older context: %v", err)
+	}
+	for _, p := range leftovers {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s survived Materialize (stat err %v); the image build would compile it", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "runnerimage", "retired")); !os.IsNotExist(err) {
+		t.Errorf("a directory that held only leftovers survived Materialize (stat err %v)", err)
+	}
+	// What stays is exactly what is embedded.
+	want := map[string]bool{}
+	_ = fs.WalkDir(contextFS, ".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !strings.HasSuffix(p, "_test.go") && p != "Dockerfile" {
+			want[p] = true
+		}
+		return nil
+	})
+	got := 0
+	_ = filepath.WalkDir(filepath.Join(dir, "runnerimage"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(filepath.Join(dir, "runnerimage"), p)
+		if !want[filepath.ToSlash(rel)] {
+			t.Errorf("runnerimage/%s is in the context but not embedded", filepath.ToSlash(rel))
+		}
+		got++
+		return nil
+	})
+	if got != len(want) {
+		t.Errorf("the context holds %d files under runnerimage/, the release embeds %d", got, len(want))
+	}
+}
+
 // TestEmbeddedSourcesStdlibOnly enforces the self-containment rule at
 // the import graph: every embedded .go file (tests included — they live
 // in the same tree) may import only the standard library and the
