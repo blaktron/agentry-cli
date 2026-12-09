@@ -73,8 +73,15 @@ func validTagVersion(v string) bool {
 // (module github.com/blaktron/agentry-cli, the CLI's go line) so the context
 // compiles with no network access beyond the base images, and a
 // dir/.dockerignore excluding tests. Overwrite-safe: MkdirAll + WriteFile,
-// so re-materializing over an existing context just refreshes it.
+// so re-materializing over an existing context just refreshes it, and a
+// file under dir/runnerimage/ that this build does not embed (one an
+// earlier release carried) is removed, since go build compiles every file
+// of a package and a leftover would break the image. Files are written
+// before any is removed, and only files this build does not embed are
+// removed, so two runs of the same build materializing at once never take
+// a file from each other.
 func Materialize(dir string) error {
+	embedded := map[string]bool{}
 	err := fs.WalkDir(contextFS, ".", func(p string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return werr
@@ -92,6 +99,8 @@ func Materialize(dir string) error {
 			// sources stay under runnerimage/ so the module layout — and
 			// the `go build ./runnerimage` line — match this repo.
 			dest = filepath.Join(dir, "Dockerfile")
+		} else {
+			embedded[filepath.FromSlash(p)] = true
 		}
 		if p == "main.go" {
 			data = stripIgnoreConstraint(data)
@@ -102,6 +111,9 @@ func Materialize(dir string) error {
 		return os.WriteFile(dest, data, 0o644)
 	})
 	if err != nil {
+		return fmt.Errorf("materialize build context: %w", err)
+	}
+	if err := pruneContext(filepath.Join(dir, "runnerimage"), embedded); err != nil {
 		return fmt.Errorf("materialize build context: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(contextGoMod), 0o644); err != nil {
@@ -128,4 +140,45 @@ func stripIgnoreConstraint(src []byte) []byte {
 	s = strings.TrimPrefix(s, mainIgnoreTag)
 	s = strings.TrimPrefix(s, "\n")
 	return []byte(s)
+}
+
+// pruneContext removes every file under root whose path relative to root is
+// not in keep, then every directory that removal left empty, deepest first.
+// root itself stays.
+func pruneContext(root string, keep map[string]bool) error {
+	var dirs []string
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if rel != "." {
+				dirs = append(dirs, p)
+			}
+			return nil
+		}
+		if keep[rel] {
+			return nil
+		}
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// WalkDir visits a directory before its children, so the reverse order
+	// reaches the deepest first. A directory that still holds files is
+	// left; Remove refuses it.
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if entries, err := os.ReadDir(dirs[i]); err == nil && len(entries) == 0 {
+			_ = os.Remove(dirs[i])
+		}
+	}
+	return nil
 }
