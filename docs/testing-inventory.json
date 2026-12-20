@@ -2454,7 +2454,9 @@
             "TestThePeriodicCheckKeepsTheLedgerAndGuidesWhereTheRunIsStalled",
             "TestACheckThatFailsOrIsStillAskedWhenTheTurnEndsLeavesTheRunAlone",
             "TestWithAnOverseerTheRunsModelIsSummarisedAtItsWorkingSize",
-            "TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest"
+            "TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest",
+            "TestTheOverseerWordsTheMessageOfALoopRung",
+            "TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -4956,7 +4958,8 @@
             "TestTheOverseerIsConfiguredWithItsOwnModelAndKey",
             "TestWithNoOverseerTheConfigurationNamesNone",
             "TestAnOverseerWithASmallerWindowOrAnUnreachableProviderIsRefused",
-            "TestAnOverseerRequestIsTheRunsAndItsShareIsAnEventOfItsOwn"
+            "TestAnOverseerRequestIsTheRunsAndItsShareIsAnEventOfItsOwn",
+            "TestTheOverseersReadingAtATurnsEndIsAskedForAndHeard"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -8771,7 +8774,8 @@
           "path": "pkg/runner/engine/overseer_usage_test.go",
           "tests": [
             "TestTheEnvelopeGivesTheOverseersShareApartAndCountsItInTheRuns",
-            "TestARunWithNoOverseerHasNoOverseerShare"
+            "TestARunWithNoOverseerHasNoOverseerShare",
+            "TestAnOverseersNotYetIsOneOfTheRunsAsks"
           ],
           "fuzz": [],
           "benchmarks": [],

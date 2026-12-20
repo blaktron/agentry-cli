@@ -1338,6 +1338,9 @@ type ContainerSpec struct {
 	User string `json:"user,omitempty"`
 	// StdinTask: the engine pipes the task text into stdin.
 	StdinTask bool `json:"stdinTask,omitempty"`
+	// Overseer: the harness has an overseer, a second model that may read
+	// the run against its task when a turn would end.
+	Overseer bool `json:"overseer,omitempty"`
 	// ReadOnlyRoot runs the container with a read-only root filesystem and
 	// Tmpfs as its only writable paths besides its mounts. The adapter sets
 	// both, since where a harness writes is the image's to say.

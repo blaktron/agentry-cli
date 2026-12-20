@@ -32,6 +32,9 @@ func TestTheOverseerIsConfiguredWithItsOwnModelAndKey(t *testing.T) {
 		o.Model.KeyEnv != "AGENTRY_OVERSEER_KEY" || o.Model.ContextWindow != 262144 || o.CompactAt != 120000 {
 		t.Fatalf("overseer: %+v", o)
 	}
+	if !r.Agent.Overseer {
+		t.Error("the plan does not say the harness has an overseer")
+	}
 	// The run's own model is untouched, and so is its key.
 	if cfg.Model.Name != "claude-x" || cfg.Model.KeyEnv != "AGENTRY_MODEL_KEY" {
 		t.Errorf("model: %+v", cfg.Model)
@@ -49,6 +52,9 @@ func TestWithNoOverseerTheConfigurationNamesNone(t *testing.T) {
 	r, err := (&agentryHarnessAdapter{}).Compile(agentryHarnessInput())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r.Agent.Overseer {
+		t.Error("the plan says the harness has an overseer")
 	}
 	if strings.Contains(string(r.Files["harness.json"]), "overseer") {
 		t.Errorf("the configuration names an overseer:\n%s", r.Files["harness.json"])
@@ -85,5 +91,23 @@ func TestAnOverseerRequestIsTheRunsAndItsShareIsAnEventOfItsOwn(t *testing.T) {
 	if len(evs) != 1 || evs[0].Kind != EventUsage || evs[0].Role != proto.RoleOverseer || evs[0].InputTokens != 400 || evs[0].OutputTokens != 40 ||
 		evs[0].CostUSD != 0.5 || evs[0].RoleCostUSD != 0.2 || evs[0].Text != proto.OccasionSummary || evs[0].ContextTokens != 0 {
 		t.Errorf("event: %+v", evs)
+	}
+}
+
+func TestTheOverseersReadingAtATurnsEndIsAskedForAndHeard(t *testing.T) {
+	a := &agentryHarnessAdapter{}
+	var _ Reading = a
+	if got := string(a.ReadingAnswer()); got != `{"type":"accept","reading":true}`+"\n" {
+		t.Errorf("the answer: %q", got)
+	}
+	for _, reason := range []string{"met", "not_yet", "cannot_be_met"} {
+		line := `{"type":"warning","code":"overseer","reason":"` + reason + `","text":"why"}`
+		evs := a.Events([]byte(line))
+		if len(evs) != 1 || evs[0].Kind != EventOverseerNote || evs[0].Verdict != reason || evs[0].Text != "why" {
+			t.Errorf("%s: %+v", reason, evs)
+		}
+	}
+	if evs := a.Events([]byte(`{"type":"warning","code":"overseer","reason":"guidance","text":"go"}`)); len(evs) != 1 || evs[0].Verdict != "" || !evs[0].Guided {
+		t.Errorf("guidance: %+v", evs)
 	}
 }

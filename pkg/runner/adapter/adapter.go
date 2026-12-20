@@ -298,6 +298,10 @@ type Event struct {
 	// Text what it was asked for.
 	Role        string
 	RoleCostUSD float64
+	// Verdict is, on EventOverseerNote, the overseer's reading of the run
+	// against the task at the end of a turn (met, not_yet, cannot_be_met),
+	// with Text its reason; empty for any other note.
+	Verdict string
 	// Guided is set on EventOverseerNote when the overseer sent the run's
 	// model guidance.
 	Guided bool
@@ -498,6 +502,15 @@ type Gated interface {
 	// answer message in words only, with no tool call, and ends the turn on
 	// that answer.
 	WordsAnswer(message string) []byte
+}
+
+// Reading is a Gated adapter whose harness can ask an overseer to read a run
+// against its task before a turn ends.
+type Reading interface {
+	Gated
+	// ReadingAnswer frames the answer that lets the turn end, unless the
+	// overseer finds the task not yet met, in which case it goes on once.
+	ReadingAnswer() []byte
 }
 
 // WindsDown is a Gated adapter whose harness takes a message while a turn

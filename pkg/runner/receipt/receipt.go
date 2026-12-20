@@ -190,6 +190,9 @@ const (
 	RestartEmptyAnswer   = "empty_answer"
 	RestartReasoningOnly = "reasoning_only_answer"
 	RestartLoopDetected  = "loop_detected"
+	// RestartOverseerReview: the overseer read the run against the task
+	// and found it not yet met.
+	RestartOverseerReview = "overseer_review"
 	// RestartSchemaRepair: the answer did not match the package's output
 	// schema, and was sent back once to be corrected.
 	RestartSchemaRepair = "schema_repair"
@@ -750,6 +753,15 @@ type OverseerUsage struct {
 	// it sent the run's model guidance.
 	Checks   int `json:"checks,omitempty"`
 	Guidance int `json:"guidance,omitempty"`
+	// Rungs counts the loop messages it worded, and Readings the times it
+	// read the run against the task at the end of a turn: NotYet the ones
+	// that sent the run on, Unmet the ones that found the task cannot be
+	// met, UnmetReason being its words for the latest.
+	Rungs       int    `json:"rungs,omitempty"`
+	Readings    int    `json:"readings,omitempty"`
+	NotYet      int    `json:"notYet,omitempty"`
+	Unmet       int    `json:"unmet,omitempty"`
+	UnmetReason string `json:"unmetReason,omitempty"`
 	// Failed counts the times it could not be had for what it was asked,
 	// and the run's model did the work.
 	Failed int `json:"failed,omitempty"`
@@ -769,13 +781,19 @@ func (o *OverseerUsage) Add(what string, in, out int64, cost float64) {
 		o.Views++
 	case "check":
 		o.Checks++
+	case "rung":
+		o.Rungs++
+	case "ending":
+		o.Readings++
 	}
 }
 
 // Plus is the two shares together.
 func (o OverseerUsage) Plus(p OverseerUsage) OverseerUsage {
 	return OverseerUsage{Requests: o.Requests + p.Requests, InputTokens: o.InputTokens + p.InputTokens, OutputTokens: o.OutputTokens + p.OutputTokens,
-		CostUSD: o.CostUSD + p.CostUSD, Summaries: o.Summaries + p.Summaries, Views: o.Views + p.Views, Checks: o.Checks + p.Checks, Guidance: o.Guidance + p.Guidance, Failed: o.Failed + p.Failed}
+		CostUSD: o.CostUSD + p.CostUSD, Summaries: o.Summaries + p.Summaries, Views: o.Views + p.Views, Checks: o.Checks + p.Checks, Guidance: o.Guidance + p.Guidance,
+		Rungs: o.Rungs + p.Rungs, Readings: o.Readings + p.Readings, NotYet: o.NotYet + p.NotYet, Unmet: o.Unmet + p.Unmet,
+		UnmetReason: cmpOr(p.UnmetReason, o.UnmetReason), Failed: o.Failed + p.Failed}
 }
 
 // MaxToolNames is the most different tools CallsByTool counts by name. The
@@ -1002,4 +1020,12 @@ func (e *Envelope) Write(outDir string) error {
 		return fmt.Errorf("write result.json: %w", err)
 	}
 	return nil
+}
+
+// cmpOr is a, or b when a is empty.
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

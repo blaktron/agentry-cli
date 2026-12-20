@@ -306,6 +306,7 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 		agent.Argv = []string{"harness", "run", "--config", config, "--conversation", spec.PHConversation}
 		agent.Mounts = append(agent.Mounts, store)
 		agent.StdinTask = true
+		agent.Overseer = in.Overseer != nil
 		// A harness that ends on a passing model failure is started again
 		// on the conversation it recorded.
 		res.Resume = &spec.ResumeSpec{SessionDB: spec.SessionMount, StoreOwner: agentryHarnessUser}
@@ -605,7 +606,7 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 		case proto.WarnOverseerFailed:
 			return []Event{{Kind: EventOverseerFailed, Text: ev.Text, Raw: raw}}
 		case proto.WarnOverseer:
-			return []Event{{Kind: EventOverseerNote, Text: ev.Text, Guided: ev.Reason == "guidance", Raw: raw}}
+			return []Event{{Kind: EventOverseerNote, Text: ev.Text, Guided: ev.Reason == "guidance", Verdict: verdictOf(ev.Reason), Raw: raw}}
 		case proto.WarnCompactionFailed:
 			// Why a summary was wanted, as for one made; the harness's
 			// words when it gave no reason.
@@ -730,6 +731,21 @@ func (a *agentryHarnessAdapter) EndingAnswer(message string) []byte {
 		return agentryHarnessCommand(proto.Command{Type: proto.CmdAccept})
 	}
 	return agentryHarnessCommand(proto.Command{Type: proto.CmdContinue, Text: message})
+}
+
+// ReadingAnswer frames the answer that ends the turn unless the overseer
+// reads the run against the task and finds it not yet met.
+func (a *agentryHarnessAdapter) ReadingAnswer() []byte {
+	return agentryHarnessCommand(proto.Command{Type: proto.CmdAccept, Reading: true})
+}
+
+// verdictOf is reason when it is one of the overseer's verdicts.
+func verdictOf(reason string) string {
+	switch reason {
+	case proto.VerdictMet, proto.VerdictNotYet, proto.VerdictCannot:
+		return reason
+	}
+	return ""
 }
 
 // WordsAnswer frames an answer to a turn about to end that the model

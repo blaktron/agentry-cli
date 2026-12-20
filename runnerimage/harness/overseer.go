@@ -363,3 +363,10 @@ func (h *Harness) overseerSummary(ctx context.Context, reason string) (summary s
 	}
 	return summary, true
 }
+
+// overseerReads reports whether the overseer reads a turn's end.
+func (h *Harness) overseerReads() bool { return h.overseerOn() && !h.cfg.Overseer.NoEnding }
+
+// overseerRungs reports whether the overseer words the loop ladder's
+// messages.
+func (h *Harness) overseerRungs() bool { return h.overseerOn() && !h.cfg.Overseer.NoRungs }

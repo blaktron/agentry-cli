@@ -468,3 +468,123 @@ func TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest(t *testing.T) 
 		t.Errorf("the summary was not asked to carry a ledger")
 	}
 }
+
+func TestTheOverseerWordsTheMessageOfALoopRung(t *testing.T) {
+	const marker = "marker-7f3a.txt"
+	same := func(id string) scriptedmodel.Step { return asks(id, "fs_read", `{"path":"`+marker+`"}`) }
+	steps := func() []scriptedmodel.Step {
+		return []scriptedmodel.Step{same("c1"), same("c2"), same("c3"), asks("c4", "fs_read", `{"path":"other.txt"}`), scriptedmodel.Text("Enough.")}
+	}
+	over := scriptedmodel.New(t, scriptedmodel.Text("You keep reading the same file; it will not change. List the folder and read what is missing."))
+	model := scriptedmodel.New(t, steps()...)
+	code, events, stderr := run(t, model, newGateway(t, "fs_read"), runOpts{configEdit: both(set("loop", map[string]any{"repeats": 3}), overseerOn(over, nil))})
+	if code != harness.ExitAnswered {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	m := lastMessage(t, model.Requests()[3])
+	want := runtimeNote + "You keep reading the same file; it will not change. List the folder and read what is missing."
+	if m.Role != "user" || !strings.HasSuffix(m.Text, want) {
+		t.Errorf("the rung's message: %q", m.Text)
+	}
+	if strings.Contains(m.Text, "same call to fs_read") {
+		t.Errorf("the harness's own words were sent as well: %q", m.Text)
+	}
+	if len(over.Requests()) != 1 || len(over.Requests()[0].Tools) != 0 {
+		t.Errorf("the overseer was asked %d times", len(over.Requests()))
+	}
+	if !strings.Contains(types(events), proto.TypeWarning) {
+		t.Errorf("no warning in %s", types(events))
+	}
+
+	// When it cannot answer, the harness's own words are sent, and a
+	// warning says so.
+	bad := scriptedmodel.New(t, scriptedmodel.Overloaded("busy"), scriptedmodel.Overloaded("busy"), scriptedmodel.Overloaded("busy"))
+	model = scriptedmodel.New(t, steps()...)
+	_, events, _ = run(t, model, newGateway(t, "fs_read"), runOpts{configEdit: both(set("loop", map[string]any{"repeats": 3}), overseerOn(bad, nil))})
+	if m := lastMessage(t, model.Requests()[3]); !strings.Contains(m.Text, "same call to fs_read") {
+		t.Errorf("the fallback message: %q", m.Text)
+	}
+	failed := false
+	for _, ev := range events {
+		failed = failed || ev.Type == proto.TypeWarning && ev.Code == proto.WarnOverseerFailed && ev.Reason == proto.OccasionRung
+	}
+	if !failed {
+		t.Errorf("no failed rung in %s", types(events))
+	}
+
+	// With the rungs left to the harness the overseer is not asked.
+	quiet := scriptedmodel.New(t)
+	model = scriptedmodel.New(t, steps()...)
+	run(t, model, newGateway(t, "fs_read"), runOpts{configEdit: both(set("loop", map[string]any{"repeats": 3}), overseerOn(quiet, map[string]any{"noRungs": true}))})
+	if len(quiet.Requests()) != 0 {
+		t.Errorf("the overseer was asked %d times with its rungs off", len(quiet.Requests()))
+	}
+}
+
+func TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd(t *testing.T) {
+	read := func(reply string, reading bool) (*scriptedmodel.Server, *scriptedmodel.Server, []proto.Event, int) {
+		over := scriptedmodel.New(t, scriptedmodel.Text(reply))
+		model := scriptedmodel.New(t, scriptedmodel.Text("It holds A."), scriptedmodel.Text("It holds A and B."))
+		code, events, stderr := run(t, model, newGateway(t, "fs_read"), runOpts{
+			configEdit: overseerOn(over, nil),
+			answers:    []proto.Command{{Type: proto.CmdAccept, Reading: reading}, {Type: proto.CmdAccept}},
+		})
+		if code != harness.ExitAnswered {
+			t.Fatalf("exit %d, stderr: %s", code, stderr)
+		}
+		return model, over, events, code
+	}
+	warn := func(events []proto.Event, reason string) *proto.Event {
+		for i, ev := range events {
+			if ev.Type == proto.TypeWarning && ev.Code == proto.WarnOverseer && ev.Reason == reason {
+				return &events[i]
+			}
+		}
+		return nil
+	}
+
+	// Not yet: the turn goes on once with the reason, as the runner's ask.
+	model, over, events, _ := read("NOT YET\nYou did not read b.txt, which the task names.", true)
+	if n := len(model.Requests()); n != 2 {
+		t.Fatalf("the model was asked %d times, want 2", n)
+	}
+	got := lastMessage(t, model.Requests()[1]).Text
+	if !strings.Contains(got, runtimeNote+"the overseer, which reads the whole run, has read it against the task and finds it not yet done: You did not read b.txt") {
+		t.Errorf("the continue message: %q", got)
+	}
+	if first := over.Requests()[0].Messages[0].Text; !strings.Contains(first, "CANNOT BE MET") || len(over.Requests()[0].Tools) != 0 {
+		t.Errorf("the overseer's request: %s", first)
+	}
+	if warn(events, proto.VerdictNotYet) == nil {
+		t.Errorf("no not_yet warning: %s", types(events))
+	}
+
+	// Met, and cannot be met, end the turn as it stands; the second says why.
+	for _, tc := range []struct{ reply, verdict string }{
+		{"**MET**\nThe file was read and its content said.", proto.VerdictMet},
+		{"CANNOT BE MET\nThe file does not exist.", proto.VerdictCannot},
+	} {
+		model, _, events, _ = read(tc.reply, true)
+		if n := len(model.Requests()); n != 1 {
+			t.Errorf("%s: the model was asked %d times, want 1", tc.verdict, n)
+		}
+		ev := warn(events, tc.verdict)
+		if ev == nil {
+			t.Fatalf("%s: no warning in %s", tc.verdict, types(events))
+		}
+		if tc.verdict == proto.VerdictCannot && ev.Text != "The file does not exist." {
+			t.Errorf("the reason: %q", ev.Text)
+		}
+	}
+
+	// A runner that allows no more asks is not read for; neither is a reply
+	// with no verdict acted on.
+	model, over, _, _ = read("NOT YET\nNo.", false)
+	if len(over.Requests()) != 0 || len(model.Requests()) != 1 {
+		t.Errorf("a reading was made with no ask left: %d overseer, %d model requests", len(over.Requests()), len(model.Requests()))
+	}
+	model, _, events, _ = read("Looks fine to me.", true)
+	if len(model.Requests()) != 1 || warn(events, proto.VerdictMet) != nil {
+		t.Errorf("a reply with no verdict was acted on")
+	}
+}

@@ -54,3 +54,35 @@ func TestARunWithNoOverseerHasNoOverseerShare(t *testing.T) {
 		t.Errorf("overseer share %+v", u.Overseer)
 	}
 }
+
+// An overseer's reading that finds the task not yet met is one of the run's
+// asks, so the total of asks holds; one that finds it met or unmeetable is
+// counted and asks nothing.
+func TestAnOverseersNotYetIsOneOfTheRunsAsks(t *testing.T) {
+	gated, _ := gatedFixture(t, &gatedHarness{})
+	rd := asked(receipt.RestartLoopDetected)
+	c := &eventCollector{}
+	c.onOverseerReading = func(ev adapter.Event) { rd.overseerReading(gated, ev) }
+	for _, ev := range []adapter.Event{
+		{Kind: adapter.EventOverseerNote, Verdict: "met"},
+		{Kind: adapter.EventOverseerNote, Verdict: "cannot_be_met", Text: "The file does not exist."},
+		{Kind: adapter.EventOverseerNote, Verdict: "not_yet", Text: "b.txt was not read."},
+	} {
+		c.countVerdict(ev)
+	}
+	if c.overseer.NotYet != 1 || c.overseer.Unmet != 1 || c.overseer.UnmetReason != "The file does not exist." {
+		t.Errorf("counts: %+v", c.overseer)
+	}
+	if n := rd.asksOf(receipt.RestartOverseerReview); n != 1 || rd.asksInTotal() != 2 {
+		t.Errorf("%d overseer asks, %d in all", n, rd.asksInTotal())
+	}
+	// Asks of its own kind end at the limit of finish checks, and the total
+	// of four for all the reasons together.
+	rd = asked(receipt.RestartLoopDetected, receipt.RestartLoopDetected, receipt.RestartEmptyAnswer, receipt.RestartEmptyAnswer)
+	if rd.mayAsk(gated, receipt.RestartOverseerReview) {
+		t.Error("an overseer ask was allowed past the total")
+	}
+	if !asked().mayAsk(gated, receipt.RestartOverseerReview) {
+		t.Error("an overseer ask was refused with none made")
+	}
+}

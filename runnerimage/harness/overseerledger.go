@@ -255,3 +255,106 @@ func (h *Harness) applyCheck(c *check, r checkResult, say bool) error {
 	h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseer, Reason: reason, Count: stall, Text: said})
 	return nil
 }
+
+const (
+	// rungAsk asks the overseer for the loop ladder's message.
+	rungAsk = runtimeNote + "the agent has repeated itself (%s) after being told, and you are asked to word what it is told next. " +
+		"Reply with that message alone, written to the agent as \"you\", in a few sentences: say what it is going round, and what to do instead, " +
+		"such as the one thing it has not tried or the question it has left open. " +
+		"Do not give the next call with its arguments, and do not say the run is finished or should be ended."
+	// endingAsk asks the overseer to read the run against the task.
+	endingAsk = runtimeNote + "the agent has answered and its turn is about to end. Read the whole run against the task. " +
+		"Reply with one line holding only one of MET, NOT YET or CANNOT BE MET, and then, on the lines after it, the reason in a few sentences. " +
+		"MET: the task is done as asked. NOT YET: something the task asks for is missing or wrong and the agent can still do it; " +
+		"say what, written to the agent as \"you\". CANNOT BE MET: the task cannot be done with what the agent has; say why, in a sentence the person can read."
+)
+
+// overseerRung is the loop ladder's message in the overseer's words: its
+// reply, with the runtime's mark, and what comes after it in fallback when
+// last. It is fallback itself when the overseer is off, is not asked to
+// word the ladder, or does not answer.
+func (h *Harness) overseerRung(ctx context.Context, s streak, fallback string, last bool) string {
+	if !h.overseerRungs() {
+		return fallback
+	}
+	budget := h.cfg.Overseer.GuidanceTokens
+	if budget <= 0 {
+		budget = proto.OverseerGuidanceTokens
+	}
+	what := "the same calls to " + joinNames(s.names())
+	switch {
+	case s.unreasoned > 0:
+		what = "calls made without reasoning"
+	case !s.repeats():
+		what = "calls made with no word of what they showed"
+	}
+	text, err := h.ask(ctx, proto.OccasionRung, fmt.Sprintf(rungAsk, what), budget, true)
+	if err != nil {
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseerFailed, Reason: proto.OccasionRung,
+			Text: "The overseer could not word the message for a loop: " + clip(err.Error(), 300) + "; the harness's own was sent."})
+		return fallback
+	}
+	text = runtimeNote + text
+	if last {
+		text += " This is the last time you are told: if the repeating goes on, the turn is ended as it stands."
+	}
+	return text
+}
+
+// verdictOf reads the overseer's reply to endingAsk: its verdict and the
+// reason after it. ok is false for a reply that holds neither.
+func verdictOf(text string) (verdict, reason string, ok bool) {
+	first, rest, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line := strings.ToUpper(strings.Trim(strings.TrimSpace(first), "*#_:`>. "))
+	// A verdict and its reason on one line.
+	for _, v := range []struct{ word, verdict string }{
+		{"CANNOT BE MET", proto.VerdictCannot}, {"NOT YET", proto.VerdictNotYet}, {"MET", proto.VerdictMet},
+	} {
+		if line == v.word {
+			return v.verdict, strings.TrimSpace(rest), true
+		}
+		if strings.HasPrefix(line, v.word+":") || strings.HasPrefix(line, v.word+" -") || strings.HasPrefix(line, v.word+" —") {
+			after := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(first)[len(v.word):], "*:- —"))
+			return v.verdict, strings.TrimSpace(after + "\n" + rest), true
+		}
+	}
+	return "", "", false
+}
+
+// reading reads the run against the task for a turn about to end. The
+// overseer only ever advises: "not yet" is a message to go on with, which
+// the runner counted among its asks; the other verdicts end the turn as it
+// would have ended, and "cannot be met" is reported for the person to read.
+func (h *Harness) reading(ctx context.Context) Ending {
+	budget := h.cfg.Overseer.GuidanceTokens
+	if budget <= 0 {
+		budget = proto.OverseerGuidanceTokens
+	}
+	text, err := h.ask(ctx, proto.OccasionEnding, endingAsk, budget, true)
+	if err != nil {
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseerFailed, Reason: proto.OccasionEnding,
+			Text: "The overseer could not read the run against the task: " + clip(err.Error(), 300) + "; the turn ended as it was."})
+		return Ending{}
+	}
+	verdict, reason, ok := verdictOf(text)
+	if !ok {
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseerFailed, Reason: proto.OccasionEnding,
+			Text: "The overseer's reading of the run held no verdict; the turn ended as it was."})
+		return Ending{}
+	}
+	reason = clip(reason, 1500)
+	switch verdict {
+	case proto.VerdictNotYet:
+		if reason == "" {
+			return Ending{}
+		}
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseer, Reason: verdict, Text: "The overseer read the run against the task and finds it not yet done: " + clip(reason, 300)})
+		return Ending{Text: runtimeNote + "the overseer, which reads the whole run, has read it against the task and finds it not yet done: " + reason +
+			" Finish what is missing, then answer again."}
+	case proto.VerdictCannot:
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseer, Reason: verdict, Text: reason})
+	default:
+		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseer, Reason: verdict, Text: "The overseer read the run against the task and finds it met."})
+	}
+	return Ending{}
+}

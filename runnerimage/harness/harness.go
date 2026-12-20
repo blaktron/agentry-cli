@@ -76,6 +76,9 @@ var errCallTimeout = errors.New("the call reached its time limit")
 type Ending struct {
 	Text    string
 	NoCalls bool
+	// Reading says the runner would allow one more ask where the overseer
+	// finds the task not yet met.
+	Reading bool
 }
 
 // ErrStopped is the cause a turn's context is cancelled with to stop the
@@ -811,7 +814,7 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 				case errors.Is(err, errNoSummary):
 					// No summary could be had, so the model is told once
 					// more in its place.
-					if err := h.nudge(found, false); err != nil {
+					if err := h.nudge(ctx, found, false); err != nil {
 						return h.endFailed(proto.ClassHarness, err)
 					}
 				case err != nil:
@@ -823,7 +826,7 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 				told++
 				last := found.repeats() && h.cfg.Loop.EscalateAfter > 0 && told >= h.cfg.Loop.EscalateAfter && spent
 				warned = warned || last
-				if err := h.nudge(found, last); err != nil {
+				if err := h.nudge(ctx, found, last); err != nil {
 					return h.endFailed(proto.ClassHarness, err)
 				}
 			}
@@ -901,7 +904,11 @@ func (h *Harness) ending(ctx context.Context) (Ending, error) {
 	// comes at once finds it.
 	answer := h.Gate()
 	h.emit(proto.Event{Type: proto.TypeTurnEnding})
-	return answer(ctx)
+	a, err := answer(ctx)
+	if err != nil || a.Text != "" || !a.Reading || !h.overseerReads() {
+		return a, err
+	}
+	return h.reading(ctx), nil
 }
 
 // display is a tool's name as the harness repeats it to the model: the name
@@ -1035,14 +1042,15 @@ func clip(s string, limit int) string {
 // nudge tells the model, after the results of a streak of repeated calls, to
 // reach its goal another way. The turn goes on. last says the next streak
 // ends the turn.
-func (h *Harness) nudge(s streak, last bool) error {
+func (h *Harness) nudge(ctx context.Context, s streak, last bool) error {
 	earlier := 0
 	for _, e := range h.log.Entries() {
 		if e.Kind == convo.KindUser && e.Note == convo.NoteNudge {
 			earlier++
 		}
 	}
-	if err := h.say(convo.NoteNudge, nudgeText(s, earlier, last)); err != nil {
+	said := h.overseerRung(ctx, s, nudgeText(s, earlier, last), last)
+	if err := h.say(convo.NoteNudge, said); err != nil {
 		return err
 	}
 	switch {
@@ -1095,7 +1103,7 @@ func (h *Harness) summariseLoop(ctx context.Context, s streak) error {
 	if err != nil {
 		return err
 	}
-	return h.say(convo.NoteNudge, loopSummaryNote(s))
+	return h.say(convo.NoteNudge, h.overseerRung(ctx, s, loopSummaryNote(s), false))
 }
 
 // endLoop ends a turn in which the model went on repeating calls after it

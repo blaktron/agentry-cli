@@ -240,7 +240,7 @@ func (r *router) gate() func(context.Context) (Ending, error) {
 			case l.cmd.Type == proto.CmdContinue && strings.TrimSpace(l.cmd.Text) != "":
 				return Ending{Text: l.cmd.Text, NoCalls: l.cmd.NoCalls}, nil
 			}
-			return Ending{}, nil
+			return Ending{Reading: l.cmd.Type == proto.CmdAccept && l.cmd.Reading}, nil
 		}
 	}
 }

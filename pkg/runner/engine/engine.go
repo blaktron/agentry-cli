@@ -1476,12 +1476,17 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 				defer gate.close()
 				stdin = gate.stdin()
 				collector.onTurnEnding = func() {
-					if message, words := rd.endingAnswer(agentCtx, p, collector); words {
+					message, words, reading := rd.endingAnswer(agentCtx, p, collector)
+					switch rg, canRead := gated.(adapter.Reading); {
+					case words:
 						gate.write(gated.WordsAnswer(message))
-					} else {
+					case message == "" && reading && canRead:
+						gate.write(rg.ReadingAnswer())
+					default:
 						gate.answer(message)
 					}
 				}
+				collector.onOverseerReading = func(ev adapter.Event) { rd.overseerReading(p, ev) }
 			}
 		}
 		stopWind := func() {}
@@ -1732,6 +1737,9 @@ type eventCollector struct {
 	// onTurnEnding answers a harness that asks before it ends a turn
 	// (adapter.EventTurnEnding); nil when the run's harness never asks.
 	onTurnEnding func()
+	// onOverseerReading is told of each reading of the run against the task
+	// that an overseer made at the end of a turn.
+	onOverseerReading func(adapter.Event)
 	// stoppedText is what the model had written of the turn the runner
 	// stopped (adapter.EventTurnStopped), the run's text when no answer
 	// followed. turnStopped says the harness stopped a turn.
@@ -1914,6 +1922,7 @@ func (c *eventCollector) record(ev adapter.Event) {
 		if ev.Guided {
 			c.overseer.Guidance++
 		}
+		c.countVerdict(ev)
 	case adapter.EventModelRetry:
 		// What the failed attempt streamed is part of no message: the
 		// request is sent again and its reply starts over.
@@ -2187,4 +2196,28 @@ func policyRecord(p Params) *receipt.Policy {
 		return nil
 	}
 	return &receipt.Policy{Path: p.PolicyFile.Path, Source: p.PolicyFile.Source, SHA256: p.Plan.PolicySHA256}
+}
+
+// countVerdict counts an overseer's reading of the run against the task.
+func (c *eventCollector) countVerdict(ev adapter.Event) {
+	switch ev.Verdict {
+	case "not_yet":
+		c.overseer.NotYet++
+	case "cannot_be_met":
+		c.overseer.Unmet++
+		c.overseer.UnmetReason = clipRunes(ev.Text, 600)
+	default:
+		return
+	}
+	if c.onOverseerReading != nil {
+		c.onOverseerReading(ev)
+	}
+}
+
+// clipRunes is s cut to n characters.
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }

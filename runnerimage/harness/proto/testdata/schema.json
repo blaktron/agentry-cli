@@ -3,6 +3,7 @@
     "callId": "string, optional",
     "conversation": "string, optional",
     "noCalls": "bool, optional",
+    "reading": "bool, optional",
     "runtime": "bool, optional",
     "text": "string, optional",
     "type": "string"
@@ -136,6 +137,8 @@
         "strictTools": "bool, optional",
         "systemNotes": "bool, optional"
       },
+      "noEnding": "bool, optional",
+      "noRungs": "bool, optional",
       "noSummary": "bool, optional",
       "threshold": "float64, optional",
       "workingTokens": "int, optional"

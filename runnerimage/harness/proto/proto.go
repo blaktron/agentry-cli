@@ -102,6 +102,12 @@ type Overseer struct {
 	GuidanceTokens int `json:"guidanceTokens,omitempty"`
 	// NoSummary leaves the summaries to the run's own model.
 	NoSummary bool `json:"noSummary,omitempty"`
+	// NoRungs leaves the words of the loop ladder's messages to the
+	// harness's own.
+	NoRungs bool `json:"noRungs,omitempty"`
+	// NoEnding leaves a turn's end unread: the overseer is not asked
+	// whether the task is met.
+	NoEnding bool `json:"noEnding,omitempty"`
 }
 
 // OverseerGuidanceTokens is the most output a periodic check uses when the
@@ -712,6 +718,15 @@ const (
 	// ReasonGuidance is the reason of an overseer warning that carries
 	// guidance for the run's model.
 	ReasonGuidance = "guidance"
+	// OccasionRung: the loop ladder's message, in the overseer's words.
+	OccasionRung = "rung"
+	// OccasionEnding: the reading of the run against the task when a turn
+	// would end. Its verdicts are the Reasons below.
+	OccasionEnding = "ending"
+	// The overseer's verdicts at the end of a turn.
+	VerdictMet    = "met"
+	VerdictNotYet = "not_yet"
+	VerdictCannot = "cannot_be_met"
 	// OccasionCheck: to keep its ledger and, where the run is stalled, to
 	// say what to do about it, every few calls.
 	OccasionCheck = "check"
@@ -777,6 +792,10 @@ type Command struct {
 	// Runtime, on a steer, says Text is the runtime's own message to the
 	// model, not the person's: it reaches the model as the runtime's.
 	Runtime bool `json:"runtime,omitempty"`
+	// Reading, on an accept, says the runner's counts allow one more ask
+	// for the overseer's reading of the run against the task: where the
+	// overseer finds the task not yet met, the turn goes on once more.
+	Reading bool `json:"reading,omitempty"`
 }
 
 // Why a turn ended.
