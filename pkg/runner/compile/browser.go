@@ -52,6 +52,29 @@ func browserCap(b *manifest.Browser, in Inputs) (*spec.BrowserCap, error) {
 	return c, nil
 }
 
+// persistentBrowserGrant checks a persistent agent's browser: only a
+// persistent agent that declares capabilities.persistent.browser is given
+// one, never beside the coding toolchain (which has its own) or a browser
+// line of the manifest's, and never typing a secret. It is public scope, or
+// the exact hosts the person limited it to: the person's agreement for this
+// agent gates it, not the machine policy's browser.allowPublicWeb.
+func persistentBrowserGrant(in Inputs, mode manifest.Mode) error {
+	b := in.Browser
+	switch {
+	case mode != manifest.ModePersistent || !in.Manifest.Capabilities.Persistent.Declares("browser"):
+		return &PolicyRefusal{Reason: "a persistent agent's browser is granted to a persistent agent that declares capabilities.persistent.browser, and this one does not"}
+	case in.Coder != nil:
+		return &PolicyRefusal{Reason: "the browser is never given beside the coding toolchain, which has its own"}
+	case in.Manifest.Capabilities.Browser != nil:
+		return &PolicyRefusal{Reason: "a persistent agent's browser replaces a manifest's browser line: the agent declares none of its own"}
+	case !b.Persistent || !b.Agreed || len(b.Secrets) > 0 || len(b.Sites) > 0:
+		return &PolicyRefusal{Reason: "a persistent agent's browser is the person's own agreement for it, holds no secret and asks for no site of a run"}
+	case b.Public == (len(b.Hosts) > 0):
+		return &PolicyRefusal{Reason: "a persistent agent's browser reaches any public site or the hosts the person named, one of the two"}
+	}
+	return nil
+}
+
 // browserFolder is a run folder of the browser server's, in plan
 // placeholders.
 func browserFolder(name string) string { return spec.PHCfg + "/" + name }
@@ -99,6 +122,12 @@ func browserOutVolume() string {
 // browserScope says where the browse proxy lets the browser go, before the
 // run knows the site.
 func browserScope(b *spec.BrowserCap) string {
+	if b.Persistent && len(b.Hosts) > 0 {
+		return strings.Join(b.Hosts, ", ") + " on ports 80 and 443, the sites the person limited this agent's browser to"
+	}
+	if b.Persistent {
+		return "any public site on ports 80 and 443 (the persistent agent's browser, which the person switched on for this agent)"
+	}
 	if b.Public && b.Agreed {
 		return "any public site on ports 80 and 443 (the Coding agent's browser, which the person agreed to for this agent)"
 	}

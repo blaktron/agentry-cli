@@ -112,13 +112,21 @@ type RosterEntry struct {
 	// the share, read only, while the agent has its share on. ShareLine is
 	// the server's sentence with the switch on, the one turning it on asks
 	// the person to agree to.
-	ShareSwitch string `json:"shareSwitch,omitempty"`
-	Share       bool   `json:"share,omitempty"`
-	ShareLine   string `json:"shareLine,omitempty"`
+	// Sited says the entry takes a site list, and Sites is that list: the
+	// hosts the person limited it to, none being any public website.
+	Sited       bool     `json:"sited,omitempty"`
+	Sites       []string `json:"sites,omitempty"`
+	ShareSwitch string   `json:"shareSwitch,omitempty"`
+	Share       bool     `json:"share,omitempty"`
+	ShareLine   string   `json:"shareLine,omitempty"`
 	// alike are the other sentences an agreement to which is an agreement
 	// to this entry: the share's sentence under the other malware-check
 	// setting, which changes what the sentence says and grants nothing.
 	alike []string
+	// covered, when set, says another recorded sentence is an agreement to
+	// this entry too: a site list's, where an agreement to a wider list
+	// covers a narrower one.
+	covered func(recorded string) bool
 	// noConsent is an entry the agent comes with that grants nothing (a
 	// built-in skill): on, it asks no agreement.
 	noConsent bool
@@ -142,7 +150,7 @@ func (r Roster) Entry(id string) (RosterEntry, bool) {
 func (r Roster) Receipt() []receipt.RosterEntry {
 	out := make([]receipt.RosterEntry, 0, len(r))
 	for _, e := range r {
-		re := receipt.RosterEntry{ID: e.ID, Kind: string(e.Kind), Name: e.Name, GrantedBy: e.GrantedBy, On: e.On, Line: e.Line, Share: e.Share}
+		re := receipt.RosterEntry{ID: e.ID, Kind: string(e.Kind), Name: e.Name, GrantedBy: e.GrantedBy, On: e.On, Line: e.Line, Share: e.Share, Sites: e.Sites, Sited: e.Sited}
 		if e.State == StateInstalling || e.State == StateFailed || e.State == StateNeedsSetUp || (e.State == StateNeedsSignIn && e.On) {
 			re.State = string(e.State)
 		}
@@ -264,7 +272,7 @@ func BuildRosterUnder(a Agent, c Config, applied *Applied, malwareCheck bool) Ro
 	for _, e := range secretEntries(a, c) {
 		add(e, true)
 	}
-	for _, e := range reachEntries(a) {
+	for _, e := range reachEntries(a, c) {
 		add(e, reachEntryDefault(a, e.ID))
 	}
 	if e, ok := voiceEntry(a); ok {
@@ -712,6 +720,9 @@ func ApplyWith(ctx context.Context, home string, a Agent, c Config, r Roster, op
 		return g, applied, done, err
 	}
 	if g.Web, g.Review, err = openReach(ctx, a, on, openers); err != nil {
+		return g, applied, done, err
+	}
+	if g.Browser, err = openBrowser(a, c, on); err != nil {
 		return g, applied, done, err
 	}
 	var names []string

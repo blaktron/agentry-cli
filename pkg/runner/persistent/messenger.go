@@ -60,6 +60,12 @@ const (
 // the default, so it refuses the config instead.
 const savedModelVersion = 14
 
+// siteListsVersion is the version of config.yaml that added the browser's
+// site list: a build that does not know it would drop the list at its next
+// save and give the browser every public site, so it refuses the config
+// instead.
+const siteListsVersion = 15
+
 // MessengerAccount is one messenger account the person added to the agent,
 // as config.yaml keeps it: never its credential.
 type MessengerAccount struct {

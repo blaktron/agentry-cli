@@ -395,6 +395,10 @@ type Grants struct {
 	// Coder is what the Coding agent's roster has on of its grant; nil for
 	// any other agent, which is refused it.
 	Coder *spec.CoderGrant
+	// Browser is the browser the person switched on for a persistent agent
+	// that declares capabilities.persistent.browser: any public site, or
+	// the hosts they limited it to; nil for none.
+	Browser *spec.BrowserCap
 	// DevHost is the Coding agent's dev server, readied (its address, its
 	// pinned host key, its sign-in): set exactly when Coder.DevHost is.
 	DevHost *targethost.Host
@@ -871,6 +875,16 @@ func (s Segment) coderGrant() (*spec.CoderGrant, error) {
 	return &out, nil
 }
 
+// browserGrant is the persistent browser the segment's plan has: the
+// roster's, for an agent that declares it.
+func (s Segment) browserGrant() *spec.BrowserCap {
+	if s.Grants.Browser == nil {
+		return nil
+	}
+	b := *s.Grants.Browser
+	return &b
+}
+
 // secretOverrides are the values of the segment's declared secrets: the
 // stored secrets that are on, and the offered servers' account tokens.
 func (s Segment) secretOverrides() map[string]string {
@@ -1209,7 +1223,7 @@ func (s Segment) Plan(ctx context.Context, logw io.Writer) (*SegmentPlan, error)
 	in := PlanInputs{
 		Home: s.Home, Manifest: m, Meta: meta, InstallDir: installDir, WorkspaceDir: workspace,
 		Policy: s.Policy, PolicySHA: s.PolicySHA, Adapter: adapterName, Mode: manifest.ModePersistent,
-		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
+		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Browser: s.browserGrant(), Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
 		Web: s.Grants.Web != nil, Review: s.Grants.Review != nil,
 		WebUnreviewed: s.Grants.Web != nil && s.Grants.Web.Scan == toolsrv.WebScanUnreviewed,
 		Endpoint:      KeptEndpoint(s.Home, s.Policy, adapterName),
@@ -1244,7 +1258,7 @@ func PersistentMailProvider(name string) (string, bool) {
 // notRunYet are the capabilities.persistent keys the manifest knows and
 // this build does not run: an agent that declares one is refused rather
 // than run without it.
-var notRunYet = []string{"browser", "fetch"}
+var notRunYet = []string{"fetch"}
 
 // CheckPersistentNames refuses a capabilities.persistent block that names an
 // image server or a mail provider this build does not carry, or a key it
@@ -1275,7 +1289,7 @@ func CheckPersistentNames(p *manifest.Persistent) error {
 // coderAloneBeside are the keys whose grants put the person's keys or feed
 // addresses in the agent's tools container. They sit beside one another,
 // and never beside coder, whose programs run in that container.
-var coderAloneBeside = []string{"web", "review", "calendars"}
+var coderAloneBeside = []string{"web", "review", "calendars", "browser", "fetch"}
 
 // checkNetworkShapes refuses a block that declares coder beside a key of
 // coderAloneBeside: its segments could never be given both.

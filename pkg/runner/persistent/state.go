@@ -246,7 +246,7 @@ func LogPath(home, name string) string { return filepath.Join(Dir(home, name), l
 // an older
 // version alone refuses a newer one rather than drop what it does not know
 // on its next save.
-const ConfigVersion = savedModelVersion
+const ConfigVersion = siteListsVersion
 
 // mailProvidersVersion is the version that added MailProviders: an older
 // configuration with a sign-in is migrated when read (migrateMailProviders).
@@ -297,6 +297,10 @@ type Config struct {
 	// Ports are the Coding agent's published ports, which the person
 	// named; each is a roster entry.
 	Ports []Port `yaml:"ports,omitempty" json:"ports,omitempty"`
+	// BrowserSites are the hosts the person limited a persistent agent's
+	// browser to, each a host name or a "*." suffix; none is any public
+	// website. Never the publisher's: a release has no field for them.
+	BrowserSites []string `yaml:"browserSites,omitempty" json:"browserSites,omitempty"`
 	// ServerFailures are the servers the person added whose install failed,
 	// by roster id: each stays failed, left out of every segment, until the
 	// person switches it or removes it. A build that does not know the field
@@ -429,6 +433,12 @@ func SaveConfig(home, name string, c Config) error {
 	}
 	if c.Model != "" {
 		c.Version = savedModelVersion
+	}
+	// A build that does not know a site list would drop it at its next
+	// save and widen the agent's reach to any public site: it refuses the
+	// config instead.
+	if len(c.BrowserSites) > 0 {
+		c.Version = siteListsVersion
 	}
 	b, err := yaml.Marshal(c)
 	if err != nil {

@@ -300,6 +300,11 @@ type RosterEntry struct {
 	State string `json:"state,omitempty"`
 	// Share says a server's switch to see the agent's share folder is on.
 	Share bool `json:"share,omitempty"`
+	// Sites is the site list of an entry that takes one (a persistent
+	// agent's browser), as the person set it; none with Sited set is any
+	// public website.
+	Sites []string `json:"sites,omitempty"`
+	Sited bool     `json:"sited,omitempty"`
 }
 
 // PersistentVolumes names a persistent agent's two volumes: the harness's

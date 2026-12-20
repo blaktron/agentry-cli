@@ -346,7 +346,7 @@ func TestAConfigNamingASavedModelIsRefusedByAnOlderBuild(t *testing.T) {
 	if err := SaveConfig(home, "assistant", Config{Enabled: true, Model: "0badc0de"}); err != nil {
 		t.Fatal(err)
 	}
-	if v := version(); v != strconv.Itoa(savedModelVersion) || savedModelVersion <= messengerKindsVersion || ConfigVersion != savedModelVersion {
+	if v := version(); v != strconv.Itoa(savedModelVersion) || savedModelVersion <= messengerKindsVersion || ConfigVersion < savedModelVersion {
 		t.Fatalf("a config naming a model is written at version %s (saved models %d, newest %d)", v, savedModelVersion, ConfigVersion)
 	}
 	if c, err := LoadConfig(home, "assistant"); err != nil || c.Model != "0badc0de" {

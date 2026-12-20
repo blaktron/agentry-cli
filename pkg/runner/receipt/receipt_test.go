@@ -434,6 +434,8 @@ persistent.roster[].line
 persistent.roster[].name
 persistent.roster[].on
 persistent.roster[].share
+persistent.roster[].sited
+persistent.roster[].sites
 persistent.roster[].state
 persistent.segment
 persistent.share
@@ -575,6 +577,7 @@ pdfs.theme.basedOn
 pdfs.theme.from
 persistent.resumeReason
 persistent.roster[].share
+persistent.roster[].sited
 persistent.roster[].state
 persistent.share
 persistent.volumes.memory

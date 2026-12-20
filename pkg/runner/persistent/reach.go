@@ -32,6 +32,25 @@ const (
 const unreviewedLine = "Passes every search result and page the web tools bring back to the agent unread: AI Review reads none of them, and no TypeSafe key is needed; web search runs only with a search key of your own. " +
 	"A page can tell the agent to act with what it holds, your share, its memory, your mail and calendar, and the QuickAgents it looks after, and nothing checks what it says first"
 
+// unreviewedSentence is the bypass's consent sentence for the web
+// reach the agent declares: an agent with the web tools alone has the
+// sentence it always had, one with a browser says it of the pages the
+// browser brings back too.
+func unreviewedSentence(a Agent) string {
+	if !a.ReachesBrowser() {
+		return unreviewedLine
+	}
+	what := "every page the browser shows"
+	if a.Declared().Declares("web") {
+		what = "every search result and page the web tools bring back and " + what
+	}
+	line := "Passes " + what + " to the agent unread: AI Review reads none of them, and no TypeSafe key is needed"
+	if a.Declared().Declares("web") {
+		line += "; web search runs only with a search key of your own"
+	}
+	return line + ". A page can tell the agent to act with what it holds, your share, its memory, your mail and calendar, and the QuickAgents it looks after, and nothing checks what it says first"
+}
+
 // operationEndWait bounds ending one operation when a segment ends.
 const operationEndWait = 15 * time.Second
 
@@ -103,7 +122,7 @@ func reachLines(a Agent, held managed.Effective) (web, review string) {
 // reachEntries are the web tools' and the review grant's entries, for an
 // agent that declares them, granted by what declares them. BuildRoster
 // gives a published agent's on and a built-in's off (reachDefault).
-func reachEntries(a Agent) []RosterEntry {
+func reachEntries(a Agent, c Config) []RosterEntry {
 	web, review := reachLines(a, currentManaged())
 	var out []RosterEntry
 	if a.Declared().Declares("web") {
@@ -115,7 +134,13 @@ func reachEntries(a Agent) []RosterEntry {
 			// calendars still counts.
 			e.Line, e.alike = withCalendars(web), []string{web}
 		}
-		out = append(out, e, RosterEntry{ID: EntryUnreviewed, Kind: KindTools, Name: "Without AI Review", GrantedBy: a.grantedBy(), Line: unreviewedLine,
+		out = append(out, e)
+	}
+	if a.ReachesBrowser() {
+		out = append(out, browserEntry(a, c))
+	}
+	if a.Declared().Declares("web") || a.ReachesBrowser() {
+		out = append(out, RosterEntry{ID: EntryUnreviewed, Kind: KindTools, Name: "Without AI Review", GrantedBy: a.grantedBy(), Line: unreviewedSentence(a),
 			Reason: unreviewedRefusal(currentManaged())})
 	}
 	if a.Declared().Declares("review") {
@@ -135,7 +160,7 @@ func reachDefault(a Agent) bool { return a.Published() }
 // reachEntryDefault is whether one of reachEntries' entries is on before
 // the person switches it: the bypass never is, for any agent.
 func reachEntryDefault(a Agent, id string) bool {
-	return id != EntryUnreviewed && reachDefault(a)
+	return (id == EntryWeb || id == EntryReview) && reachDefault(a)
 }
 
 // unreviewedRefusal is why the person may not run the web tools without AI

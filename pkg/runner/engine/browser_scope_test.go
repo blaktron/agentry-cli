@@ -17,6 +17,15 @@ func TestTheBrowserScopeLineSaysWhoAllowedThePublicWeb(t *testing.T) {
 	if l := browserScopeLine(&spec.BrowserCap{Public: true}, b); !strings.Contains(l, "browser.allowPublicWeb") {
 		t.Errorf("a release's: %q", l)
 	}
+	if l := browserScopeLine(&spec.BrowserCap{Public: true, Agreed: true, Persistent: true}, b); !strings.Contains(l, "the persistent agent's browser") || strings.Contains(l, "Coding agent") || strings.Contains(l, "allowPublicWeb") {
+		t.Errorf("a persistent agent's: %q", l)
+	}
+	if l := browserScopeLine(&spec.BrowserCap{Hosts: []string{"a.example.com"}, Agreed: true, Persistent: true}, b); !strings.Contains(l, "the hosts a.example.com") || strings.Contains(l, "any public site") {
+		t.Errorf("a persistent agent's list: %q", l)
+	}
+	if got := browseProxyArgs(&spec.BrowserCap{Hosts: []string{"a.example.com", "*.example.org"}, Persistent: true}, b); strings.Join(got, " ") != "proxy --addr :3128 --browse-hosts a.example.com,*.example.org" {
+		t.Errorf("a list's proxy arguments: %v", got)
+	}
 }
 
 // TestTheCodingAgentsProgramsAreNamedBesideItsPack: the receipt's knowledge
