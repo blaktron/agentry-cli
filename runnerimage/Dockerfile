@@ -42,7 +42,7 @@
 # repointing it means building this context yourself with
 # --build-arg RUNTIME_IMAGE=… and naming the result in the policy's
 # images.runner. Nothing in policy.yaml changes it.
-ARG GO_IMAGE=ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG GO_IMAGE=ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
 ARG RUNTIME_IMAGE=ghcr.io/blaktron/agentry-alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # export_pdf's renderer: agentry-dockerimages' files-only image of Typst
 # built from pinned source without its package downloader, the Noto fonts
