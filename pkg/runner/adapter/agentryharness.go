@@ -403,7 +403,14 @@ func agentryHarnessOverseer(in Input, executor proto.Model) (*proto.Overseer, *s
 	if w, ew := model.ContextWindow, executor.ContextWindow; w > 0 && ew > 0 && w < ew {
 		return nil, nil, &Refusal{Reason: fmt.Sprintf("the overseer's model %s has a context window of %d tokens, smaller than the run's model's %d: it could not hold the whole conversation it reads", in.Overseer.Name, w, ew)}
 	}
-	return &proto.Overseer{Model: model, CompactAt: int(in.Overseer.CompactAt)}, key, nil
+	set := in.OverseerPolicy
+	if set == nil {
+		set = &policy.OverseerPolicy{}
+	}
+	return &proto.Overseer{
+		Model: model, CompactAt: int(in.Overseer.CompactAt),
+		CheckEvery: set.Every(), NoSummary: !set.SummaryOn(), NoRungs: !set.RungsOn(), NoEnding: !set.EndingOn(),
+	}, key, nil
 }
 
 // The OpenAI-compatible endpoints of the hosted routers, each the provider's
@@ -787,4 +794,27 @@ func runnersAlone() []string {
 	names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(overlap, n) })
 	slices.Sort(names)
 	return slices.Compact(names)
+}
+
+// CheckOverseer refuses the policy's overseer when the Agentry harness
+// cannot use it, naming why: a provider it does not reach, a model paid by a
+// model sign-in, or a context window smaller than the default model's, which
+// is the conversation the overseer reads. A policy with no overseer passes.
+func CheckOverseer(pol *policy.Policy) error {
+	m, _, ok, err := pol.Overseer()
+	if err != nil || !ok {
+		return err
+	}
+	if policy.KeyKind(policy.HarnessPolicy{}, m) == policy.KeyKindSubscription {
+		return fmt.Errorf("the overseer's model: apiKeyKind subscription: %s", policy.SubscriptionTokenSentence)
+	}
+	if _, _, err := agentryHarnessEndpoint(m); err != nil {
+		return fmt.Errorf("the overseer's model: %w", err)
+	}
+	if run := pol.DefaultModel(); run.ID != "" {
+		if rv, err := pol.ModelView(run); err == nil && m.ContextWindow > 0 && rv.ContextWindow > 0 && m.ContextWindow < rv.ContextWindow {
+			return fmt.Errorf("the overseer's model %s has a context window of %d tokens, smaller than the default model's %d: it could not hold the whole conversation it reads", m.Name, m.ContextWindow, rv.ContextWindow)
+		}
+	}
+	return nil
 }

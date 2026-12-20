@@ -613,6 +613,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		Persistent:     mode == manifest.ModePersistent,
 		Endpoint:       in.Endpoint,
 		Overseer:       in.Overseer,
+		OverseerPolicy: in.Policy.OverseerBlock,
 	}
 	res, err := ad.Compile(harnessIn)
 	// A harness in a container is given a model endpoint on this computer's
@@ -692,6 +693,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 			Adapter:       adapterName,
 			Model:         res.Model,
 			SavedModel:    SavedModelOf(in.Policy),
+			Overseer:      OverseerOf(in.Policy),
 			Agent:         res.Agent,
 			Host:          res.Host,
 			ResultKind:    res.ResultKind,
@@ -2904,6 +2906,15 @@ func SavedModelOf(pol *policy.Policy) *spec.SavedModelRef {
 		return nil
 	}
 	return &spec.SavedModelRef{ID: sm.ID, Name: sm.Name}
+}
+
+// OverseerOf is the overseer pol names, as a plan records it, nil for none.
+func OverseerOf(pol *policy.Policy) *spec.OverseerRef {
+	sm, ok := pol.OverseerSaved()
+	if !ok {
+		return nil
+	}
+	return &spec.OverseerRef{ID: sm.ID, Name: sm.Name, Settings: pol.OverseerBlock.Fingerprint()}
 }
 
 // modelKeySource is the variable a run reads the model key from and, when

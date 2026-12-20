@@ -41,6 +41,7 @@ func newHarnessCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&policyPath, "policy", "", "operator policy file (default ~/.agentry/runner/policy.yaml)")
 	cmd.AddCommand(newHarnessUseCmd())
+	cmd.AddCommand(newHarnessOverseerCmd())
 	return cmd
 }
 
@@ -91,6 +92,124 @@ type harnessOut struct {
 	PolicyPath string `json:"policyPath"`
 	// Previous is the harness chosen before a use that changed it.
 	Previous string `json:"previous,omitempty"`
+	// Overseer is the overseer of the Agentry harness, omitted when there
+	// is none.
+	Overseer *overseerOut `json:"overseer,omitempty"`
+}
+
+// overseerOut is the overseer the policy names: the saved model, and which
+// occasions are on.
+type overseerOut struct {
+	// Model is the saved model's name and ID its id.
+	Model string `json:"model"`
+	ID    string `json:"id"`
+	// Summaries, LoopMessages and Endings say whether the overseer writes
+	// the run's summaries, words the loop ladder's messages and reads a
+	// turn's end against the task; CheckEvery is the run's calls between
+	// its checks, 0 for none.
+	Summaries    bool `json:"summaries"`
+	LoopMessages bool `json:"loopMessages"`
+	Endings      bool `json:"endings"`
+	CheckEvery   int  `json:"checkEvery"`
+	// Active says whether the harness the policy chooses uses it: only
+	// agentry-harness does.
+	Active bool `json:"active"`
+	// Previous is the overseer before a change, empty for none.
+	Previous string `json:"previous,omitempty"`
+}
+
+// overseerOf is the overseer pol names, nil for none.
+func overseerOf(pol *policy.Policy) *overseerOut {
+	sm, ok := pol.OverseerSaved()
+	if !ok {
+		return nil
+	}
+	o := pol.OverseerBlock
+	return &overseerOut{Model: sm.Name, ID: sm.ID, Summaries: o.SummaryOn(), LoopMessages: o.RungsOn(), Endings: o.EndingOn(),
+		CheckEvery: o.Every(), Active: pol.RunContainerHarness() == policy.AgentryHarnessAdapter}
+}
+
+func newHarnessOverseerCmd() *cobra.Command {
+	var policyPath string
+	cmd := &cobra.Command{
+		Use:   "overseer [<saved-model>|off]",
+		Short: "Show, choose or turn off the overseer of the Agentry harness",
+		Long: "The overseer is a second model, one of your saved models, that reads the whole run as a view of\n" +
+			"its own and helps the run's model: it writes the summary that replaces a long conversation, words\n" +
+			"the message for a run going round in circles, reads a turn's end against the task, and checks the\n" +
+			"run every few calls, advising the run's model when it is stalled. It never ends a run, answers a\n" +
+			"permission or writes to you. Its requests and cost are part of the run's, and the receipt counts\n" +
+			"each. It is part of the Agentry harness (agentry harness use agentry-harness) and is off until\n" +
+			"you choose a model.\n\n" +
+			"The overseer's model needs a context window as large as your default model's and a provider the\n" +
+			"Agentry harness reaches. It is a setting of the policy's overseer block, which a client released\n" +
+			"before this setting existed refuses: update the CLI and Desktop on this computer first, or turn\n" +
+			"it off again with agentry harness overseer off. --overseer on agentry run uses one model for\n" +
+			"one run. With no argument, shows the overseer chosen.",
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pol, path, err := modelsPolicy(policyPath)
+			if err != nil {
+				return err
+			}
+			was := overseerOf(pol)
+			if len(args) == 1 {
+				next, err := pol.WithOverseer(args[0])
+				if err != nil {
+					return engine.Classify(engine.ExitUsage, err)
+				}
+				if next.OverseerBlock != nil {
+					if next.RunContainerHarness() != policy.AgentryHarnessAdapter {
+						return engine.Classify(engine.ExitUsage, fmt.Errorf("the overseer is part of the Agentry harness, and %s is the harness chosen: choose it first with agentry harness use %s", next.RunContainerHarness(), policy.AgentryHarnessAdapter))
+					}
+					if err := adapter.CheckOverseer(next); err != nil {
+						return engine.Classify(engine.ExitPolicy, err)
+					}
+				}
+				if err := policy.Save(path, next); err != nil {
+					return engine.Classify(engine.ExitPolicy, err)
+				}
+				pol = next
+			}
+			return sayOverseer(cmd, pol, path, was, len(args) == 1)
+		},
+	}
+	cmd.Flags().StringVar(&policyPath, "policy", "", "operator policy file (default ~/.agentry/runner/policy.yaml)")
+	return cmd
+}
+
+// sayOverseer prints the overseer pol names; changed says the command set it,
+// and was is what it was.
+func sayOverseer(cmd *cobra.Command, pol *policy.Policy, path string, was *overseerOut, changed bool) error {
+	now := overseerOf(pol)
+	if flags.jsonOut {
+		out := struct {
+			Overseer   *overseerOut `json:"overseer"`
+			PolicyPath string       `json:"policyPath"`
+			Previous   *overseerOut `json:"previous,omitempty"`
+		}{now, path, nil}
+		if changed && (was != nil) && (now == nil || was.ID != now.ID) {
+			out.Previous = was
+		}
+		return emitJSON(cmd.OutOrStdout(), out)
+	}
+	w := cmd.OutOrStdout()
+	if now == nil {
+		_, _ = fmt.Fprintln(w, "overseer: off")
+		if changed && was != nil {
+			_, _ = fmt.Fprintf(w, "(was %s)\n", was.Model)
+		}
+		return nil
+	}
+	_, _ = fmt.Fprintf(w, "overseer: %s, for %s\n", now.Model, pol.OverseerBlock.Occasions())
+	if !now.Active {
+		_, _ = fmt.Fprintf(w, "it is used only by the Agentry harness; %s is the harness chosen\n", pol.RunContainerHarness())
+	}
+	if changed {
+		_, _ = fmt.Fprintln(narration(cmd), "runs and sessions use it from their next start; a run or session under way finishes without it")
+		_, _ = fmt.Fprintln(narration(cmd), "note: an Agentry CLI or Agentry Desktop released before this setting existed refuses a policy that holds it; update them on this computer, or turn it off with agentry harness overseer off")
+	}
+	return nil
 }
 
 // harnessLabel is a container harness as a sentence names it.
@@ -109,7 +228,7 @@ func harnessLabel(name string) string {
 func sayHarness(cmd *cobra.Command, pol *policy.Policy, path, was string) error {
 	name := pol.RunContainerHarness()
 	runsOn := adapter.DefaultFor(pol)
-	out := harnessOut{Harness: name, Default: name == policy.DockerAgentAdapter, Choices: policy.ContainerHarnesses(), RunsOn: runsOn, PolicyPath: path}
+	out := harnessOut{Harness: name, Default: name == policy.DockerAgentAdapter, Choices: policy.ContainerHarnesses(), RunsOn: runsOn, PolicyPath: path, Overseer: overseerOf(pol)}
 	if was != "" && was != name {
 		out.Previous = was
 	}
@@ -128,6 +247,9 @@ func sayHarness(cmd *cobra.Command, pol *policy.Policy, path, was string) error 
 		_, _ = fmt.Fprintf(w, "harness: %s%s (unchanged)\n", harnessLabel(name), suffix)
 	default:
 		_, _ = fmt.Fprintf(w, "harness: %s%s (was %s)\n", harnessLabel(name), suffix, was)
+	}
+	if o := out.Overseer; o != nil {
+		_, _ = fmt.Fprintf(w, "overseer: %s, for %s\n", o.Model, pol.OverseerBlock.Occasions())
 	}
 	if runsOn != name {
 		_, _ = fmt.Fprintf(w, "the default model is paid by %s: runs on it use %s whatever this says\n",

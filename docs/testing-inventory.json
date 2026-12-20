@@ -539,7 +539,8 @@
             "TestTheContainerHarnessFromTheTerminal",
             "TestTheContainerHarnessSaysWhenASignInDecides",
             "TestSetupSaysTheHarnessAndKeepsTheChoice",
-            "TestDoctorNamesTheContainerHarness"
+            "TestDoctorNamesTheContainerHarness",
+            "TestTheOverseerFromTheTerminal"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2795,7 +2796,8 @@
             "TestASessionOfAnotherHarnessIsShownFromTheSessionsOwnEvents",
             "TestAReplyThatWasAskedForAgainIsCountedOnce",
             "TestALoopSummarysStreakAndASlowFirstByteAreShown",
-            "TestAnOverseersRequestIsNoRequestOfTheConversation"
+            "TestAnOverseersRequestIsNoRequestOfTheConversation",
+            "TestAnOverseersNotesAreListedAmongTheRuntimesNotices"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -5630,7 +5632,8 @@
             "TestTheRunnersOwnHarnessHasNoResultLimitToName",
             "TestCreditsCompileForTheHarnessesThatCanSpendThem",
             "TestAPlanFollowsThePolicysContainerHarness",
-            "TestAnOverseersEndpointPassesTheProxyAsTheModelsDoes"
+            "TestAnOverseersEndpointPassesTheProxyAsTheModelsDoes",
+            "TestAPlanRecordsTheOverseerThePolicyNames"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -10952,7 +10955,8 @@
           "tests": [
             "TestTheContainerHarnessIsOneOfTwo",
             "TestTheContainerHarnessIsKeptInThePolicyFile",
-            "TestTheDefaultFileNamesTheContainerHarnessKey"
+            "TestTheDefaultFileNamesTheContainerHarnessKey",
+            "TestTheOverseerIsKeptInThePolicyFileOnlyWhileSet"
           ],
           "fuzz": [],
           "benchmarks": [],

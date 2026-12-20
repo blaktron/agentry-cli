@@ -60,6 +60,11 @@ const (
 	KindError Kind = "error"
 	// KindOther is anything else the harness said, kept for the record.
 	KindOther Kind = "other"
+	// KindOverseer is a note of the overseer, the second model that reads the
+	// whole run: Text is one quiet line for it ("Checked the plan") and Detail
+	// what it said, for a client that lets the line be opened. It is never
+	// the agent's answer or the person's message.
+	KindOverseer Kind = "overseer"
 	// KindNotice is the runner's word to the person about the session, which
 	// a chat shows them and the harness never sees: a check of a persistent
 	// agent's share folder, a change it is restarting with.
@@ -88,6 +93,8 @@ type Event struct {
 	// Text is the message text (turns, chunks), the tool name (tool calls),
 	// or the error text.
 	Text string `json:"text,omitempty"`
+	// Detail is, on an overseer note, what the overseer said.
+	Detail string `json:"detail,omitempty"`
 	// Question is a question's id (KindQuestion).
 	Question string `json:"question,omitempty"`
 	// Synthetic marks a user turn the runner composed (an input notice).

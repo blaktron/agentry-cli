@@ -170,3 +170,51 @@ func TestAnOverseersEndpointPassesTheProxyAsTheModelsDoes(t *testing.T) {
 		t.Errorf("without an overseer: allow %v, plain %v", plain.Proxy.Allow, plain.Proxy.PlainHTTP)
 	}
 }
+
+// A plan records the overseer the policy names and the occasions it is on
+// for, so a plan made for other settings is made again, and the harness is
+// told it has one.
+func TestAPlanRecordsTheOverseerThePolicyNames(t *testing.T) {
+	m := parseManifest(t, pureTextYAML)
+	ws := workspaceFor(t, m, nil)
+	pol := policy.Default()
+	pol.Model = policy.Model{Provider: "custom", Name: "Qwen4-35B", BaseURL: "https://llm.internal:8443/v1", APIKeyEnv: "RUN_KEY", ContextWindow: 100000, ProxyAllow: []string{"llm.internal:8443"}}
+	pol.ContainerHarness = policy.AgentryHarnessAdapter
+	if err := pol.AddProvider("openai", policy.Provider{APIKeyEnv: "OPENAI_API_KEY", ProxyAllow: []string{"api.openai.com:443"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pol.AddModel(policy.SavedModel{Name: "Reader", Provider: "openai", Model: "gpt-5.5", ContextWindow: 400000}); err != nil {
+		t.Fatal(err)
+	}
+	with, err := pol.WithOverseer("Reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := OverseerOf(pol); got != nil {
+		t.Errorf("a policy with none: %+v", got)
+	}
+	ref := OverseerOf(with)
+	if ref == nil || ref.Name != "Reader" || ref.Settings != "summary=true,rungs=true,ending=true,every=8" {
+		t.Fatalf("the reference: %+v", ref)
+	}
+	over, _, ok, err := with.Overseer()
+	if err != nil || !ok {
+		t.Fatalf("overseer: %v %v", ok, err)
+	}
+	plan, err := Compile(Inputs{
+		Manifest: m, Digest: "sha256:0123456789abcdef", Source: "local", WorkspaceDir: ws, AdapterName: adapter.AgentryHarnessAdapterName,
+		Policy: with, PolicySHA: "fixedpolicysha", RunnerImage: "agentry-runner:test", Overseer: &over,
+	}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Harness.Overseer == nil || *plan.Harness.Overseer != *ref || !plan.Harness.Agent.Overseer {
+		t.Errorf("the plan: %+v, agent %v", plan.Harness.Overseer, plan.Harness.Agent.Overseer)
+	}
+	// An occasion turned off is another setting, and so another plan.
+	no := false
+	with.OverseerBlock.Ending = &no
+	if other := OverseerOf(with); other.Settings == ref.Settings {
+		t.Errorf("one plan for two settings: %s", other.Settings)
+	}
+}

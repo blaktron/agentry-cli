@@ -1498,7 +1498,7 @@ func (s *liveSession) handle(ev adapter.Event) {
 			s.overseer.Guidance++
 			s.mu.Unlock()
 		}
-		s.emit(session.Event{Kind: session.KindOther, Text: ev.Text, Raw: ev.Raw})
+		s.emit(session.Event{Kind: session.KindOverseer, Text: overseerLine(ev), Detail: ev.Text, Raw: ev.Raw})
 	case adapter.EventOverseerFailed:
 		s.mu.Lock()
 		s.overseer.Failed++
@@ -2257,4 +2257,19 @@ func withCostBudget(enforced map[string]string, ceiling, reported float64) map[s
 	}
 	out["budgets.cost"] = line
 	return out
+}
+
+// overseerLine is the quiet line a session shows for an overseer's note.
+func overseerLine(ev adapter.Event) string {
+	switch {
+	case ev.Verdict == "met":
+		return "Read the run against the task"
+	case ev.Verdict == "not_yet":
+		return "Found the task not yet met"
+	case ev.Verdict == "cannot_be_met":
+		return "Found the task cannot be met"
+	case ev.Guided:
+		return "Checked the plan and sent guidance"
+	}
+	return "Checked the plan"
 }

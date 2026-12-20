@@ -73,6 +73,9 @@ type Input struct {
 	// read the whole conversation, nil for none. Only that adapter takes
 	// one; the others ignore it.
 	Overseer *policy.Model
+	// OverseerPolicy is the overseer's settings: which occasions are on and
+	// how often it checks. Nil takes them all on.
+	OverseerPolicy *policy.OverseerPolicy
 }
 
 // Result is what an adapter compiles.
