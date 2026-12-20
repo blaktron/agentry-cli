@@ -1492,6 +1492,13 @@ func (s *liveSession) handle(ev adapter.Event) {
 		if first {
 			s.endWith(session.EndOrgPolicy)
 		}
+	case adapter.EventOverseerNote:
+		if ev.Guided {
+			s.mu.Lock()
+			s.overseer.Guidance++
+			s.mu.Unlock()
+		}
+		s.emit(session.Event{Kind: session.KindOther, Text: ev.Text, Raw: ev.Raw})
 	case adapter.EventOverseerFailed:
 		s.mu.Lock()
 		s.overseer.Failed++

@@ -1910,6 +1910,10 @@ func (c *eventCollector) record(ev adapter.Event) {
 		c.compactions.Add(ev.Text)
 	case adapter.EventOverseerFailed:
 		c.overseer.Failed++
+	case adapter.EventOverseerNote:
+		if ev.Guided {
+			c.overseer.Guidance++
+		}
 	case adapter.EventModelRetry:
 		// What the failed attempt streamed is part of no message: the
 		// request is sent again and its reply starts over.

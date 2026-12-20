@@ -2450,7 +2450,11 @@
             "TestTheExecutorsRequestsKeepTheirBeginningAcrossAnOverseersSummary",
             "TestAnOverseerThatFailsLeavesTheSummaryToTheModel",
             "TestTheOverseersViewOutlivesTheExecutorsSummariesAndIsSummarisedAtItsOwnPoint",
-            "TestTheOverseerIsSentNoToolOnAnyOfTheFourAPIs"
+            "TestTheOverseerIsSentNoToolOnAnyOfTheFourAPIs",
+            "TestThePeriodicCheckKeepsTheLedgerAndGuidesWhereTheRunIsStalled",
+            "TestACheckThatFailsOrIsStillAskedWhenTheTurnEndsLeavesTheRunAlone",
+            "TestWithAnOverseerTheRunsModelIsSummarisedAtItsWorkingSize",
+            "TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12642,7 +12646,8 @@
             "TestTheOverseersViewIgnoresTheRunsModelsSummariesAndClears",
             "TestTheOverseersViewIsAPureFunctionThatOnlyGrowsAtItsEnd",
             "TestTheOverseersOwnSummaryReplacesItsViewAndNoOtherSummaryDoes",
-            "TestAnEmptyRecordGivesNoView"
+            "TestAnEmptyRecordGivesNoView",
+            "TestTheNewestLedgerBeforeASummaryFollowsIt"
           ],
           "fuzz": [],
           "benchmarks": [],

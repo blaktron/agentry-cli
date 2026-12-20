@@ -335,7 +335,7 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 	// view of the record. The model writes it, as it would without one,
 	// when the overseer cannot.
 	writtenBy := ""
-	if h.overseerOn() {
+	if h.overseerSummarises() {
 		if text, ok := h.overseerSummary(ctx, reason); ok {
 			summary, writtenBy = text, convo.ByOverseer
 		}
@@ -469,6 +469,9 @@ func (h *Harness) keepBudget() int {
 	// so what is kept is a share of it and not of a far larger window.
 	if c := h.cfg.Compaction; c != nil && c.MaxTokens > 0 && (w <= 0 || int64(c.MaxTokens) < w) {
 		w = int64(c.MaxTokens)
+	}
+	if work := h.workingSize(); work > 0 && (w <= 0 || work < w) {
+		w = work
 	}
 	if w > 0 {
 		return int(float64(w) * h.rate() / 8)

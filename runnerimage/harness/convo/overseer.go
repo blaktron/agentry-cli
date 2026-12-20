@@ -37,7 +37,9 @@ func OverseerLive(entries []Entry) int {
 // some servers. Like Project it is a pure function of the entries.
 func ProjectOverseer(entries []Entry) []llm.Message {
 	var parts []llm.Part
-	text := func(s string) { parts = append(parts, llm.Part{Kind: llm.Text, Text: s}) }
+	// Each part ends its own line, so a server that reads the parts as
+	// one text still reads them apart.
+	text := func(s string) { parts = append(parts, llm.Part{Kind: llm.Text, Text: s + "\n\n"}) }
 	start := OverseerLive(entries)
 	for i := len(entries) - 1; i >= 0; i-- {
 		if entries[i].Kind == KindOverseerCompaction {
@@ -54,6 +56,10 @@ func ProjectOverseer(entries []Entry) []llm.Message {
 		noteCalls(names, e)
 		switch e.Kind {
 		case KindUser:
+			// Its own guidance is in the view as its own reply.
+			if e.Note == NoteOverseer {
+				continue
+			}
 			if Runtime(e.Note) {
 				text("Runtime: " + e.Text)
 			} else {
@@ -69,6 +75,8 @@ func ProjectOverseer(entries []Entry) []llm.Message {
 			}
 		case KindOverseer:
 			text("You, earlier (" + e.Reason + "): " + e.Text)
+		case KindLedger:
+			text("You, earlier (ledger): " + e.Text)
 		}
 	}
 	if len(parts) == 0 {

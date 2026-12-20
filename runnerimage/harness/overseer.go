@@ -68,6 +68,10 @@ func (h *Harness) UseOverseer(c llm.Client) { h.over = c }
 // overseerOn reports whether the run has an overseer.
 func (h *Harness) overseerOn() bool { return h.over != nil && h.cfg.Overseer != nil }
 
+// overseerSummarises reports whether the overseer writes the run's
+// summaries.
+func (h *Harness) overseerSummarises() bool { return h.overseerOn() && !h.cfg.Overseer.NoSummary }
+
 // overseerWindow is the overseer's model's window in tokens, zero when
 // unknown.
 func (h *Harness) overseerWindow() int64 { return int64(h.cfg.Overseer.Model.ContextWindow) }
@@ -156,19 +160,33 @@ func (h *Harness) overseerPoint() float64 {
 	return max(at, 0)
 }
 
-// ask sends the overseer one request: its view of the record with ask last.
-// It records the reply's count and, when keep, the reply itself under
-// occasion. It returns the reply's text.
-func (h *Harness) ask(ctx context.Context, occasion, ask string, maxTokens int, keep bool) (string, error) {
+// overseerCall is one request to the overseer, built from the record as it
+// stands, so it can be sent while the record goes on growing.
+type overseerCall struct {
+	system    string
+	msgs      []llm.Message
+	maxTokens int
+	estimate  int64
+}
+
+// prepareAsk builds a request: the overseer's view of the record with ask
+// last.
+func (h *Harness) prepareAsk(ask string, maxTokens int) overseerCall {
 	system := h.overseerPrompt()
 	msgs := h.overseerView(ask)
-	reply, err := h.streamTo(ctx, h.over, false, llm.Request{
-		System: system, Messages: msgs, MaxTokens: maxTokens,
-	}, func(llm.Delta) {})
-	if err != nil {
-		return "", err
-	}
-	if err := h.overseerUsage(reply, occasion, h.overseerSize(system, msgs)); err != nil {
+	return overseerCall{system: system, msgs: msgs, maxTokens: maxTokens, estimate: h.overseerSize(system, msgs)}
+}
+
+// send sends the request. It reads nothing of the harness that changes, so
+// it may run beside the run's own requests.
+func (h *Harness) sendAsk(ctx context.Context, c overseerCall) (*answered, error) {
+	return h.streamTo(ctx, h.over, false, llm.Request{System: c.system, Messages: c.msgs, MaxTokens: c.maxTokens}, func(llm.Delta) {})
+}
+
+// finishAsk records an answered request's count and returns its text. With
+// keep the text is recorded as the overseer's reply under occasion.
+func (h *Harness) finishAsk(reply *answered, c overseerCall, occasion string, keep bool) (string, error) {
+	if err := h.overseerUsage(reply, occasion, c.estimate); err != nil {
 		return "", err
 	}
 	var text strings.Builder
@@ -193,6 +211,18 @@ func (h *Harness) ask(ctx context.Context, occasion, ask string, maxTokens int, 
 		}
 	}
 	return out, nil
+}
+
+// ask sends the overseer one request: its view of the record with ask last.
+// It records the reply's count and, when keep, the reply itself under
+// occasion. It returns the reply's text.
+func (h *Harness) ask(ctx context.Context, occasion, ask string, maxTokens int, keep bool) (string, error) {
+	c := h.prepareAsk(ask, maxTokens)
+	reply, err := h.sendAsk(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	return h.finishAsk(reply, c, occasion, keep)
 }
 
 // overseerUsage records one answered overseer request and reports it. The
@@ -302,9 +332,21 @@ func (h *Harness) overseerSummary(ctx context.Context, reason string) (summary s
 	if c := h.cfg.Compaction; c != nil && c.Checkpoint != "" {
 		ask += " " + c.Checkpoint
 	}
+	ask += summaryLedgerAsk
 	err := h.overseerFitView(ctx, ask)
 	if err == nil {
-		summary, err = h.ask(ctx, proto.OccasionSummary, ask, budget, true)
+		var text string
+		if text, err = h.ask(ctx, proto.OccasionSummary, ask, budget, false); err == nil {
+			var ledger string
+			summary, ledger = splitAt(text, ledgerMarker)
+			if summary == "" {
+				err = errors.New("the overseer's reply held no summary")
+			} else if err = h.log.Append(convo.Entry{Kind: convo.KindOverseer, Text: summary, Reason: proto.OccasionSummary}); err == nil && ledger != "" {
+				// The ledger is recorded before the summary, so the
+				// summary is followed by it.
+				_, err = h.recordLedger(ledger)
+			}
+		}
 	}
 	if err != nil {
 		if ctx.Err() != nil {

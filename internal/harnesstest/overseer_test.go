@@ -3,6 +3,7 @@ package harnesstest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -101,7 +102,7 @@ func TestTheOverseerWritesTheSummaryFromTheWholeRecord(t *testing.T) {
 			t.Errorf("the overseer's view lacks %q:\n%s", want, view)
 		}
 	}
-	if !strings.HasSuffix(strings.TrimSpace(view), "Keep the task, in the words the person used.") {
+	if !strings.HasSuffix(strings.TrimSpace(view), "Next: <the next thing that matters>") || !strings.Contains(view, "Keep the task, in the words the person used.") {
 		t.Errorf("the ask is not last in the view:\n%s", view)
 	}
 
@@ -279,5 +280,191 @@ func TestTheOverseerIsSentNoToolOnAnyOfTheFourAPIs(t *testing.T) {
 				t.Errorf("the executor was not sent the overseer's summary")
 			}
 		})
+	}
+}
+
+// checkedRun is a run of six calls and an answer on a model with a window of
+// 100,000 tokens, with an overseer that checks every two calls.
+func checkedRun(t *testing.T, dir string, over *scriptedmodel.Server, extra map[string]any) (*scriptedmodel.Server, []proto.Event) {
+	t.Helper()
+	small := scriptedmodel.Usage{Input: 100, Output: 10}
+	steps := []scriptedmodel.Step{}
+	for i := 1; i <= 6; i++ {
+		steps = append(steps, asks(fmt.Sprintf("c%d", i), "fs_read", fmt.Sprintf(`{"path":"f%d.txt"}`, i)).WithUsage(small))
+	}
+	steps = append(steps, scriptedmodel.Text("Done.").WithUsage(small))
+	model := scriptedmodel.New(t, steps...)
+	g := newGateway(t, "fs_read")
+	e := map[string]any{"checkEvery": 2}
+	for k, v := range extra {
+		e[k] = v
+	}
+	code, events, stderr := run(t, model, g, runOpts{dir: dir, task: "Read the files.", configEdit: overseerOn(over, e)})
+	if code != harness.ExitAnswered {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	return model, events
+}
+
+const stalledLedger = "Goal: read the files\nDone: f1\nOpen: the rest\nProgress: no\nGoing round: yes\nNext: read f2"
+
+func TestThePeriodicCheckKeepsTheLedgerAndGuidesWhereTheRunIsStalled(t *testing.T) {
+	dir := t.TempDir()
+	over := scriptedmodel.New(t,
+		// The first check asks for the ledger alone, and it says no progress.
+		scriptedmodel.Text(stalledLedger).WithUsage(scriptedmodel.Usage{Input: 300, Output: 40}),
+		// The second, for a stalled run, may add guidance.
+		scriptedmodel.Text(stalledLedger+"\nGUIDANCE\nYou are re-reading what you have; list the folder first, then read what is missing.").WithUsage(scriptedmodel.Usage{Input: 400, Output: 60}),
+		scriptedmodel.Text("Goal: read the files\nProgress: yes\nGoing round: no\nGUIDANCE\nnone").WithUsage(scriptedmodel.Usage{Input: 500, Output: 20}),
+	)
+	model, events := checkedRun(t, dir, over, nil)
+
+	oreqs := over.Requests()
+	// A third check, begun after the last call but one, is settled with the
+	// turn: it may or may not have reached its server by then.
+	if len(oreqs) < 2 {
+		t.Fatalf("the overseer was asked %d times, want 2 or 3", len(oreqs))
+	}
+	if first := oreqs[0].Messages[0].Text; !strings.Contains(first, "progress ledger alone") || strings.Contains(first, "GUIDANCE") {
+		t.Errorf("the first check asks for guidance too:\n%s", first)
+	}
+	if second := oreqs[1].Messages[0].Text; !strings.Contains(second, "may be stalled") || !strings.Contains(second, "GUIDANCE") {
+		t.Errorf("the second check does not ask for guidance:\n%s", second)
+	}
+	for i, r := range oreqs {
+		if len(r.Tools) != 0 || r.MaxTokens != proto.OverseerGuidanceTokens {
+			t.Errorf("check %d: tools %v, limit %d", i+1, r.Tools, r.MaxTokens)
+		}
+	}
+	// A check begun after the second call is read before the fourth request
+	// and its guidance, if any, closes that request.
+	reqs := model.Requests()
+	if len(reqs) != 7 {
+		t.Fatalf("the executor made %d requests, want 7", len(reqs))
+	}
+	for i, r := range reqs {
+		body := string(r.Body)
+		if strings.Contains(body, "overseer, which reads the whole run") != (i == 5 || i == 6) {
+			t.Errorf("request %d: guidance present is %v", i+1, i != 5 && i != 6)
+		}
+	}
+	last := lastMessage(t, reqs[5])
+	if last.Role != "user" || !strings.Contains(last.Text, runtimeNote+"the overseer, which reads the whole run, has this to say about where it stands:\n\nYou are re-reading what you have") {
+		t.Errorf("request 6 ends with: %+v", last)
+	}
+	// Appended, never inserted: each request begins with the one before.
+	for i := 1; i < len(reqs); i++ {
+		if err := scriptedmodel.PrefixOf(reqs[i-1], reqs[i]); err != nil {
+			t.Errorf("request %d does not begin with request %d: %v", i+1, i, err)
+		}
+	}
+
+	var stalls []int
+	var guided, notes int
+	for _, e := range entries(t, dir, "run-1") {
+		if e.Kind == convo.KindLedger {
+			stalls = append(stalls, e.Stall)
+		}
+		if e.Kind == convo.KindUser && e.Note == convo.NoteOverseer {
+			guided++
+		}
+	}
+	// No progress twice: the count rises, and rises again.
+	if len(stalls) < 2 || fmt.Sprint(stalls[:2]) != "[1 2]" || guided != 1 {
+		t.Errorf("stall counts %v, %d guidance notes", stalls, guided)
+	}
+	for _, ev := range events {
+		if ev.Type == proto.TypeWarning && ev.Code == proto.WarnOverseer {
+			notes++
+		}
+	}
+	if notes < 2 {
+		t.Errorf("%d overseer warnings, want 2 or more: %s", notes, types(events))
+	}
+}
+
+func TestACheckThatFailsOrIsStillAskedWhenTheTurnEndsLeavesTheRunAlone(t *testing.T) {
+	over := scriptedmodel.New(t, scriptedmodel.Overloaded("busy"), scriptedmodel.Overloaded("busy"), scriptedmodel.Overloaded("busy"))
+	model, events := checkedRun(t, t.TempDir(), over, nil)
+	if len(model.Requests()) != 7 {
+		t.Errorf("the executor made %d requests, want 7", len(model.Requests()))
+	}
+	var failed bool
+	for _, ev := range events {
+		if ev.Type == proto.TypeWarning && ev.Code == proto.WarnOverseerFailed && ev.Reason == proto.OccasionCheck {
+			failed = true
+		}
+	}
+	if !failed {
+		t.Errorf("no failed check in: %s", types(events))
+	}
+}
+
+func TestWithAnOverseerTheRunsModelIsSummarisedAtItsWorkingSize(t *testing.T) {
+	// The window is 4000 tokens and the threshold half of it: a request of
+	// 1100 is no reason for a summary until the overseer's working size, a
+	// quarter of the window, is in force.
+	run3 := func(edit func(map[string]any)) (summaries, overseerAsked int, ledger bool, dir string) {
+		over := scriptedmodel.New(t, scriptedmodel.Text("SUMMARY BY THE OVERSEER.\nLEDGER\nGoal: g\nProgress: yes\nGoing round: no"))
+		small := scriptedmodel.Usage{Input: 1100, Output: 10}
+		model := scriptedmodel.New(t,
+			asks("c1", "fs_read", `{"path":"a.txt"}`).WithUsage(small),
+			asks("c2", "fs_read", `{"path":"b.txt"}`).WithUsage(small),
+			asks("c3", "fs_read", `{"path":"c.txt"}`).WithUsage(scriptedmodel.Usage{Input: 1500, Output: 10}),
+			scriptedmodel.Text("Done.").WithUsage(small),
+		)
+		dir = t.TempDir()
+		code, _, stderr := run(t, model, newGateway(t, "fs_read"), runOpts{dir: dir, task: "Read.", configEdit: both(compaction(4000), edit)})
+		if code != harness.ExitAnswered {
+			t.Fatalf("exit %d, stderr: %s", code, stderr)
+		}
+		for _, e := range entries(t, dir, "run-1") {
+			if e.Kind == convo.KindCompaction {
+				summaries++
+			}
+			if e.Kind == convo.KindLedger {
+				ledger = true
+			}
+		}
+		return summaries, len(over.Requests()), ledger, dir
+	}
+	if n, _, _, _ := run3(func(map[string]any) {}); n != 0 {
+		t.Fatalf("a run with no overseer was summarised %d times", n)
+	}
+	over := scriptedmodel.New(t)
+	_ = over
+	var asked int
+	withOverseer := func(c map[string]any) {
+		o := scriptedmodel.New(t, scriptedmodel.Text("SUMMARY BY THE OVERSEER.\nLEDGER\nGoal: g\nProgress: yes\nGoing round: no"), scriptedmodel.Text("SUMMARY BY THE OVERSEER.\nLEDGER\nGoal: g\nProgress: yes\nGoing round: no"))
+		overseerOn(o, nil)(c)
+		t.Cleanup(func() { asked = len(o.Requests()) })
+	}
+	n, _, ledger, dir := run3(withOverseer)
+	if n == 0 || !ledger {
+		t.Fatalf("with an overseer: %d summaries, ledger %v", n, ledger)
+	}
+	// The ledger the overseer wrote with the summary follows it.
+	var summary string
+	for _, e := range entries(t, dir, "run-1") {
+		if e.Kind == convo.KindCompaction {
+			summary = e.Text
+		}
+	}
+	if !strings.Contains(summary, "SUMMARY BY THE OVERSEER.") || strings.Contains(summary, "LEDGER") {
+		t.Errorf("the stored summary: %s", summary)
+	}
+	_ = asked
+}
+
+func TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest(t *testing.T) {
+	over := scriptedmodel.New(t, scriptedmodel.Text("SUMMARY BY THE OVERSEER.\n**LEDGER**\nGoal: read a.txt\nProgress: yes\nGoing round: no\nNext: say it"))
+	model, _ := overseeRun(t, t.TempDir(), over, overseerOn(over, nil))
+	after := model.Requests()[4].Messages[0].Text
+	want := "SUMMARY BY THE OVERSEER."
+	if !strings.Contains(after, want) || !strings.HasSuffix(after, "\n\n"+runtimeNote+"the overseer's progress ledger of the run, from its view of the whole conversation:\nGoal: read a.txt\nProgress: yes\nGoing round: no\nNext: say it") {
+		t.Errorf("the request after the summary:\n%s", after)
+	}
+	if !strings.Contains(over.Requests()[0].Messages[0].Text, "write a line holding only LEDGER") {
+		t.Errorf("the summary was not asked to carry a ledger")
 	}
 }

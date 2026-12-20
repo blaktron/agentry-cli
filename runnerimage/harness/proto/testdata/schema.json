@@ -93,7 +93,9 @@
       "systemNotes": "bool, optional"
     },
     "overseer": {
+      "checkEvery": "int, optional",
       "compactAt": "int, optional",
+      "guidanceTokens": "int, optional",
       "model": {
         "api": "string",
         "baseUrl": "string, optional",
@@ -134,7 +136,9 @@
         "strictTools": "bool, optional",
         "systemNotes": "bool, optional"
       },
-      "threshold": "float64, optional"
+      "noSummary": "bool, optional",
+      "threshold": "float64, optional",
+      "workingTokens": "int, optional"
     },
     "results": {
       "maxBytes": "int"

@@ -746,6 +746,10 @@ type OverseerUsage struct {
 	// carry on from, and Views the summaries it made of its own view.
 	Summaries int `json:"summaries,omitempty"`
 	Views     int `json:"views,omitempty"`
+	// Checks counts its periodic checks of the run, and Guidance the times
+	// it sent the run's model guidance.
+	Checks   int `json:"checks,omitempty"`
+	Guidance int `json:"guidance,omitempty"`
 	// Failed counts the times it could not be had for what it was asked,
 	// and the run's model did the work.
 	Failed int `json:"failed,omitempty"`
@@ -763,13 +767,15 @@ func (o *OverseerUsage) Add(what string, in, out int64, cost float64) {
 		o.Summaries++
 	case "own":
 		o.Views++
+	case "check":
+		o.Checks++
 	}
 }
 
 // Plus is the two shares together.
 func (o OverseerUsage) Plus(p OverseerUsage) OverseerUsage {
 	return OverseerUsage{Requests: o.Requests + p.Requests, InputTokens: o.InputTokens + p.InputTokens, OutputTokens: o.OutputTokens + p.OutputTokens,
-		CostUSD: o.CostUSD + p.CostUSD, Summaries: o.Summaries + p.Summaries, Views: o.Views + p.Views, Failed: o.Failed + p.Failed}
+		CostUSD: o.CostUSD + p.CostUSD, Summaries: o.Summaries + p.Summaries, Views: o.Views + p.Views, Checks: o.Checks + p.Checks, Guidance: o.Guidance + p.Guidance, Failed: o.Failed + p.Failed}
 }
 
 // MaxToolNames is the most different tools CallsByTool counts by name. The

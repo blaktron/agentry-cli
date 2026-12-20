@@ -160,6 +160,10 @@ type Harness struct {
 	overlap map[string]bool
 	// over is the client the overseer's requests go to, nil without one.
 	over llm.Client
+	// check is the overseer's periodic check under way, and checkCalls the
+	// calls made since the last was started.
+	check      *check
+	checkCalls int
 	// relist says the source's tool list changed and was not read again
 	// yet.
 	relist bool
@@ -497,6 +501,8 @@ func (h *Harness) Finish(ctx context.Context, text string) (string, error) {
 // when note is empty, the runner's last ask when it is NoteFinal.
 func (h *Harness) prompt(ctx context.Context, text, note string) (string, error) {
 	words := note == convo.NoteFinal
+	// A check still under way when the turn ends is settled with it.
+	defer h.settleCheck()
 	h.turn = ctx
 	h.said.Reset()
 	// A turn's first request follows a wait for the person, long enough
@@ -548,6 +554,9 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 			return h.end(proto.EndMaxSteps, ""), nil
 		}
 		if err := h.refreshTools(ctx); err != nil {
+			return h.endFailed(proto.ClassHarness, err)
+		}
+		if err := h.takeCheck(ctx, step); err != nil {
 			return h.endFailed(proto.ClassHarness, err)
 		}
 		if !shortened && h.nearWindow() {
@@ -819,6 +828,9 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 				}
 			}
 		}
+		// The overseer's periodic check, when it is due, runs beside the
+		// request that follows.
+		h.startCheck(ctx, step, len(calls))
 		// So does what the runner sent while they ran.
 		if _, err := h.steered(); err != nil {
 			return h.endFailed(proto.ClassHarness, err)
@@ -865,6 +877,11 @@ func (h *Harness) summariseAt() float64 {
 		return 0
 	}
 	at := float64(c.MaxTokens)
+	// With an overseer to hold the thread, the model is summarised at a
+	// working size well inside its window.
+	if work := float64(h.workingSize()); work > 0 && (at <= 0 || work < at) {
+		at = work
+	}
 	if w > 0 {
 		share := min(c.Threshold*float64(w), float64(w-int64(h.summaryBudget())-w/20))
 		if at <= 0 || share < at {

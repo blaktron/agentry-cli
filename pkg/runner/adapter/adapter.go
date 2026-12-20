@@ -200,6 +200,10 @@ const (
 	// EventOverseerFailed says the overseer could not be had for what it
 	// was asked and the run's model did it. Text is why.
 	EventOverseerFailed EventKind = "overseer_failed"
+	// EventOverseerNote says the overseer checked the run: Text is what it
+	// said to the run's model, or that it found the run on track. It counts
+	// in the envelope with the overseer's requests.
+	EventOverseerNote EventKind = "overseer_note"
 	// EventCommandRefused says the harness did not take a command the
 	// runner wrote to it, as things stood (a prompt during a turn, an
 	// answer to nothing asked). Its session goes on. Text is the harness's
@@ -294,6 +298,9 @@ type Event struct {
 	// Text what it was asked for.
 	Role        string
 	RoleCostUSD float64
+	// Guided is set on EventOverseerNote when the overseer sent the run's
+	// model guidance.
+	Guided bool
 	// InputTokens/OutputTokens/CostUSD are set on EventUsage.
 	InputTokens  int64
 	OutputTokens int64

@@ -90,7 +90,23 @@ type Overseer struct {
 	// CompactAt is a size in tokens at which its view is summarised
 	// whatever the window, when that comes first. Zero sets none.
 	CompactAt int `json:"compactAt,omitempty"`
+	// WorkingTokens is the size in tokens at which the run's own model is
+	// summarised while the overseer is on, which holds the thread the
+	// summaries drop. Zero is a quarter of the run's model's window.
+	WorkingTokens int `json:"workingTokens,omitempty"`
+	// CheckEvery asks the overseer for a periodic check after this many of
+	// the run's calls, beside the run's next request. Zero asks for none.
+	CheckEvery int `json:"checkEvery,omitempty"`
+	// GuidanceTokens is the most output a periodic check may use. Zero is
+	// OverseerGuidanceTokens.
+	GuidanceTokens int `json:"guidanceTokens,omitempty"`
+	// NoSummary leaves the summaries to the run's own model.
+	NoSummary bool `json:"noSummary,omitempty"`
 }
+
+// OverseerGuidanceTokens is the most output a periodic check uses when the
+// configuration gives none.
+const OverseerGuidanceTokens = 1024
 
 // OverseerThreshold is the share of the overseer's window at which its own
 // view is summarised when the configuration gives none.
@@ -406,6 +422,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	switch {
 	case c.Overseer != nil && (c.Overseer.Threshold < 0 || c.Overseer.Threshold >= 1 || c.Overseer.CompactAt < 0):
 		return Config{}, fmt.Errorf("harness configuration: overseer.threshold must be below 1, and overseer.threshold and overseer.compactAt not negative")
+	case c.Overseer != nil && (c.Overseer.WorkingTokens < 0 || c.Overseer.CheckEvery < 0 || c.Overseer.GuidanceTokens < 0):
+		return Config{}, fmt.Errorf("harness configuration: overseer.workingTokens, overseer.checkEvery and overseer.guidanceTokens must not be negative")
 	case c.Gateway.URL == "":
 		return Config{}, fmt.Errorf("harness configuration: gateway.url is empty")
 	case c.Gateway.TokenEnv == "":
@@ -588,6 +606,11 @@ const (
 	// asked, and the run's own model did it instead. Reason is what it was
 	// asked for, one of the Occasion constants; Text says why not.
 	WarnOverseerFailed = "overseer_failed"
+	// WarnOverseer: the overseer checked the run. Reason is what it was
+	// asked for (an Occasion constant), Count the run's stall count after
+	// its ledger, and Text what it said to the run's model, or that it found
+	// the run on track.
+	WarnOverseer = "overseer"
 	// WarnRetry: a model request failed and is sent again. Class is the
 	// failure's, Count the attempt, WaitMs the wait before it is sent, and
 	// RetryAfterSeconds what the server asked for when it asked. What the
@@ -686,6 +709,12 @@ const (
 	// OccasionSummary: to write the summary the run's conversation is
 	// replaced by.
 	OccasionSummary = "summary"
+	// ReasonGuidance is the reason of an overseer warning that carries
+	// guidance for the run's model.
+	ReasonGuidance = "guidance"
+	// OccasionCheck: to keep its ledger and, where the run is stalled, to
+	// say what to do about it, every few calls.
+	OccasionCheck = "check"
 	// OccasionOwn: to write the summary its own view is replaced by.
 	OccasionOwn = "own"
 )

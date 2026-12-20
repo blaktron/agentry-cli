@@ -604,6 +604,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventModelRetry, Text: ev.Text, Raw: raw}}
 		case proto.WarnOverseerFailed:
 			return []Event{{Kind: EventOverseerFailed, Text: ev.Text, Raw: raw}}
+		case proto.WarnOverseer:
+			return []Event{{Kind: EventOverseerNote, Text: ev.Text, Guided: ev.Reason == "guidance", Raw: raw}}
 		case proto.WarnCompactionFailed:
 			// Why a summary was wanted, as for one made; the harness's
 			// words when it gave no reason.

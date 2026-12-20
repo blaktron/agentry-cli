@@ -31,7 +31,7 @@ func overseerRecord() []Entry {
 func text(m []llm.Message) string {
 	var b strings.Builder
 	for _, p := range m[0].Parts {
-		b.WriteString(p.Text + "\n---\n")
+		b.WriteString(strings.TrimRight(p.Text, "\n") + "\n---\n")
 	}
 	return b.String()
 }
@@ -99,5 +99,44 @@ func TestTheOverseersOwnSummaryReplacesItsViewAndNoOtherSummaryDoes(t *testing.T
 func TestAnEmptyRecordGivesNoView(t *testing.T) {
 	if got := ProjectOverseer([]Entry{{Kind: KindHeader}}); got != nil {
 		t.Errorf("view: %+v", got)
+	}
+}
+
+func TestTheNewestLedgerBeforeASummaryFollowsIt(t *testing.T) {
+	rec := []Entry{
+		{Kind: KindHeader, Version: Version, Conversation: "c"},
+		{Kind: KindUser, Text: "Read a.txt."},
+		{Kind: KindAssistant, Parts: []llm.Part{{Kind: llm.Text, Text: "Reading."}}},
+		{Kind: KindLedger, Text: "Goal: old", Stall: 1},
+		{Kind: KindLedger, Text: "Goal: newest", Stall: 0},
+		{Kind: KindCompaction, Text: "SUMMARY"},
+		// A ledger written after the summary does not change what the
+		// summary says: the run's requests keep their beginning.
+		{Kind: KindLedger, Text: "Goal: later"},
+		{Kind: KindUser, Text: "Go on."},
+	}
+	got := Project(rec)
+	want := "SUMMARY\n\n" + LedgerHead + "Goal: newest"
+	if len(got) != 1 || got[0].Parts[0].Text != want {
+		t.Errorf("the summary's message: %+v", got)
+	}
+	if strings.Contains(got[0].Parts[0].Text, "later") || strings.Contains(got[0].Parts[0].Text, "old") {
+		t.Errorf("the summary carries another ledger: %q", got[0].Parts[0].Text)
+	}
+	// With no ledger the summary stands as it was.
+	rec = append(rec[:3], rec[5], rec[7])
+	if got := Project(rec); got[0].Parts[0].Text != "SUMMARY" {
+		t.Errorf("a summary with no ledger: %q", got[0].Parts[0].Text)
+	}
+	// The overseer's own view shows its ledgers where it wrote them, and
+	// its guidance once, as its own reply.
+	view := text(ProjectOverseer([]Entry{
+		{Kind: KindUser, Text: "Task."},
+		{Kind: KindLedger, Text: "Goal: g"},
+		{Kind: KindOverseer, Text: "Try another way.", Reason: "guidance"},
+		{Kind: KindUser, Note: NoteOverseer, Text: "Note from the agent runtime, not the user: Try another way."},
+	}))
+	if !strings.Contains(view, "You, earlier (ledger): Goal: g") || strings.Count(view, "Try another way.") != 1 {
+		t.Errorf("the overseer's view:\n%s", view)
 	}
 }

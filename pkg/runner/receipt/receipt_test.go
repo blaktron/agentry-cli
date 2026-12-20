@@ -519,8 +519,10 @@ usage.lengthRecoveries.toolCall
 usage.loopNudges
 usage.outputTokens
 usage.overseer
+usage.overseer.checks
 usage.overseer.costUsd
 usage.overseer.failed
+usage.overseer.guidance
 usage.overseer.inputTokens
 usage.overseer.outputTokens
 usage.overseer.requests
@@ -613,8 +615,10 @@ usage.lengthRecoveries.reasoning
 usage.lengthRecoveries.toolCall
 usage.loopNudges
 usage.overseer
+usage.overseer.checks
 usage.overseer.costUsd
 usage.overseer.failed
+usage.overseer.guidance
 usage.overseer.inputTokens
 usage.overseer.outputTokens
 usage.overseer.requests
