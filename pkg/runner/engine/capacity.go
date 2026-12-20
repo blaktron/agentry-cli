@@ -248,5 +248,6 @@ func withBase(u, base receipt.Usage) receipt.Usage {
 	u.LengthRecoveries = u.LengthRecoveries.Plus(base.LengthRecoveries)
 	u.ResultClears += base.ResultClears
 	u.Compactions = u.Compactions.Plus(base.Compactions)
+	u.Overseer = u.Overseer.Plus(base.Overseer)
 	return u.AddFigures(base)
 }

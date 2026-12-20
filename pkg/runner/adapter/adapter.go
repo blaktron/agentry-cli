@@ -69,6 +69,10 @@ type Input struct {
 	// Endpoint is what the endpoint check found the model's server does,
 	// for the adapters that follow it; nil for none.
 	Endpoint *spec.EndpointSpec
+	// Overseer is the model the Agentry harness runs beside the run's own to
+	// read the whole conversation, nil for none. Only that adapter takes
+	// one; the others ignore it.
+	Overseer *policy.Model
 }
 
 // Result is what an adapter compiles.
@@ -193,6 +197,9 @@ const (
 	// conversation with a summary and left it as it was. Text is why a
 	// summary was wanted, one of the reasons EventCompaction gives.
 	EventCompactionFailed EventKind = "compaction_failed"
+	// EventOverseerFailed says the overseer could not be had for what it
+	// was asked and the run's model did it. Text is why.
+	EventOverseerFailed EventKind = "overseer_failed"
 	// EventCommandRefused says the harness did not take a command the
 	// runner wrote to it, as things stood (a prompt during a turn, an
 	// answer to nothing asked). Its session goes on. Text is the harness's
@@ -279,6 +286,14 @@ type Event struct {
 	// message rather than a whole message: the engine concatenates deltas
 	// until a tool call or usage event ends the message.
 	Delta bool
+	// Role is set on EventUsage when the request was not the run's model's:
+	// "overseer" for the Agentry harness's second model. Such a request
+	// counts in the run's tokens and cost and in the overseer's share of
+	// them, and says nothing of the size of the run's conversation.
+	// RoleCostUSD is then what that role's requests have cost so far, and
+	// Text what it was asked for.
+	Role        string
+	RoleCostUSD float64
 	// InputTokens/OutputTokens/CostUSD are set on EventUsage.
 	InputTokens  int64
 	OutputTokens int64

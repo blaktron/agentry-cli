@@ -281,3 +281,57 @@ func describe(t reflect.Type) any {
 		return t.Kind().String()
 	}
 }
+
+func TestTheOverseerIsDecodedStrictlyAndItsModelIsChecked(t *testing.T) {
+	c := valid()
+	c.Overseer = &Overseer{Model: Model{API: APIAnthropic, Name: "claude-o", KeyEnv: "OVERSEER_KEY", MaxOutputTokens: 4096, ContextWindow: 1000000}, CompactAt: 100000}
+	raw, err := c.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeConfig(bytes.NewReader(raw))
+	if err != nil || !reflect.DeepEqual(got, c) {
+		t.Fatalf("decoded %+v, %v", got, err)
+	}
+	if strings.Contains(string(mustEncode(t, valid())), "overseer") {
+		t.Error("a configuration with no overseer names one")
+	}
+
+	for name, mut := range map[string]func(*Config){
+		"no name":        func(c *Config) { c.Overseer.Model.Name = "" },
+		"unknown api":    func(c *Config) { c.Overseer.Model.API = "carrier-pigeon" },
+		"no key":         func(c *Config) { c.Overseer.Model.KeyEnv = "" },
+		"no output":      func(c *Config) { c.Overseer.Model.MaxOutputTokens = 0 },
+		"fallback":       func(c *Config) { c.Overseer.Model.Fallback = true },
+		"system notes":   func(c *Config) { c.Overseer.Model.SystemNotes = true },
+		"strict tools":   func(c *Config) { c.Overseer.Model.StrictTools = true },
+		"threshold high": func(c *Config) { c.Overseer.Threshold = 1 },
+		"compactAt":      func(c *Config) { c.Overseer.CompactAt = -1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := c
+			o := *c.Overseer
+			bad.Overseer = &o
+			mut(&bad)
+			_, err := DecodeConfig(bytes.NewReader(mustEncode(t, bad)))
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			if !strings.Contains(err.Error(), "overseer") {
+				t.Errorf("the error does not name the overseer: %v", err)
+			}
+		})
+	}
+	if _, err := DecodeConfig(strings.NewReader(strings.Replace(string(raw), `"overseer": {`, `"overseer": {"tools": [],`, 1))); err == nil {
+		t.Error("an unknown field of the overseer was accepted")
+	}
+}
+
+func mustEncode(t *testing.T, c Config) []byte {
+	t.Helper()
+	raw, err := c.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}

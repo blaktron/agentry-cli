@@ -2443,6 +2443,21 @@
           ]
         },
         {
+          "path": "internal/harnesstest/overseer_test.go",
+          "tests": [
+            "TestTheOverseerWritesTheSummaryFromTheWholeRecord",
+            "TestTheOverseersRepliesAndRequestsAreInTheRecord",
+            "TestTheExecutorsRequestsKeepTheirBeginningAcrossAnOverseersSummary",
+            "TestAnOverseerThatFailsLeavesTheSummaryToTheModel",
+            "TestTheOverseersViewOutlivesTheExecutorsSummariesAndIsSummarisedAtItsOwnPoint",
+            "TestTheOverseerIsSentNoToolOnAnyOfTheFourAPIs"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/parallel_test.go",
           "tests": [
             "TestAGroupOfReadsIsInFlightTogetherUpToTheLimit",
@@ -2773,7 +2788,8 @@
             "TestASessionOfTheAgentryHarnessIsShownLikeARun",
             "TestASessionOfAnotherHarnessIsShownFromTheSessionsOwnEvents",
             "TestAReplyThatWasAskedForAgainIsCountedOnce",
-            "TestALoopSummarysStreakAndASlowFirstByteAreShown"
+            "TestALoopSummarysStreakAndASlowFirstByteAreShown",
+            "TestAnOverseersRequestIsNoRequestOfTheConversation"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -4931,6 +4947,19 @@
           ]
         },
         {
+          "path": "pkg/runner/adapter/agentryharness_overseer_test.go",
+          "tests": [
+            "TestTheOverseerIsConfiguredWithItsOwnModelAndKey",
+            "TestWithNoOverseerTheConfigurationNamesNone",
+            "TestAnOverseerWithASmallerWindowOrAnUnreachableProviderIsRefused",
+            "TestAnOverseerRequestIsTheRunsAndItsShareIsAnEventOfItsOwn"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/adapter/agentryharness_session_test.go",
           "tests": [
             "TestAgentryHarnessSessionDrivesOneTurnAndAnswersPermissions",
@@ -5593,12 +5622,15 @@
             "TestTheRunnersOwnHarnessIsPinnedByItsSource",
             "TestTheRunnersOwnHarnessHasNoResultLimitToName",
             "TestCreditsCompileForTheHarnessesThatCanSpendThem",
-            "TestAPlanFollowsThePolicysContainerHarness"
+            "TestAPlanFollowsThePolicysContainerHarness",
+            "TestAnOverseersEndpointPassesTheProxyAsTheModelsDoes"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
-          "dependencyHints": []
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "pkg/runner/compile/budget_test.go",
@@ -8730,6 +8762,17 @@
             "docker interface (real or fake)",
             "real-time wait"
           ]
+        },
+        {
+          "path": "pkg/runner/engine/overseer_usage_test.go",
+          "tests": [
+            "TestTheEnvelopeGivesTheOverseersShareApartAndCountsItInTheRuns",
+            "TestARunWithNoOverseerHasNoOverseerShare"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "pkg/runner/engine/signin_test.go",
@@ -12594,6 +12637,19 @@
           ]
         },
         {
+          "path": "runnerimage/harness/convo/overseer_test.go",
+          "tests": [
+            "TestTheOverseersViewIgnoresTheRunsModelsSummariesAndClears",
+            "TestTheOverseersViewIsAPureFunctionThatOnlyGrowsAtItsEnd",
+            "TestTheOverseersOwnSummaryReplacesItsViewAndNoOtherSummaryDoes",
+            "TestAnEmptyRecordGivesNoView"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/harness/convo/runtime_test.go",
           "tests": [
             "TestEveryNoteIsThePersonsOrTheRuntimes",
@@ -12867,7 +12923,8 @@
             "TestAChatCompletionsConfiguration",
             "TestAConfigurationForALongRunGoesThroughUnchanged",
             "TestDecodeConfigRefuses",
-            "TestTheContractIsWhatTheSchemaSays"
+            "TestTheContractIsWhatTheSchemaSays",
+            "TestTheOverseerIsDecodedStrictlyAndItsModelIsChecked"
           ],
           "fuzz": [],
           "benchmarks": [],

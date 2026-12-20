@@ -3,6 +3,7 @@ package compile
 import (
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/hostpin"
@@ -95,4 +96,44 @@ func aliasEntry(entry string) (string, bool) {
 		return LoopbackAlias, true
 	}
 	return entry, false
+}
+
+// withLoopbackAliasModel is m with its endpoint on the loopback renamed to
+// LoopbackAlias, as withLoopbackAlias does the policy's model; m itself
+// when it names none.
+func withLoopbackAliasModel(m *policy.Model) *policy.Model {
+	if m == nil {
+		return nil
+	}
+	pol := withLoopbackAlias(&policy.Policy{Model: *m})
+	if pol.Model.BaseURL == m.BaseURL && slices.Equal(pol.Model.ProxyAllow, m.ProxyAllow) {
+		return m
+	}
+	out := pol.Model
+	return &out
+}
+
+// withOverseerEgress is pol with the overseer's endpoint admitted beside the
+// model's: its proxyAllow entries on the model's allowlist, and its base
+// URL among the endpoints the proxy may forward plain http to. pol itself
+// when there is no overseer.
+func withOverseerEgress(pol *policy.Policy, overseer *policy.Model) *policy.Policy {
+	if pol == nil || overseer == nil {
+		return pol
+	}
+	out := *pol
+	allow := slices.Clone(pol.Model.ProxyAllow)
+	for _, entry := range overseer.ProxyAllow {
+		if !slices.Contains(allow, entry) {
+			allow = append(allow, entry)
+		}
+	}
+	out.Model.ProxyAllow = allow
+	harness := make(map[string]policy.HarnessPolicy, len(pol.Harness)+1)
+	for name, hp := range pol.Harness {
+		harness[name] = hp
+	}
+	harness["overseer"] = policy.HarnessPolicy{BaseURL: overseer.BaseURL}
+	out.Harness = harness
+	return &out
 }

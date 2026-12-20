@@ -552,3 +552,30 @@ func TestALoopSummarysStreakAndASlowFirstByteAreShown(t *testing.T) {
 		t.Errorf("the slow first byte is not shown:\n%s", text)
 	}
 }
+
+// A request the overseer made is no request of the conversation: the report
+// of a run with one lists the same requests and window as without.
+func TestAnOverseersRequestIsNoRequestOfTheConversation(t *testing.T) {
+	plain := runFolder(t, "agentry-harness")
+	with := runFolder(t, "agentry-harness")
+	path := filepath.Join(with, eventsFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := `{"v":2,"seq":9999,"type":"usage","usage":{"input":9000,"output":90,"contextTokens":9000,"contextLimit":777,"role":"overseer","roleCostUsd":0.1,"request":"summary"}}` + "\n"
+	if err := os.WriteFile(path, append(raw, line...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := Load(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Load(with)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a.Requests) != len(b.Requests) || a.Conversation.WindowTokens != b.Conversation.WindowTokens {
+		t.Errorf("requests %d and %d, window %d and %d", len(a.Requests), len(b.Requests), a.Conversation.WindowTokens, b.Conversation.WindowTokens)
+	}
+}

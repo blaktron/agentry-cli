@@ -44,19 +44,31 @@ func schedule(policy *proto.Retry, class llm.Class) (s *proto.Retry, overloaded 
 // before its wait. The times it returns are those of the attempt that was
 // answered.
 func (h *Harness) stream(ctx context.Context, req llm.Request, onDelta func(llm.Delta)) (*answered, error) {
+	return h.streamTo(ctx, h.model, true, req, onDelta)
+}
+
+// streamTo is stream to the model client given. own says it is the run's
+// own model, whose partial answer a failed attempt takes back and whose
+// refusal of an answer's shape or strict tools sets what every request
+// after it carries; the overseer's requests carry neither.
+func (h *Harness) streamTo(ctx context.Context, model llm.Client, own bool, req llm.Request, onDelta func(llm.Delta)) (*answered, error) {
 	var tries [2]int // the ordinary schedule's attempts, the overload one's
-	req.Plain = req.Plain || h.plain
+	if own {
+		req.Plain = req.Plain || h.plain
+	}
 	for {
 		// What a failed attempt wrote is part of no reply.
-		h.said.Reset()
+		if own {
+			h.said.Reset()
+		}
 		watched, first := watchFirstByte(ctx, h.Now)
 		started := h.Now()
-		reply, err := h.model.Stream(watched, req, onDelta)
+		reply, err := model.Stream(watched, req, onDelta)
 		if err == nil {
 			return &answered{Response: reply, started: started, firstByte: first.time(), ended: h.Now()}, nil
 		}
 		var me *llm.Error
-		if errors.As(err, &me) && me.Class == llm.BadRequest && !req.Plain && (req.Answer || h.cfg.Model.StrictTools) && ctx.Err() == nil {
+		if errors.As(err, &me) && me.Class == llm.BadRequest && own && !req.Plain && (req.Answer || h.cfg.Model.StrictTools) && ctx.Err() == nil {
 			// The server may not take the answer's shape or a strict
 			// tool after all: the request goes again without either, as
 			// do the ones after it, and the run keeps the answer's check.

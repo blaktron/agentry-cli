@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,6 +52,9 @@ const (
 	// agentryHarnessMaxOutput is the output asked of one Anthropic request
 	// when neither the policy nor the catalogue names a limit.
 	agentryHarnessMaxOutput = 32000
+	// agentryHarnessOverseerKeyEnv is the variable the harness reads the
+	// overseer model's key from in its container.
+	agentryHarnessOverseerKeyEnv = "AGENTRY_OVERSEER_KEY"
 )
 
 // What the harness does on a long run, as its configuration is given it.
@@ -222,66 +226,14 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 	default:
 		return Result{}, fmt.Errorf("%s adapter: unknown run mode %q", AgentryHarnessAdapterName, in.Mode)
 	}
-	api, baseURL, err := agentryHarnessEndpoint(in.Model)
+	model, key, err := agentryHarnessModel(in, agentryHarnessKeyEnv)
 	if err != nil {
 		return Result{}, err
 	}
 	if policy.KeyKind(in.Harness, in.Model) == policy.KeyKindSubscription {
 		return Result{}, &Refusal{Reason: "apiKeyKind subscription: " + policy.SubscriptionTokenSentence}
 	}
-
 	instruction, resultKind := schemaInstruction(in.Instruction, in.SchemaJSON)
-	model := proto.Model{
-		API:             api,
-		Name:            in.Model.Name,
-		BaseURL:         baseURL,
-		KeyEnv:          agentryHarnessKeyEnv,
-		MaxOutputTokens: int(in.Model.MaxOutputTokens),
-		ContextWindow:   int(in.Model.ContextWindow),
-	}
-	// The key: the run's credits session for the registry's own endpoint,
-	// none for a server that takes none, else the variable the policy
-	// names (or the keychain account beside it).
-	var key *spec.EnvVar
-	switch {
-	case in.Model.Provider == policy.ProviderAgentry:
-		key = &spec.EnvVar{Name: agentryHarnessKeyEnv, FromInference: true}
-	case policy.TakesNoKey(in.Harness, in.Model):
-		model.KeyEnv = ""
-	default:
-		key = &spec.EnvVar{Name: agentryHarnessKeyEnv, FromHostEnv: policy.KeyEnv(in.Harness, in.Model), FromKeyring: keyringAccount(in)}
-		if in.Model.Provider == policy.ProviderAnthropic {
-			key.ExpectedKind = anthropicKeyExpectation(in)
-		}
-	}
-	// What the catalogue knows about a hosted model fills what the policy
-	// left out: the window, the output limit, the prices. A server of the
-	// person's own and the registry's endpoint are not in it under the
-	// policy's name, whatever the model is called.
-	if !in.Model.OwnEndpoint() && in.Model.Provider != policy.ProviderAgentry {
-		if facts, ok := modelfacts.Lookup(in.Model.Provider, in.Model.Name); ok {
-			if model.ContextWindow <= 0 {
-				model.ContextWindow = int(facts.ContextWindow)
-			}
-			// A router's own limit may be lower, and one that holds
-			// credit against the limit asked for would hold the most.
-			if model.MaxOutputTokens <= 0 && api != proto.APIChat {
-				model.MaxOutputTokens = int(facts.MaxOutput)
-			}
-			if facts.Priced {
-				model.Prices = &proto.Prices{Input: facts.Input, CacheRead: facts.CacheRead, CacheWrite: facts.CacheWrite, Output: facts.Output}
-			}
-		}
-	}
-	if api == proto.APIAnthropic {
-		// The API requires a limit on every request.
-		if model.MaxOutputTokens <= 0 {
-			model.MaxOutputTokens = agentryHarnessMaxOutput
-		}
-	} else {
-		agentryHarnessModelSettings(&model, in.Model, in.Endpoint)
-	}
-	hostedEffort(&model, in.Model.Effort)
 	hostedFallback(&model, in.Model.Provider)
 	hostedSystemNotes(&model, in.Model.Provider)
 	cfg := proto.Config{
@@ -293,6 +245,13 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 	}
 	agentryHarnessLongRun(&cfg, in)
 	hostedStructured(&cfg, in.Model, in.Endpoint, in.SchemaJSON)
+	var overseerKey *spec.EnvVar
+	if in.Overseer != nil {
+		cfg.Overseer, overseerKey, err = agentryHarnessOverseer(in, cfg.Model)
+		if err != nil {
+			return Result{}, err
+		}
+	}
 	file, err := cfg.Encode()
 	if err != nil {
 		return Result{}, fmt.Errorf("%s adapter: %w", AgentryHarnessAdapterName, err)
@@ -301,6 +260,9 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 	env := []spec.EnvVar{{Name: spec.GatewayTokenEnv, FromRunToken: true}}
 	if key != nil {
 		env = append(env, *key)
+	}
+	if overseerKey != nil {
+		env = append(env, *overseerKey)
 	}
 	env = append(env,
 		// The proxy is the agent container's only route out; NO_PROXY
@@ -350,6 +312,97 @@ func (a *agentryHarnessAdapter) Compile(in Input) (Result, error) {
 	}
 	res.Agent = agent
 	return res, nil
+}
+
+// agentryHarnessModel is how the harness reaches in.Model, and the key it
+// reads it with from keyEnv in its container, nil for a server that takes
+// none.
+func agentryHarnessModel(in Input, keyEnv string) (proto.Model, *spec.EnvVar, error) {
+	api, baseURL, err := agentryHarnessEndpoint(in.Model)
+	if err != nil {
+		return proto.Model{}, nil, err
+	}
+	model := proto.Model{
+		API:             api,
+		Name:            in.Model.Name,
+		BaseURL:         baseURL,
+		KeyEnv:          keyEnv,
+		MaxOutputTokens: int(in.Model.MaxOutputTokens),
+		ContextWindow:   int(in.Model.ContextWindow),
+	}
+	// The key: the run's credits session for the registry's own endpoint,
+	// none for a server that takes none, else the variable the policy
+	// names (or the keychain account beside it).
+	var key *spec.EnvVar
+	switch {
+	case in.Model.Provider == policy.ProviderAgentry:
+		key = &spec.EnvVar{Name: keyEnv, FromInference: true}
+	case policy.TakesNoKey(in.Harness, in.Model):
+		model.KeyEnv = ""
+	default:
+		key = &spec.EnvVar{Name: keyEnv, FromHostEnv: policy.KeyEnv(in.Harness, in.Model), FromKeyring: keyringAccount(in)}
+		if in.Model.Provider == policy.ProviderAnthropic {
+			key.ExpectedKind = anthropicKeyExpectation(in)
+		}
+	}
+	// What the catalogue knows about a hosted model fills what the policy
+	// left out: the window, the output limit, the prices. A server of the
+	// person's own and the registry's endpoint are not in it under the
+	// policy's name, whatever the model is called.
+	if !in.Model.OwnEndpoint() && in.Model.Provider != policy.ProviderAgentry {
+		if facts, ok := modelfacts.Lookup(in.Model.Provider, in.Model.Name); ok {
+			if model.ContextWindow <= 0 {
+				model.ContextWindow = int(facts.ContextWindow)
+			}
+			// A router's own limit may be lower, and one that holds
+			// credit against the limit asked for would hold the most.
+			if model.MaxOutputTokens <= 0 && api != proto.APIChat {
+				model.MaxOutputTokens = int(facts.MaxOutput)
+			}
+			if facts.Priced {
+				model.Prices = &proto.Prices{Input: facts.Input, CacheRead: facts.CacheRead, CacheWrite: facts.CacheWrite, Output: facts.Output}
+			}
+		}
+	}
+	if api == proto.APIAnthropic {
+		// The API requires a limit on every request.
+		if model.MaxOutputTokens <= 0 {
+			model.MaxOutputTokens = agentryHarnessMaxOutput
+		}
+	} else {
+		agentryHarnessModelSettings(&model, in.Model, in.Endpoint)
+	}
+	hostedEffort(&model, in.Model.Effort)
+	return model, key, nil
+}
+
+// agentryHarnessOverseer is the configuration of the overseer: how the
+// harness reaches its model, and the key it reads it with. The overseer's
+// model may not have a smaller window than the run's model: the view it
+// reads is the run's whole conversation.
+func agentryHarnessOverseer(in Input, executor proto.Model) (*proto.Overseer, *spec.EnvVar, error) {
+	oin := in
+	// The overseer's credentials and settings are its own model's, never
+	// the run's harness block's, and what the endpoint check found is about
+	// the run's server.
+	oin.Model, oin.Harness, oin.Endpoint = *in.Overseer, policy.HarnessPolicy{}, nil
+	if policy.KeyKind(oin.Harness, oin.Model) == policy.KeyKindSubscription {
+		return nil, nil, &Refusal{Reason: "the overseer's model: apiKeyKind subscription: " + policy.SubscriptionTokenSentence}
+	}
+	model, key, err := agentryHarnessModel(oin, agentryHarnessOverseerKeyEnv)
+	if err != nil {
+		var r *Refusal
+		if errors.As(err, &r) {
+			return nil, nil, &Refusal{Reason: "the overseer's model: " + r.Reason}
+		}
+		return nil, nil, err
+	}
+	// Its reasoning is dropped, so none is asked for in words.
+	model.ShowReasoning = false
+	if w, ew := model.ContextWindow, executor.ContextWindow; w > 0 && ew > 0 && w < ew {
+		return nil, nil, &Refusal{Reason: fmt.Sprintf("the overseer's model %s has a context window of %d tokens, smaller than the run's model's %d: it could not hold the whole conversation it reads", in.Overseer.Name, w, ew)}
+	}
+	return &proto.Overseer{Model: model, CompactAt: int(in.Overseer.CompactAt)}, key, nil
 }
 
 // The OpenAI-compatible endpoints of the hosted routers, each the provider's
@@ -496,6 +549,13 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventOther, Raw: raw}}
 		}
 		u := ev.Usage
+		if u.Role != "" {
+			// The overseer's request: its tokens and cost are the run's,
+			// and its size says nothing of the run's conversation.
+			return []Event{{Kind: EventUsage, Role: u.Role, RoleCostUSD: u.RoleCostUSD, Text: u.Request,
+				InputTokens: u.Input + u.CacheRead + u.CacheWrite, OutputTokens: u.Output, CostUSD: u.CostUSD, Model: u.Model,
+				Started: agentryHarnessTime(u.Started), FirstByte: agentryHarnessTime(u.FirstByte), Ended: agentryHarnessTime(u.Ended), Raw: raw}}
+		}
 		if u.Compacted {
 			// No request of its own: the conversation's size after a
 			// summary replaced it.
@@ -542,6 +602,8 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 			return []Event{{Kind: EventCompaction, Text: ev.Reason, Raw: raw}}
 		case proto.WarnRetry:
 			return []Event{{Kind: EventModelRetry, Text: ev.Text, Raw: raw}}
+		case proto.WarnOverseerFailed:
+			return []Event{{Kind: EventOverseerFailed, Text: ev.Text, Raw: raw}}
 		case proto.WarnCompactionFailed:
 			// Why a summary was wanted, as for one made; the harness's
 			// words when it gave no reason.

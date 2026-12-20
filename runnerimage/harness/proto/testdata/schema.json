@@ -92,6 +92,50 @@
       "strictTools": "bool, optional",
       "systemNotes": "bool, optional"
     },
+    "overseer": {
+      "compactAt": "int, optional",
+      "model": {
+        "api": "string",
+        "baseUrl": "string, optional",
+        "cacheControl": "bool, optional",
+        "contextWindow": "int, optional",
+        "effort": "string, optional",
+        "effortAsked": "string, optional",
+        "extraBody": "json, optional",
+        "fallback": "bool, optional",
+        "keyEnv": "string, optional",
+        "maxOutputTokens": "int, optional",
+        "name": "string",
+        "otherPrices": {
+          "*": {
+            "cacheRead": "float64",
+            "cacheWrite": "float64",
+            "input": "float64",
+            "output": "float64"
+          }
+        },
+        "prices": {
+          "cacheRead": "float64",
+          "cacheWrite": "float64",
+          "input": "float64",
+          "output": "float64"
+        },
+        "reasoningField": "string, optional",
+        "replayReasoning": "bool, optional",
+        "sampling": {
+          "minP": "float64, optional",
+          "presencePenalty": "float64, optional",
+          "repetitionPenalty": "float64, optional",
+          "temperature": "float64, optional",
+          "topK": "int64, optional",
+          "topP": "float64, optional"
+        },
+        "showReasoning": "bool, optional",
+        "strictTools": "bool, optional",
+        "systemNotes": "bool, optional"
+      },
+      "threshold": "float64, optional"
+    },
     "results": {
       "maxBytes": "int"
     },
@@ -156,6 +200,8 @@
       "model": "string, optional",
       "output": "int64",
       "request": "string, optional",
+      "role": "string, optional",
+      "roleCostUsd": "float64, optional",
       "started": "string, optional"
     },
     "v": "int",

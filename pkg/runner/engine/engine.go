@@ -1728,6 +1728,7 @@ type eventCollector struct {
 	// the conversation (adapter.EventResultsCleared, EventCompaction).
 	resultClears int
 	compactions  receipt.Compactions
+	overseer     receipt.OverseerUsage
 	// onTurnEnding answers a harness that asks before it ends a turn
 	// (adapter.EventTurnEnding); nil when the run's harness never asks.
 	onTurnEnding func()
@@ -1907,6 +1908,8 @@ func (c *eventCollector) record(ev adapter.Event) {
 		c.resultClears++
 	case adapter.EventCompaction:
 		c.compactions.Add(ev.Text)
+	case adapter.EventOverseerFailed:
+		c.overseer.Failed++
 	case adapter.EventModelRetry:
 		// What the failed attempt streamed is part of no message: the
 		// request is sent again and its reply starts over.
@@ -1941,6 +1944,9 @@ func (c *eventCollector) record(ev adapter.Event) {
 		c.inTok += ev.InputTokens
 		c.outTok += ev.OutputTokens
 		c.totTok += ev.TotalTokens
+		if ev.Role == "overseer" {
+			c.overseer.Add(ev.Text, ev.InputTokens, ev.OutputTokens, ev.RoleCostUSD)
+		}
 		if ev.CostUSD > c.costUSD && !c.signIn {
 			c.costUSD = ev.CostUSD
 		}
@@ -2127,6 +2133,7 @@ func (c *eventCollector) usage() receipt.Usage {
 		LengthRecoveries: c.lengthRecoveries,
 		ResultClears:     c.resultClears,
 		Compactions:      c.compactions,
+		Overseer:         c.overseer,
 	}
 	c.figures.into(&u)
 	return withBase(u, c.base)

@@ -447,6 +447,7 @@ type liveSession struct {
 	lengthRecoveries receipt.LengthRecoveries
 	resultClears     int
 	compactions      receipt.Compactions
+	overseer         receipt.OverseerUsage
 	// figures are the counts the envelope gives of the session's tools, its
 	// conversation's size and the model server's cache.
 	figures    runFigures
@@ -1372,6 +1373,9 @@ func (s *liveSession) handle(ev adapter.Event) {
 		s.inTok += ev.InputTokens
 		s.outTok += ev.OutputTokens
 		s.totTok += ev.TotalTokens
+		if ev.Role == "overseer" {
+			s.overseer.Add(ev.Text, ev.InputTokens, ev.OutputTokens, ev.RoleCostUSD)
+		}
 		s.usageSeen = true
 		// The reply the count is of is whole.
 		s.streamed.Reset()
@@ -1385,6 +1389,16 @@ func (s *liveSession) handle(ev adapter.Event) {
 			// The harness compacted the conversation itself: what was read
 			// before may be gone from the history.
 			s.nextTurn()
+		}
+		if ev.Role != "" {
+			// Another model's request counts in the totals above and is
+			// kept in the transcript, but says nothing of the size of the
+			// conversation the person's meter shows.
+			s.emit(session.Event{Kind: session.KindOther, Text: string(ev.Kind), Raw: ev.Raw})
+			if over {
+				s.endWith(session.EndCostBudget)
+			}
+			break
 		}
 		s.emit(session.Event{Kind: session.KindUsage, InputTokens: ev.InputTokens, OutputTokens: ev.OutputTokens, TotalTokens: ev.TotalTokens, CostUSD: ev.CostUSD,
 			ContextTokens: ev.ContextTokens, ContextLimit: ev.ContextLimit, ContextCompacted: ev.ContextCompacted, Raw: ev.Raw})
@@ -1478,6 +1492,11 @@ func (s *liveSession) handle(ev adapter.Event) {
 		if first {
 			s.endWith(session.EndOrgPolicy)
 		}
+	case adapter.EventOverseerFailed:
+		s.mu.Lock()
+		s.overseer.Failed++
+		s.mu.Unlock()
+		s.emit(session.Event{Kind: session.KindOther, Text: ev.Text, Raw: ev.Raw})
 	case adapter.EventSteered:
 		s.emit(session.Event{Kind: session.KindSteered, Raw: ev.Raw})
 	case adapter.EventLoopNudge, adapter.EventLengthRecovery, adapter.EventResultsCleared, adapter.EventCompaction:
@@ -2064,7 +2083,7 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 	lastText := s.lastText
 	env := s.env
 	env.Usage = receipt.Usage{InputTokens: s.inTok, OutputTokens: s.outTok, TotalTokens: s.totTok, CostUSD: s.costUSD, Turns: s.toolCalls, UserTurns: s.userTurns,
-		LoopNudges: s.loopNudges, LengthRecoveries: s.lengthRecoveries, ResultClears: s.resultClears, Compactions: s.compactions}
+		LoopNudges: s.loopNudges, LengthRecoveries: s.lengthRecoveries, ResultClears: s.resultClears, Compactions: s.compactions, Overseer: s.overseer}
 	s.figures.into(&env.Usage)
 	tokensUnreported := !s.usageSeen && s.userTurns > 0
 	harnessErr := s.harnessErr

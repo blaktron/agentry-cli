@@ -69,7 +69,19 @@ const (
 	// is a digest of the model, the system prompt and the tools. A process
 	// that opens the conversation with another writes a new one.
 	KindFrame = "frame"
+	// KindOverseer is a reply of the overseer, the second model that reads
+	// the whole record: Text is what it said and Reason what it was asked
+	// for. The run's model is never sent it as a reply of its own.
+	KindOverseer = "overseer"
+	// KindOverseerCompaction replaces, in the overseer's view only, every
+	// entry before it with its text, but for the entries from KeepFrom on.
+	// The run's model's view is not changed by it.
+	KindOverseerCompaction = "overseer_compaction"
 )
+
+// ByOverseer is the By of an entry the overseer's request made or the
+// overseer wrote.
+const ByOverseer = "overseer"
 
 // Who wrote a user entry that is not the runner's prompt.
 const (
@@ -169,6 +181,10 @@ type Entry struct {
 	Window int `json:"window,omitempty"`
 	// Frame is set on a frame entry.
 	Frame string `json:"frame,omitempty"`
+	// By, on a usage entry, says the request was the overseer's, and on a
+	// compaction entry that the overseer wrote its summary. Absent, the
+	// run's model did.
+	By string `json:"by,omitempty"`
 }
 
 // Cleared is one result a clear entry replaces: the call, and the text the

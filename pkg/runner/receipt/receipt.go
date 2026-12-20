@@ -722,6 +722,54 @@ type Usage struct {
 	// Compactions counts the times the harness replaced the conversation
 	// with a summary of it, by why. Absent when none.
 	Compactions Compactions `json:"compactions,omitzero"`
+	// Overseer is the second model's share of the run: its requests, tokens
+	// and cost, which the run's own totals include, and how many times it
+	// was asked for each thing. Absent when the run had no overseer, or it
+	// was never asked.
+	Overseer OverseerUsage `json:"overseer,omitzero"`
+}
+
+// OverseerUsage is what the overseer, the second model of the Agentry
+// harness, was asked and what that cost. The run's usage totals count its
+// tokens and cost too: this is the part of them that was its.
+type OverseerUsage struct {
+	// Requests counts its model requests.
+	Requests int `json:"requests"`
+	// InputTokens and OutputTokens are its requests' tokens, the input
+	// cached or not.
+	InputTokens  int64 `json:"inputTokens"`
+	OutputTokens int64 `json:"outputTokens"`
+	// CostUSD is what its requests cost at its model's prices; absent when
+	// the policy gave none.
+	CostUSD float64 `json:"costUsd,omitempty"`
+	// Summaries counts the summaries it wrote for the run's model to
+	// carry on from, and Views the summaries it made of its own view.
+	Summaries int `json:"summaries,omitempty"`
+	Views     int `json:"views,omitempty"`
+	// Failed counts the times it could not be had for what it was asked,
+	// and the run's model did the work.
+	Failed int `json:"failed,omitempty"`
+}
+
+// Add counts one request of the overseer's, asked for what: "summary" or
+// "own", the harness's words for it.
+func (o *OverseerUsage) Add(what string, in, out int64, cost float64) {
+	o.Requests++
+	o.InputTokens += in
+	o.OutputTokens += out
+	o.CostUSD = max(o.CostUSD, cost)
+	switch what {
+	case "summary":
+		o.Summaries++
+	case "own":
+		o.Views++
+	}
+}
+
+// Plus is the two shares together.
+func (o OverseerUsage) Plus(p OverseerUsage) OverseerUsage {
+	return OverseerUsage{Requests: o.Requests + p.Requests, InputTokens: o.InputTokens + p.InputTokens, OutputTokens: o.OutputTokens + p.OutputTokens,
+		CostUSD: o.CostUSD + p.CostUSD, Summaries: o.Summaries + p.Summaries, Views: o.Views + p.Views, Failed: o.Failed + p.Failed}
 }
 
 // MaxToolNames is the most different tools CallsByTool counts by name. The

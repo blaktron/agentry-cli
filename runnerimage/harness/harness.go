@@ -158,6 +158,8 @@ type Harness struct {
 	said strings.Builder
 	// overlap are the tools whose calls may be sent beside others.
 	overlap map[string]bool
+	// over is the client the overseer's requests go to, nil without one.
+	over llm.Client
 	// relist says the source's tool list changed and was not read again
 	// yet.
 	relist bool
@@ -1184,20 +1186,20 @@ func (h *Harness) declined(reply *answered) error {
 // configuration gives them. It is counted from the record, so it is the
 // same after the harness is started again.
 func (h *Harness) cost() float64 {
-	if h.cfg.Model.Prices == nil {
-		return 0
-	}
 	var total float64
 	for _, e := range h.log.Entries() {
 		if e.Kind != convo.KindUsage || e.Usage == nil {
 			continue
 		}
-		p := *h.cfg.Model.Prices
-		if other, ok := h.cfg.Model.OtherPrices[e.Model]; ok {
-			p = other
+		// A request of the overseer's is costed at its model's prices, and
+		// counts toward the one cost of the run.
+		if e.By == convo.ByOverseer {
+			if h.cfg.Overseer != nil {
+				total += requestCost(h.cfg.Overseer.Model, e)
+			}
+			continue
 		}
-		u := e.Usage
-		total += float64(u.Input)*p.Input + float64(u.CacheRead)*p.CacheRead + float64(u.CacheWrite)*p.CacheWrite + float64(u.Output)*p.Output
+		total += requestCost(h.cfg.Model, e)
 	}
 	return total / 1e6
 }

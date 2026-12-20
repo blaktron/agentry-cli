@@ -266,7 +266,7 @@ func build(path string, stdout, stderr io.Writer, env Env) (*Harness, int) {
 		toModel = &idleTransport{base: plain, idle: time.Duration(cfg.Retry.IdleSeconds) * time.Second}
 	}
 	toModel = &firstByteTransport{base: toModel}
-	return New(cfg, modelClient(cfg, &http.Client{Transport: toModel}, env), &mcp.Client{
+	h := New(cfg, modelClient(cfg, &http.Client{Transport: toModel}, env), &mcp.Client{
 		URL:   cfg.Gateway.URL,
 		Token: func() string { return env(cfg.Gateway.TokenEnv) },
 		// A tool may take as long as it takes: the idle limit is the
@@ -274,7 +274,11 @@ func build(path string, stdout, stderr io.Writer, env Env) (*Harness, int) {
 		HTTP:    &http.Client{Transport: plain},
 		Name:    "agentry-harness",
 		Version: fmt.Sprint(proto.Version),
-	}, stdout), 0
+	}, stdout)
+	if o := cfg.Overseer; o != nil {
+		h.UseOverseer(modelClient(proto.Config{Model: o.Model}, &http.Client{Transport: toModel}, env))
+	}
+	return h, 0
 }
 
 // commands reads the runner's commands from stdin on a goroutine of its own,
