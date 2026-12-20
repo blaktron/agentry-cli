@@ -102,7 +102,7 @@ Modules (102)
   go.yaml.in/yaml/v3 v3.0.6  Apache-2.0 AND MIT
   golang.org/x/crypto v0.60.0  BSD-3-Clause
   golang.org/x/mod v0.43.0  BSD-3-Clause
-  golang.org/x/net v0.63.0  BSD-3-Clause
+  golang.org/x/net v0.64.0  BSD-3-Clause
   golang.org/x/sync v0.25.0  BSD-3-Clause
   golang.org/x/sys v0.50.0  BSD-3-Clause
   golang.org/x/term v0.48.0  BSD-3-Clause
@@ -11394,7 +11394,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 
 ================================================================================
-golang.org/x/net v0.63.0
+golang.org/x/net v0.64.0
 Licence: BSD-3-Clause
 
 --- LICENSE
