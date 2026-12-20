@@ -63,7 +63,7 @@ const (
 	// It is pinned by digest: the tag is a label, the digest the bytes, and
 	// the receipt names it.
 	DefaultHarnessImage = "ghcr.io/blaktron/agentry-docker-agent-src:1.170.1-2026.12.06.20@sha256:20a71d22738852c2b62354482a60de4f1c4b3c7c264055371d1c70453b954ca5"
-	DefaultGoBuilder    = "ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
+	DefaultGoBuilder    = "ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa"
 	// Runtime images that install and run declared npm/PyPI MCP servers.
 	// Node is 26, the current release: a server whose engines.node needs a
 	// newer major than its runtime's fails every tool call (the OSV advisory
@@ -1701,6 +1701,7 @@ var formerDefaultGoBuilders = []string{
 	"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:d530cf60723abf1ffae0cd16bb546b379ec0550d2f3815e5b16ed69dbc00fba4",
 	"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:d200d2dd76b03a99b52651fd1325aff7dcd35422c35c01bac56571b0507f3deb",
 	"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:eb61c3873c97416fff0116553fff65d67a3549f72e11d9758849a689cdd8b523",
+	"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280",
 }
 
 // defaultFileText is the generated first-use policy. It must parse to
@@ -1736,7 +1737,7 @@ images:
     docker-agent: { ref: ghcr.io/blaktron/agentry-docker-agent-src:1.170.1-2026.12.06.20@sha256:20a71d22738852c2b62354482a60de4f1c4b3c7c264055371d1c70453b954ca5 }
     # codex-image: { ref: ghcr.io/blaktron/agentry-codex:<tag>@sha256:<digest> }
     # claude-image: { ref: agentry-claude-code:<version>, artifact: sha512-<integrity> }
-  goBuilder: ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+  goBuilder: ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
   # Runtimes for MCP servers a QuickAgent declares (capabilities.mcpServers).
   nodeRuntime: ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
   pythonRuntime: ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
