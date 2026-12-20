@@ -145,16 +145,13 @@ func TestTheWebToolsAndReviewAreDeclaredAlone(t *testing.T) {
 
 // A key the manifest knows and this build does not run yet refuses the
 // agent, naming the key, rather than running it without what it asks.
-func TestAPersistentKeyThisBuildDoesNotRunIsRefused(t *testing.T) {
-	for key, p := range map[string]*manifest.Persistent{"fetch": {Fetch: true}} {
-		err := CheckPersistentNames(p)
-		if err == nil || !strings.Contains(err.Error(), "capabilities.persistent."+key) || !strings.Contains(err.Error(), "update Agentry") {
-			t.Errorf("%s: err = %v, want the refusal", key, err)
-		}
-	}
-	for _, p := range []*manifest.Persistent{{Web: true}, {Browser: true}, {Browser: true, Web: true}} {
+func TestEveryPersistentKeyThisBuildKnowsIsRun(t *testing.T) {
+	for _, p := range []*manifest.Persistent{{Web: true}, {Browser: true}, {Fetch: true}, {Browser: true, Web: true, Fetch: true}} {
 		if err := CheckPersistentNames(p); err != nil {
 			t.Errorf("%v: a key this build runs: %v", p.Keys(), err)
 		}
+	}
+	if len(notRunYet) != 0 {
+		t.Errorf("keys not run yet: %v; each needs a refusal test", notRunYet)
 	}
 }

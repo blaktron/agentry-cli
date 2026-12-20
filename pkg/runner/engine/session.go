@@ -163,7 +163,7 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 	// The web tools and the review grant run in a persistent agent's
 	// segment, which declares them, and in no other session: an
 	// interactive run of a release never has them.
-	if (p.Plan.Capabilities.WebTools || p.Web != nil) && p.Persistent == nil {
+	if (p.Plan.Capabilities.WebTools || p.Plan.Capabilities.PublicFetch != nil || p.Web != nil) && p.Persistent == nil {
 		return fail(Classify(ExitPolicy, errors.New("the web tools do not run in an interactive session")))
 	}
 	if (p.Plan.Capabilities.ReviewTools || p.Review != nil) && p.Persistent == nil {

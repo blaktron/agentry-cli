@@ -725,6 +725,9 @@ func ApplyWith(ctx context.Context, home string, a Agent, c Config, r Roster, op
 	if g.Browser, err = openBrowser(a, c, on); err != nil {
 		return g, applied, done, err
 	}
+	if g.Fetch, g.FetchScan, err = openFetch(ctx, a, c, on, openers, g.Web); err != nil {
+		return g, applied, done, err
+	}
 	var names []string
 	for _, k := range c.Knowledge {
 		if on(KnowledgeEntryID(k)) && !slices.Contains(a.Packs, k) {

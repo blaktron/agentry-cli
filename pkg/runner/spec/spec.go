@@ -552,6 +552,10 @@ type CapSummary struct {
 	// the review off for it. Only with WebTools, and only in a persistent
 	// plan; the run's scan must be the unreviewed one, and only then.
 	WebUnreviewed bool `json:"webUnreviewed,omitempty"`
+	// PublicFetch is a persistent agent's fetch tool for public addresses,
+	// which the person switched on for the agent: the tools container
+	// reaches past the host and the tools server holds the address rule.
+	PublicFetch *PublicFetch `json:"publicFetch,omitempty"`
 	// WebRender lets web_read render a page in a headless browser the
 	// engine runs once a page, behind a proxy that admits public sites
 	// alone, and read the text the page draws: the Knowledge Creator's.
@@ -937,6 +941,18 @@ type BrowserCap struct {
 	Persistent bool `json:"persistent,omitempty"`
 }
 
+// PublicFetch is a persistent agent's fetch: public addresses only, any
+// host or the exact hosts (or "*." suffixes) the person limited it to.
+// Responses are read by AI Review before the agent sees them unless the
+// person switched the review off for the agent (Unreviewed).
+type PublicFetch struct {
+	Hosts      []string `json:"hosts,omitempty"`
+	Unreviewed bool     `json:"unreviewed,omitempty"`
+}
+
+// Reviewed says the fetch's responses are read by AI Review.
+func (f *PublicFetch) Reviewed() bool { return f != nil && !f.Unreviewed }
+
 // BrowserSpec is the browser server's image, a digest-pinned reference.
 type BrowserSpec struct {
 	Image string `json:"image"`
@@ -1025,13 +1041,17 @@ const ToolsTmpfsBytes = 256 << 20
 
 // Fetches reports whether the contract grants fetch: egress to named
 // hosts, or to any.
-func (c CapSummary) Fetches() bool { return c.EgressMode == "hosts" || c.EgressMode == "all" }
+func (c CapSummary) Fetches() bool {
+	return c.EgressMode == "hosts" || c.EgressMode == "all" || c.PublicFetch != nil
+}
 
 // ToolsReachPastHost reports whether the tools server reaches past the
 // host on a network of the run's own, with no host list for the gateway to
 // hold it to: for the web tools, whose tools hold their own address rule,
 // or for unrestricted egress, which the operator's policy permitted.
-func (c CapSummary) ToolsReachPastHost() bool { return c.WebTools || c.EgressMode == "all" }
+func (c CapSummary) ToolsReachPastHost() bool {
+	return c.WebTools || c.EgressMode == "all" || c.PublicFetch != nil
+}
 
 // GatewaySpec is the gateway container launch description. Flags are
 // compiled, not chosen at run time, so tests can assert --block-network is
