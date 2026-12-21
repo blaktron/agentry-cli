@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -132,5 +133,29 @@ func TestAgentMessengerSignalIsNotOfferedOnARunhost(t *testing.T) {
 	_, _, err := runhostAgentValue(newAgentMessengerAddCmd(), "lab", "messenger", []string{"add", "assistant", "signal"}, []string{"--link=true"})
 	if err == nil || !strings.Contains(err.Error(), "without --on") {
 		t.Fatalf("Signal on a runhost: %v", err)
+	}
+}
+
+// TestAgentMessengerAddSignalJSONKeepsStdoutToTheResult: the link's code goes
+// to standard error, so standard output parses as the result.
+func TestAgentMessengerAddSignalJSONKeepsStdoutToTheResult(t *testing.T) {
+	agentHome(t)
+	old := agentSecrets
+	agentSecrets = memSecrets{}
+	t.Cleanup(func() { agentSecrets = old })
+	f := signalDocker(t, nil)
+	f.ExistingImages[policy.Default().RunnerImageTag("")] = true
+	out, errOut, err := runCLI(t, strings.NewReader(""), "agent", "messenger", "add", "assistant", "signal", "--link", "--yes", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Agent string `json:"agent"`
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.Agent != "assistant" {
+		t.Fatalf("stdout is not the result: %v\n%s", err, out)
+	}
+	if !strings.Contains(errOut, "sgnl://linkdevice") {
+		t.Errorf("the code is not on standard error:\n%s", errOut)
 	}
 }

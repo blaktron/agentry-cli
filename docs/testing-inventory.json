@@ -867,7 +867,8 @@
           "tests": [
             "TestAgentMessengerAddSignalLinksADevice",
             "TestAgentMessengerRemoveSignalRemovesItsKeys",
-            "TestAgentMessengerSignalIsNotOfferedOnARunhost"
+            "TestAgentMessengerSignalIsNotOfferedOnARunhost",
+            "TestAgentMessengerAddSignalJSONKeepsStdoutToTheResult"
           ],
           "fuzz": [],
           "benchmarks": [],

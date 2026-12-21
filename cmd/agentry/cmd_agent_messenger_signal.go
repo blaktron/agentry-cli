@@ -116,13 +116,19 @@ func addSignalDevice(cmd *cobra.Command, a persistent.Agent, k messenger.Kind, h
 		}
 	}()
 	w := cmd.OutOrStdout()
+	// The link is for the person's eyes: with --json, standard output is the
+	// result alone.
+	lw := w
+	if flags.jsonOut {
+		lw = cmd.ErrOrStderr()
+	}
 	account, err := linkSignal(cmd.Context(), d, p, deviceName, func(uri string) {
-		_, _ = fmt.Fprintln(w, "On your phone, open Signal, then Settings, Linked devices, Link new device, and scan this code:")
-		_, _ = fmt.Fprintln(w)
+		_, _ = fmt.Fprintln(lw, "On your phone, open Signal, then Settings, Linked devices, Link new device, and scan this code:")
+		_, _ = fmt.Fprintln(lw)
 		if qr, qerr := renderQR(uri); qerr == nil {
-			_, _ = fmt.Fprint(w, qr)
+			_, _ = fmt.Fprint(lw, qr)
 		}
-		_, _ = fmt.Fprintf(w, "\nOr open this link on the phone: %s\n\nWaiting for the phone…\n", uri)
+		_, _ = fmt.Fprintf(lw, "\nOr open this link on the phone: %s\n\nWaiting for the phone…\n", uri)
 	})
 	if err != nil {
 		return engine.Classify(engine.ExitUsage, fmt.Errorf("the Signal device was not linked: %w", err))
