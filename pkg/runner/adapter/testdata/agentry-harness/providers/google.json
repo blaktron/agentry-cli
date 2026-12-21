@@ -9,10 +9,10 @@
     "effort": "high",
     "showReasoning": true,
     "prices": {
-      "input": 2,
-      "cacheRead": 0.1,
-      "cacheWrite": 2,
-      "output": 10
+      "input": 4,
+      "cacheRead": 0.2,
+      "cacheWrite": 4,
+      "output": 20
     }
   },
   "system": "You are an agent.",
