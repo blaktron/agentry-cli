@@ -5,7 +5,8 @@
       "highlights": [
         "The Agentry harness can use a second saved model, the overseer, that writes its summaries and keeps a progress ledger.",
         "The overseer checks the run every few calls, words the loop messages and reads a turn's end against the task.",
-        "agentry harness overseer chooses it, agentry run --overseer sets it for one run, and runs show lists what it did."
+        "agentry harness overseer chooses it, agentry run --overseer sets it for one run, and runs show lists what it did.",
+        "Persistent agents can browse and fetch public sites as roster switches, each off until you agree, with a site list."
       ]
     },
     {
