@@ -147,6 +147,15 @@ const (
 	// agentry-dockerimages' ms365 workflow, and CI holds this pin to that
 	// signature (scripts/verify-ms365-image.sh).
 	DefaultMS365Image = "ghcr.io/blaktron/agentry-ms365:0.196.1-2026.12.06.4@sha256:708011460ca953e0612ab40edd248ea79625bd523acb61ccd3a1df514f89db2c"
+	// DefaultSignalCLIImage is signal-cli, the program that holds a Signal
+	// messenger's linked device and its connection to Signal: the project's
+	// native Linux release at a pinned commit, serving JSON-RPC on a Unix
+	// socket, on the debian:trixie-slim mirror, amd64 only (its native
+	// library has no other build), uid 10001, no setuid file, pinned by
+	// digest and pulled. GPL-3.0, with its source in the image. Signed
+	// keyless by agentry-dockerimages' signal-cli workflow, and CI holds this
+	// pin to that signature (scripts/verify-signal-cli-image.sh).
+	DefaultSignalCLIImage = "ghcr.io/blaktron/agentry-signal-cli:0.14.11-2026.12.21.2@sha256:932af9fecbaede84b3b98ef3da3853ba76e67ac5b38c9831696ba7375c7f2b70"
 	// DefaultClamAVSignatures is the ClamAV signature bundle the decode step
 	// checks every input against: a tag agentry-dockerimages' clamav-db
 	// workflow moves daily, only ever to a digest it has signed. It is not
@@ -673,6 +682,18 @@ type Images struct {
 	// MS365 is the Assistant's Microsoft 365 server's image, pinned by
 	// digest ("" = DefaultMS365Image; see MS365Image).
 	MS365 string `yaml:"ms365,omitempty"`
+	// SignalCLI is the Signal messenger's signal-cli image, pinned by
+	// digest ("" = DefaultSignalCLIImage; see SignalCLIImage).
+	SignalCLI string `yaml:"signalCli,omitempty"`
+}
+
+// SignalCLIImage is the signal-cli image this policy names: images.signalCli,
+// else the CLI's pinned default.
+func (i Images) SignalCLIImage() string {
+	if i.SignalCLI != "" {
+		return i.SignalCLI
+	}
+	return DefaultSignalCLIImage
 }
 
 // MS365Image is the Microsoft 365 server's image this policy names:
@@ -1411,6 +1432,9 @@ func (p *Policy) Validate() error {
 	}
 	if p.Images.MS365 != "" && !PinnedByDigest(p.Images.MS365) {
 		return fmt.Errorf("images.ms365 %q must be pinned by digest (<name>@sha256:<64 hex>): the Microsoft 365 server's image is pulled by digest only", p.Images.MS365)
+	}
+	if p.Images.SignalCLI != "" && !PinnedByDigest(p.Images.SignalCLI) {
+		return fmt.Errorf("images.signalCli %q must be pinned by digest (<name>@sha256:<64 hex>): the Signal messenger's signal-cli image is pulled by digest only", p.Images.SignalCLI)
 	}
 	if p.Images.Coder != "" && !PinnedByDigest(p.Images.Coder) {
 		return fmt.Errorf("images.coder %q must be pinned by digest (<name>@sha256:<64 hex>): the Coding agent's toolchain image is pulled by digest only", p.Images.Coder)

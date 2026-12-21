@@ -240,6 +240,28 @@ jobs:
       - name: The pinned ms365 image is signed by the ms365 workflow on main
         run: ./scripts/verify-ms365-image.sh
 
+  # The pinned signal-cli image is the one agentry-dockerimages' signal-cli
+  # workflow built from signal-cli's pinned release and signed: it is pulled
+  # by digest only and holds the keys of the device a person links to their
+  # Signal account, so this holds the pin itself to the signature, on every
+  # pull request.
+  signal-cli-image:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, x64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: cosign at the pinned version, checksum-verified
+        run: |
+          set -euo pipefail
+          .github/scripts/fetch-tool.sh "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64" "$COSIGN_SHA256" "$RUNNER_TEMP/cosign-bin/cosign"
+          chmod +x "$RUNNER_TEMP/cosign-bin/cosign"
+          echo "$RUNNER_TEMP/cosign-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/cosign-bin/cosign" version
+      - name: The pinned signal-cli image is signed by the signal-cli workflow on main
+        run: ./scripts/verify-signal-cli-image.sh
+
   # The pinned Codex harness image is the one agentry-dockerimages' codex
   # workflow signed: the codex-image adapter's runs pull
   # it by digest only, so this holds the pin itself to the signature, on

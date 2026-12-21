@@ -20,6 +20,10 @@ type Config struct {
 	// API is the service's address; empty is its own (a test's server
 	// otherwise).
 	API string
+	// Socket is the path of the daemon's socket, for a kind whose service
+	// runs in a container beside the role (Kind.Sidecar), which has no
+	// Proxy: it reaches nothing but that socket.
+	Socket string
 }
 
 // The pairing code a person sends from their own account: CodeLength
@@ -125,7 +129,7 @@ type message struct {
 // newClient is kind's client for the credential token, reaching base (the
 // service's address; a test server's, or for Matrix the account's
 // homeserver) through proxy.
-func newClient(kind, base, token, proxy string) (client, error) {
+func newClient(kind, base, token, proxy, socket string) (client, error) {
 	switch kind {
 	case KindTelegram:
 		if base == "" {
@@ -138,6 +142,8 @@ func newClient(kind, base, token, proxy string) (client, error) {
 		return newSlack(base, token, proxy)
 	case KindMatrix:
 		return newMatrix(base, token, proxy)
+	case KindSignal:
+		return newSignal(socket, token)
 	}
 	return nil, fmt.Errorf("this role does not carry %q", kind)
 }
@@ -164,6 +170,9 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, logw io.Writer, cfg
 	if start.Token == "" {
 		return errors.New("the start carries no credential")
 	}
+	if k.Sidecar && cfg.Socket == "" {
+		return fmt.Errorf("%s runs in a container of its own: the role needs its socket", k.Title)
+	}
 	base := cfg.API
 	if k.NamesServer {
 		if _, err := ServerHost(start.Server); err != nil {
@@ -173,7 +182,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, logw io.Writer, cfg
 			base = start.Server
 		}
 	}
-	c, err := newClient(k.Name, base, start.Token, cfg.Proxy)
+	c, err := newClient(k.Name, base, start.Token, cfg.Proxy, cfg.Socket)
 	if err != nil {
 		return err
 	}
