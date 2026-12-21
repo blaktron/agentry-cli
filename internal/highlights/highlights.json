@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.7.73",
+      "highlights": [
+        "A persistent agent's browser now runs with AI Review: every page it reads is reviewed before the agent sees it.",
+        "A persistent agent can message you first on your paired messenger, so a scheduled task can deliver its result there.",
+        "Files you send through a messenger arrive in its share folder, and the agent can send files back."
+      ]
+    },
+    {
       "version": "0.7.72",
       "highlights": [
         "The Agentry harness can use a second saved model, the overseer, that writes its summaries and keeps a progress ledger.",
