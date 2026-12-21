@@ -54,6 +54,12 @@ type Change struct {
 	RemoveKnowledge string `json:"removeKnowledge,omitempty"`
 	// Switch turns a roster entry on or off.
 	Switch *Switch `json:"switch,omitempty"`
+	// AddBrowserSites limit a persistent agent's browser to hosts (host
+	// names or "*." suffixes), adding them to the list; RemoveBrowserSites
+	// take some off. Emptying the list makes the browser reach any public
+	// website again, which asks the person to agree.
+	AddBrowserSites    []string `json:"addBrowserSites,omitempty"`
+	RemoveBrowserSites []string `json:"removeBrowserSites,omitempty"`
 	// DevHost saves the Coding agent's dev server, on; ClearDevHost removes
 	// it. Its sign-in is saved in the keychain before, by the client that
 	// asked the person for it.
@@ -182,7 +188,7 @@ func Unconsented(r Roster, c Config) []RosterEntry {
 // agreed says the person's recorded agreement is an agreement to the entry
 // as it reads now: its sentence, or one alike it.
 func (e RosterEntry) agreed(recorded string) bool {
-	return recorded != "" && (recorded == e.Line || slices.Contains(e.alike, recorded))
+	return recorded != "" && (recorded == e.Line || slices.Contains(e.alike, recorded) || (e.covered != nil && e.covered(recorded)))
 }
 
 // RecordConsent records the person's agreement to every entry that is on.
@@ -245,6 +251,7 @@ func applyChange(home string, a Agent, c *Config, ch Change, malwareCheck bool) 
 	next.Consented = cloneMap(c.Consented)
 	next.Servers = slices.Clone(c.Servers)
 	next.Knowledge = slices.Clone(c.Knowledge)
+	next.BrowserSites = slices.Clone(c.BrowserSites)
 	next.Skills = slices.Clone(c.Skills)
 	next.Subagents = slices.Clone(c.Subagents)
 	next.Secrets = slices.Clone(c.Secrets)
@@ -379,6 +386,22 @@ func applyChange(home string, a Agent, c *Config, ch Change, malwareCheck bool) 
 		delete(next.Switches, EntryDevHost)
 		delete(next.Consented, EntryDevHost)
 	}
+	if len(ch.AddBrowserSites)+len(ch.RemoveBrowserSites) > 0 {
+		if !a.ReachesBrowser() {
+			return false, fmt.Errorf("the %s agent has no browser: a persistent agent that declares capabilities.persistent.browser alone has one", a.Name)
+		}
+		var err error
+		for _, s := range ch.AddBrowserSites {
+			if next.BrowserSites, err = addSite(next.BrowserSites, s); err != nil {
+				return false, err
+			}
+		}
+		for _, s := range ch.RemoveBrowserSites {
+			if next.BrowserSites, err = removeSite(next.BrowserSites, s); err != nil {
+				return false, err
+			}
+		}
+	}
 	if ch.AddPort != nil || ch.RemovePort != "" {
 		if !a.Codes() {
 			return false, fmt.Errorf("the %s agent publishes no ports: the Coding agent alone serves programs", a.Name)
@@ -509,6 +532,8 @@ func applyChange(home string, a Agent, c *Config, ch Change, malwareCheck bool) 
 			return false, lockedSwitchRefusal(r, sw.ID, sw.On)
 		case e.State == StateNeedsSignIn && sw.On:
 			return false, fmt.Errorf("%s is a package server that signs in by OAuth, which a persistent agent cannot be given in this version", e.Name)
+		case sw.ID == EntryBrowser && sw.On && a.ReachesBrowser() && !next.Switches[EntryUnreviewed]:
+			return false, browserNeedsBypass(a.Name)
 		case sw.ID == EntryUnreviewed && sw.On && e.Reason != "":
 			return false, errors.New(e.Reason)
 		case sw.ID == EntryMeetings && sw.On && !hb.On:
@@ -548,6 +573,14 @@ func applyChange(home string, a Agent, c *Config, ch Change, malwareCheck bool) 
 			next.Consented = map[string]string{}
 		}
 		for _, e := range widened {
+			next.Consented[e.ID] = e.Line
+		}
+	}
+	// A site list that narrowed keeps what the person agreed to as what it
+	// says now, so putting a site back asks again unless the agreement
+	// already named it.
+	for _, e := range BuildRosterUnder(a, next, nil, malwareCheck) {
+		if rec := next.Consented[e.ID]; e.covered != nil && e.On && rec != "" && rec != e.Line && e.agreed(rec) {
 			next.Consented[e.ID] = e.Line
 		}
 	}

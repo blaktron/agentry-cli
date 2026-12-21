@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -393,7 +394,7 @@ func TestPersistentSegmentContinuesItsConversation(t *testing.T) {
 	if env.Persistent == nil || !env.Persistent.Resumed || env.Harness.Mode != "persistent" {
 		t.Errorf("envelope persistent = %+v, mode %q", env.Persistent, env.Harness.Mode)
 	}
-	if env.Persistent != nil && !slices.Equal(env.Persistent.Roster, p.Persistent.Roster) {
+	if env.Persistent != nil && !reflect.DeepEqual(env.Persistent.Roster, p.Persistent.Roster) {
 		t.Errorf("the envelope's roster = %+v, want %+v", env.Persistent.Roster, p.Persistent.Roster)
 	}
 }

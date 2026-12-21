@@ -785,6 +785,16 @@
           ]
         },
         {
+          "path": "cmd/agentry/cmd_agent_browser_test.go",
+          "tests": [
+            "TestAgentConfigureBrowserSite"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "cmd/agentry/cmd_agent_calendar_test.go",
           "tests": [
             "TestAgentConfigureCalendarFeed",
@@ -5800,6 +5810,17 @@
           ]
         },
         {
+          "path": "pkg/runner/compile/compile_persistent_browser_test.go",
+          "tests": [
+            "TestAPersistentAgentsBrowserReachesTheGates",
+            "TestAPersistentAgentsBrowserIsRefusedWhereItIsNotTheirs"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/compile/compile_persistent_test.go",
           "tests": [
             "TestAgentFilesRootTheFilesystemTools",
@@ -10006,6 +10027,21 @@
           "tests": [
             "TestAWSServerNoteNamesAWSsOwnServerForOtherAWSServers",
             "TestAWSServerNoteIsSilentForAWSsOwnServerAndOthers"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/persistent/browser_test.go",
+          "tests": [
+            "TestTheBrowserIsARosterSwitchOffUntilAgreed",
+            "TestTheBrowserIsGivenPublicOrTheListedHosts",
+            "TestTheSiteListAsksOnlyWhenItWidens",
+            "TestCheckSite",
+            "TestTheBrowserReachesThePlan",
+            "TestAConfigWithASiteListIsNotWrittenAtAnOlderVersion"
           ],
           "fuzz": [],
           "benchmarks": [],

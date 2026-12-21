@@ -41,7 +41,7 @@ const GuideName = "drafting-guide"
 const (
 	Namespace = "agentry"
 	Name      = "drafter"
-	Version   = "1.22.3"
+	Version   = "1.22.4"
 )
 
 // LocalTimeoutFloorSeconds is the least a draft made on this computer is

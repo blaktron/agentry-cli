@@ -195,6 +195,13 @@ type Inputs struct {
 	// a persistent built-in's alone, beside its folders, and refused to
 	// anything else.
 	Coder *spec.CoderGrant
+	// Browser grants a persistent agent that declares
+	// capabilities.persistent.browser the browser its person switched on
+	// (spec.BrowserCap with Persistent set, Public or the person's Hosts):
+	// the browser server in a container of its own beside the browse
+	// proxy, holding none of the agent's folders or keys. Persistent
+	// agents alone, beside none of the coding toolchain.
+	Browser *spec.BrowserCap
 	// Calendar grants a persistent Assistant the calendar feeds its roster
 	// has on (spec.CalendarGrant): the calendar tools, each feed's address
 	// in the tools container alone, whose network reaches the feeds' hosts
@@ -346,6 +353,11 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		}
 		caps.AppLink = in.AppLink
 	}
+	if in.Browser != nil {
+		if err := persistentBrowserGrant(in, mode); err != nil {
+			return nil, err
+		}
+	}
 	if in.Coder != nil {
 		if err := coderGrant(in, &caps); err != nil {
 			return nil, err
@@ -423,6 +435,10 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 	// answered by Agentry Desktop.
 	if caps.Desktop, err = desktopCap(m.Capabilities.Desktop, in); err != nil {
 		return nil, err
+	}
+	if in.Browser != nil {
+		b := *in.Browser
+		caps.Browser = &b
 	}
 	if c := caps.Coder; c != nil {
 		if c.DevHost {

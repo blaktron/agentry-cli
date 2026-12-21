@@ -59,7 +59,7 @@ func TestBuiltinCatalogsUnchanged(t *testing.T) {
 // toolchain and the person's computer; Agentry Helper the helper tools.
 func TestBuiltinsDeclareTheirOwnCapabilities(t *testing.T) {
 	want := map[string][]string{
-		Assistant().Ref(): {"clock", "memory", "skills", "secrets", "selfConfigure", "meetings", "desktop", "helper", "calendars", "mail", "imageServers", "web"},
+		Assistant().Ref(): {"clock", "memory", "skills", "secrets", "selfConfigure", "meetings", "desktop", "helper", "calendars", "mail", "imageServers", "web", "browser"},
 		Coder().Ref():     {"skills", "secrets", "desktop", "coder"},
 		Main().Ref():      {"helper"},
 	}

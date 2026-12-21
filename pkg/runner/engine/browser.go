@@ -283,6 +283,8 @@ func browserScopeLine(c *spec.BrowserCap, b *browserRun) string {
 		parts = append(parts, "the hosts "+strings.Join(c.Hosts, ", "))
 	}
 	switch {
+	case c.Public && c.Persistent:
+		parts = append(parts, "any public site on ports 80 and 443 (the persistent agent's browser, which the person switched on for this agent)")
 	case c.Public && c.Agreed:
 		parts = append(parts, "any public site on ports 80 and 443 (the Coding agent's browser, which the person agreed to for this agent)")
 	case c.Public:

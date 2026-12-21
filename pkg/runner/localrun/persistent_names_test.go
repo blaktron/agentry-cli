@@ -133,6 +133,9 @@ func TestTheWebToolsAndReviewAreDeclaredAlone(t *testing.T) {
 		{manifest.Persistent{Review: true, Calendars: true}, true},
 		{manifest.Persistent{Web: true, Review: true, Calendars: true}, true},
 		{manifest.Persistent{Coder: true, Memory: true, Helper: true, Skills: true}, true},
+		{manifest.Persistent{Coder: true, Browser: true}, false},
+		{manifest.Persistent{Coder: true, Fetch: true}, false},
+		{manifest.Persistent{Browser: true, Web: true, Review: true}, true},
 	} {
 		if err := CheckPersistentNames(&c.p); (err == nil) != c.ok {
 			t.Errorf("%v: %v", c.p.Keys(), err)
@@ -143,13 +146,15 @@ func TestTheWebToolsAndReviewAreDeclaredAlone(t *testing.T) {
 // A key the manifest knows and this build does not run yet refuses the
 // agent, naming the key, rather than running it without what it asks.
 func TestAPersistentKeyThisBuildDoesNotRunIsRefused(t *testing.T) {
-	for key, p := range map[string]*manifest.Persistent{"browser": {Browser: true}, "fetch": {Fetch: true}} {
+	for key, p := range map[string]*manifest.Persistent{"fetch": {Fetch: true}} {
 		err := CheckPersistentNames(p)
 		if err == nil || !strings.Contains(err.Error(), "capabilities.persistent."+key) || !strings.Contains(err.Error(), "update Agentry") {
 			t.Errorf("%s: err = %v, want the refusal", key, err)
 		}
 	}
-	if err := CheckPersistentNames(&manifest.Persistent{Web: true}); err != nil {
-		t.Errorf("a key this build runs: %v", err)
+	for _, p := range []*manifest.Persistent{{Web: true}, {Browser: true}, {Browser: true, Web: true}} {
+		if err := CheckPersistentNames(p); err != nil {
+			t.Errorf("%v: a key this build runs: %v", p.Keys(), err)
+		}
 	}
 }

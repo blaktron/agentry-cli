@@ -931,6 +931,10 @@ type BrowserCap struct {
 	// agreed to for that agent, not a release's declaration that the
 	// machine policy allowed.
 	Agreed bool `json:"agreed,omitempty"`
+	// Persistent says the browser is a persistent agent's, which the person
+	// switched on for that agent (with Hosts, the sites the person limited
+	// it to, or Public for any public site).
+	Persistent bool `json:"persistent,omitempty"`
 }
 
 // BrowserSpec is the browser server's image, a digest-pinned reference.

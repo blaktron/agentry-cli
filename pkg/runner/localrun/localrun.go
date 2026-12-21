@@ -415,6 +415,9 @@ type PlanInputs struct {
 	WebUnreviewed bool
 	// Review grants the review grant (compile.Inputs.Review), likewise.
 	Review bool
+	// Browser grants a persistent agent the browser its person switched on
+	// (compile.Inputs.Browser): set by a Segment alone.
+	Browser *spec.BrowserCap
 	// Design grants the Report Designer's tools (compile.Inputs.Design),
 	// likewise.
 	Design bool
@@ -598,6 +601,7 @@ func EnsurePlan(in PlanInputs) (*spec.Plan, string, error) {
 			reflect.DeepEqual(plan.Capabilities.AgentFiles, in.AgentFiles) &&
 			plan.Capabilities.AppLink == in.AppLink &&
 			reflect.DeepEqual(plan.Capabilities.Coder, in.Coder) &&
+			reflect.DeepEqual(persistentBrowserOf(plan.Capabilities.Browser), in.Browser) &&
 			reflect.DeepEqual(plan.Capabilities.Calendar, in.Calendar) &&
 			screenStillAllowed(plan, in.AllowScreen) &&
 			sameDesktop(plan, cin) &&
@@ -676,6 +680,7 @@ func compileInputs(in PlanInputs, runnerImage string, key []byte) compile.Inputs
 		Publisher:    in.Publisher,
 		Settings:     in.Settings,
 		Coder:        in.Coder,
+		Browser:      in.Browser,
 		Calendar:     in.Calendar,
 		ShareServers: in.ShareServers,
 		Unsafe:       in.Unsafe,
@@ -959,4 +964,13 @@ func (r Run) Execute(ctx context.Context, d dockerx.Client) (*receipt.Envelope, 
 		ModelSignIn: signIn, RenewModelSignIn: renewSignIn, Hosted: r.Hosted, HostedRender: r.HostedRender,
 		Inference: credits,
 	})
+}
+
+// persistentBrowserOf is the browser of a plan's capabilities when it is a
+// persistent agent's own, nil for a manifest's or the Coding agent's.
+func persistentBrowserOf(b *spec.BrowserCap) *spec.BrowserCap {
+	if b == nil || !b.Persistent {
+		return nil
+	}
+	return b
 }
