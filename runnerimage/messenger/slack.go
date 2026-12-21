@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -166,6 +167,14 @@ type slackEvent struct {
 	BotID       string `json:"bot_id"`
 	Text        string `json:"text"`
 	TS          string `json:"ts"`
+	// Files are the files shared with the message.
+	Files []struct {
+		Name     string `json:"name"`
+		Title    string `json:"title"`
+		Mimetype string `json:"mimetype"`
+		Size     int64  `json:"size"`
+		URL      string `json:"url_private_download"`
+	} `json:"files"`
 }
 
 func (s *slack) listen(ctx context.Context, r *role) error {
@@ -259,8 +268,24 @@ func (s *slack) message(e slackEvent) message {
 	if secs, err := strconv.ParseInt(sec, 10, 64); err == nil && secs > 0 {
 		out.at = time.Unix(secs, 0)
 	}
-	if e.Subtype != "" {
+	// A file shared with a message carries the subtype file_share; the
+	// others (an edit, a deletion, a join) are the service's own.
+	if e.Subtype != "" && e.Subtype != "file_share" {
 		out.text = ""
+		return out
+	}
+	for _, f := range e.Files {
+		if f.URL == "" {
+			continue
+		}
+		name := f.Name
+		if name == "" {
+			name = f.Title
+		}
+		if name == "" {
+			name = "file" + extFor(f.Mimetype)
+		}
+		out.files = append(out.files, fileRef{kind: fileKindOf(f.Mimetype, ""), name: name, mime: f.Mimetype, size: f.Size, url: f.URL})
 	}
 	return out
 }
@@ -273,6 +298,103 @@ func (s *slack) send(ctx context.Context, chat string, p Part) error {
 
 func (s *slack) typing(context.Context, string) error { return nil }
 
+// slackFilesHost is the host files are downloaded from and uploaded to.
+const slackFilesHost = "files.slack.com"
+
+// fileURLAllowed says address is one of Slack's own file addresses, which
+// the bot's token may be sent to.
+func (s *slack) fileURLAllowed(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	if s.anyWSHost {
+		return true
+	}
+	return u.Scheme == "https" && u.Hostname() == slackFilesHost
+}
+
+// fetch opens a file at the private address Slack gave, with the bot's
+// token, which needs the files:read scope.
+func (s *slack) fetch(ctx context.Context, f fileRef) (io.ReadCloser, error) {
+	if !s.fileURLAllowed(f.url) {
+		return nil, errors.New("a file's address is not one of Slack's file hosts")
+	}
+	body, _, err := openGet(ctx, s.client, f.url, "Bearer "+s.bot, "downloading a file", s.scrub)
+	if err != nil {
+		return nil, fmt.Errorf("%w (the app needs the files:read scope: agentry agent messenger manifest slack shows the manifest)", err)
+	}
+	return body, nil
+}
+
+// filesCall is call for the file methods, where a missing scope is a gap in
+// the app, not a credential Slack refused: the role stays connected and the
+// file is not sent.
+func (s *slack) filesCall(ctx context.Context, method string, body, out any) error {
+	err := s.call(ctx, method, s.bot, body, out)
+	if errors.Is(err, errTokenRefused) && strings.Contains(err.Error(), "missing_scope") {
+		return errors.New(method + ": the app needs the files:write scope: agentry agent messenger manifest slack shows the manifest with it")
+	}
+	return err
+}
+
+// sendFile uploads the file in Slack's three steps, which end with it
+// shared in chat.
+func (s *slack) sendFile(ctx context.Context, chat string, f outFile) error {
+	var up struct {
+		UploadURL string `json:"upload_url"`
+		FileID    string `json:"file_id"`
+	}
+	if err := s.formCall(ctx, "files.getUploadURLExternal", url.Values{"filename": {f.name}, "length": {strconv.Itoa(len(f.data))}}, &up); err != nil {
+		return err
+	}
+	if up.UploadURL == "" || up.FileID == "" || !s.fileURLAllowed(up.UploadURL) {
+		return errors.New("files.getUploadURLExternal named an upload address the role does not reach")
+	}
+	a, err := doBytes(ctx, s.client, http.MethodPost, up.UploadURL, "", "application/octet-stream", f.data, fileTimeout, "uploading a file", s.scrub)
+	if err != nil {
+		return err
+	}
+	if a.status/100 != 2 {
+		return &ServiceError{Service: "Slack", Method: "uploading a file", Code: a.status, Description: "the upload was refused"}
+	}
+	body := map[string]any{"files": []map[string]string{{"id": up.FileID, "title": f.name}}, "channel_id": chat}
+	if f.caption != "" {
+		body["initial_comment"] = f.caption
+	}
+	return s.filesCall(ctx, "files.completeUploadExternal", body, nil)
+}
+
+// formCall is a file method that takes its arguments as a form.
+func (s *slack) formCall(ctx context.Context, method string, form url.Values, out any) error {
+	a, err := doBytes(ctx, s.client, http.MethodPost, s.api+"/"+method, "Bearer "+s.bot, "application/x-www-form-urlencoded", []byte(form.Encode()), callTimeout, method, s.scrub)
+	if err != nil {
+		return err
+	}
+	if a.status == http.StatusTooManyRequests {
+		return &ServiceError{Service: "Slack", Method: method, Code: a.status, Description: "ratelimited", After: max(retryAfterHeader(a.header), time.Second)}
+	}
+	var res struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(a.body, &res); err != nil {
+		return fmt.Errorf("%s: Slack answered HTTP %d with something that is not the Web API's", method, a.status)
+	}
+	if !res.OK {
+		if res.Error == "missing_scope" {
+			return errors.New(method + ": the app needs the files:write scope: agentry agent messenger manifest slack shows the manifest with it")
+		}
+		return &ServiceError{Service: "Slack", Method: method, Code: a.status, Description: s.scrub(res.Error)}
+	}
+	if out != nil {
+		if err := json.Unmarshal(a.body, out); err != nil {
+			return fmt.Errorf("%s: Slack's answer could not be read", method)
+		}
+	}
+	return nil
+}
+
 // SlackManifest is the app manifest a person creates their Slack app from:
 // a bot that takes direct messages in its Messages tab over Socket Mode,
 // with the scopes that needs and no other.
@@ -283,7 +405,7 @@ func SlackManifest(name string) string {
 			"app_home": map[string]any{"home_tab_enabled": false, "messages_tab_enabled": true, "messages_tab_read_only_enabled": false},
 			"bot_user": map[string]any{"display_name": name, "always_online": false},
 		},
-		"oauth_config": map[string]any{"scopes": map[string]any{"bot": []string{"chat:write", "im:history"}}},
+		"oauth_config": map[string]any{"scopes": map[string]any{"bot": []string{"chat:write", "files:read", "files:write", "im:history"}}},
 		"settings": map[string]any{
 			"event_subscriptions":    map[string]any{"bot_events": []string{"message.im"}},
 			"interactivity":          map[string]any{"is_enabled": false},

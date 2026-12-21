@@ -19,6 +19,9 @@ import (
 // and sendChatAction to answer. The bot's token is part of every request's
 // path, so no error this file returns repeats a request's address.
 
+// telegramMaxDownload is the largest file a bot downloads.
+const telegramMaxDownload = 20 << 20
+
 // TelegramAPI is the Bot API's address.
 const TelegramAPI = "https://api.telegram.org"
 
@@ -168,12 +171,63 @@ type telegramChat struct {
 	Type string `json:"type"`
 }
 
+type telegramFile struct {
+	FileID   string `json:"file_id"`
+	FileSize int64  `json:"file_size"`
+	FileName string `json:"file_name"`
+	MimeType string `json:"mime_type"`
+}
+
 type telegramMessage struct {
-	MessageID int64         `json:"message_id"`
-	From      *telegramUser `json:"from"`
-	Chat      telegramChat  `json:"chat"`
-	Date      int64         `json:"date"`
-	Text      string        `json:"text"`
+	MessageID int64          `json:"message_id"`
+	From      *telegramUser  `json:"from"`
+	Chat      telegramChat   `json:"chat"`
+	Date      int64          `json:"date"`
+	Text      string         `json:"text"`
+	Caption   string         `json:"caption"`
+	Photo     []telegramFile `json:"photo"`
+	Document  *telegramFile  `json:"document"`
+	Voice     *telegramFile  `json:"voice"`
+	Audio     *telegramFile  `json:"audio"`
+	Video     *telegramFile  `json:"video"`
+	VideoNote *telegramFile  `json:"video_note"`
+	Animation *telegramFile  `json:"animation"`
+}
+
+// files are the files a message carries: the largest size of its photo that
+// the role takes (a photo comes in several sizes, in order), and its
+// document, voice note, audio, video, video note or animation.
+func (m telegramMessage) files(max int64) []fileRef {
+	var out []fileRef
+	if len(m.Photo) > 0 {
+		pick := m.Photo[0]
+		for _, p := range m.Photo {
+			if p.FileSize <= max && (pick.FileSize > max || p.FileSize >= pick.FileSize) {
+				pick = p
+			}
+		}
+		out = append(out, fileRef{kind: FileKindImage, name: "photo-" + id(m.MessageID) + ".jpg", mime: "image/jpeg", size: pick.FileSize, id: pick.FileID})
+	}
+	add := func(f *telegramFile, service, stem, ext string) {
+		if f == nil || f.FileID == "" {
+			return
+		}
+		name, mt := f.FileName, f.MimeType
+		if name == "" {
+			if e := extFor(mt); e != "" {
+				ext = e
+			}
+			name = stem + "-" + id(m.MessageID) + ext
+		}
+		out = append(out, fileRef{kind: fileKindOf(mt, service), name: name, mime: mt, size: f.FileSize, id: f.FileID})
+	}
+	add(m.Document, "", "file", ".bin")
+	add(m.Voice, FileKindVoice, "voice", ".ogg")
+	add(m.Audio, "", "audio", ".mp3")
+	add(m.Video, "", "video", ".mp4")
+	add(m.VideoNote, "", "video-note", ".mp4")
+	add(m.Animation, "", "animation", ".mp4")
+	return out
 }
 
 type telegramUpdate struct {
@@ -253,7 +307,10 @@ func (t *telegram) listen(ctx context.Context, r *role) error {
 				t.offset = u.UpdateID + 1
 			}
 			if m := u.Message; m != nil {
-				msg := message{id: m.MessageID, chat: id(m.Chat.ID), direct: m.Chat.Type == "private" && m.From != nil, text: m.Text}
+				msg := message{id: m.MessageID, chat: id(m.Chat.ID), direct: m.Chat.Type == "private" && m.From != nil, text: m.Text, files: m.files(telegramMaxDownload)}
+				if msg.text == "" {
+					msg.text = m.Caption
+				}
 				if m.From != nil {
 					msg.sender, msg.bot = id(m.From.ID), m.From.IsBot
 				}
@@ -281,3 +338,52 @@ func (t *telegram) send(ctx context.Context, chat string, p Part) error {
 }
 
 func (t *telegram) typing(ctx context.Context, chat string) error { return t.sendTyping(ctx, chat) }
+
+// fetch opens a file through getFile, which names where Telegram keeps it.
+func (t *telegram) fetch(ctx context.Context, f fileRef) (io.ReadCloser, error) {
+	var got struct {
+		FilePath string `json:"file_path"`
+	}
+	if err := t.call(ctx, "getFile", map[string]string{"file_id": f.id}, &got, telegramCallTimeout); err != nil {
+		return nil, err
+	}
+	if got.FilePath == "" || strings.Contains(got.FilePath, "..") {
+		return nil, errors.New("getFile: Telegram named no file to download")
+	}
+	body, _, err := openGet(ctx, t.client, t.base+"/file/bot"+t.token+"/"+got.FilePath, "", "downloading a file", t.scrub)
+	return body, err
+}
+
+// maxTelegramCaption is the most characters a file's caption holds.
+const maxTelegramCaption = 1024
+
+// sendFile sends the file as a document, which keeps its bytes as they are.
+func (t *telegram) sendFile(ctx context.Context, chat string, f outFile) error {
+	fields := []formPart{{"chat_id", chat}}
+	if c := truncateRunes(f.caption, maxTelegramCaption); c != "" {
+		fields = append(fields, formPart{"caption", c})
+	}
+	a, err := doMultipart(ctx, t.client, t.base+"/bot"+t.token+"/sendDocument", "", fields, formFile{"document", f.name, f.mime}, f.data, "sendDocument", t.scrub)
+	if err != nil {
+		return err
+	}
+	var res telegramAnswer
+	if err := json.Unmarshal(a.body, &res); err != nil {
+		return fmt.Errorf("sendDocument: Telegram answered HTTP %d with something that is not the Bot API's", a.status)
+	}
+	if !res.OK {
+		if res.ErrorCode == http.StatusUnauthorized || res.ErrorCode == http.StatusNotFound {
+			return errTelegramRefused
+		}
+		return &TelegramError{Method: "sendDocument", Code: res.ErrorCode, Description: t.scrub(res.Description), RetryAfter: res.Parameters.RetryAfter}
+	}
+	return nil
+}
+
+// truncateRunes is s cut to n runes.
+func truncateRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}

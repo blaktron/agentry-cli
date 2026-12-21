@@ -300,7 +300,7 @@ func TestTheMessengerToolTakesNoRecipient(t *testing.T) {
 		t.Fatalf("the messenger part lists %v", Tools(Compose(PartMessengers)))
 	}
 	props := tools[0].Schema["properties"].(map[string]any)
-	if got := slices.Sorted(maps.Keys(props)); !slices.Equal(got, []string{"messenger", "text"}) || tools[0].Schema["additionalProperties"] != false {
+	if got := slices.Sorted(maps.Keys(props)); !slices.Equal(got, []string{"file", "messenger", "text"}) || tools[0].Schema["additionalProperties"] != false {
 		t.Errorf("messenger_send takes %v", got)
 	}
 	for _, set := range []string{SetMain, SetAssistant} {

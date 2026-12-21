@@ -30,11 +30,12 @@ func (s *Supervisor) answerMessengerSend(ctx context.Context, cfg Config, raw js
 	var args struct {
 		Text      string `json:"text"`
 		Messenger string `json:"messenger"`
+		File      string `json:"file"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if len(bytes.TrimSpace(raw)) == 0 || dec.Decode(&args) != nil || dec.More() {
-		return fail("%s takes a text and a messenger's name and nothing else: it writes to the person who paired you, never to an address", applink.MessengerSend)
+		return fail("%s takes a text, a messenger's name and a file of your share folder, and nothing else: it writes to the person who paired you, never to an address", applink.MessengerSend)
 	}
 	text := strings.TrimSpace(args.Text)
 	switch {
@@ -70,15 +71,26 @@ func (s *Supervisor) answerMessengerSend(ctx context.Context, cfg Config, raw js
 	}
 	hub.mu.Unlock()
 	title := r.kind.Title
+	withFile := strings.TrimSpace(args.File) != ""
 	switch {
 	case peer == nil:
 		return fail("nobody is paired on %s yet: the person pairs it in Agentry (agentry agent messenger pair)", title)
-	case answering:
+	case answering && !withFile:
 		return fail("this turn answers a message the person sent on %s, and your answer is sent back there already", title)
 	case n >= applink.MessengerSendPerTurn:
 		return fail("a turn sends at most %d messages", applink.MessengerSendPerTurn)
 	}
-	d := s.deliver(r, peer.Chat, text, applink.MessengerSend)
+	var file *outgoingFile
+	if withFile {
+		var why string
+		if file, why = s.shareFileToSend(ctx, args.File, r.kind.MaxFileOut); why != "" {
+			return fail("%s", why)
+		}
+	}
+	d := s.deliverWith(r, peer.Chat, text, applink.MessengerSend, file)
+	if d.refused != "" && file != nil {
+		_ = file.f.Close()
+	}
 	if d.refused != "" {
 		if !d.clears.IsZero() {
 			return fail("%s allows %d messages an hour and this hour's are used: room comes at %s (in %s)", title, MaxMessengerSentAnHour,

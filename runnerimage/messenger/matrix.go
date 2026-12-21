@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -356,8 +357,15 @@ func (m *matrix) message(ctx context.Context, id string, ev matrixEvent) message
 		return out
 	}
 	var c struct {
-		MsgType   string `json:"msgtype"`
-		Body      string `json:"body"`
+		MsgType  string    `json:"msgtype"`
+		Body     string    `json:"body"`
+		Filename string    `json:"filename"`
+		URL      string    `json:"url"`
+		Voice    *struct{} `json:"org.matrix.msc3245.voice"`
+		Info     struct {
+			MimeType string `json:"mimetype"`
+			Size     int64  `json:"size"`
+		} `json:"info"`
 		RelatesTo struct {
 			RelType string `json:"rel_type"`
 		} `json:"m.relates_to"`
@@ -373,6 +381,24 @@ func (m *matrix) message(ctx context.Context, id string, ev matrixEvent) message
 		// An edit of an earlier message is not a new one.
 	case c.MsgType == "m.text" || c.MsgType == "m.emote":
 		out.text = stripReplyFallback(c.Body)
+	case c.URL != "" && (c.MsgType == "m.file" || c.MsgType == "m.image" || c.MsgType == "m.audio" || c.MsgType == "m.video"):
+		// Per the protocol the body is the file's name unless the event has a
+		// filename of its own, when the body is a caption.
+		name := c.Filename
+		if name == "" {
+			name, c.Body = c.Body, ""
+		} else if c.Body == c.Filename {
+			c.Body = ""
+		}
+		if name == "" {
+			name = "file" + extFor(c.Info.MimeType)
+		}
+		service := ""
+		if c.Voice != nil {
+			service = FileKindVoice
+		}
+		out.text = stripReplyFallback(c.Body)
+		out.files = []fileRef{{kind: fileKindOf(c.Info.MimeType, service), name: name, mime: c.Info.MimeType, size: c.Info.Size, url: c.URL}}
 	}
 	return out
 }
@@ -401,6 +427,87 @@ var errNotDirect = errors.New("the paired room has someone else in it now: the a
 
 // send sends a part as HTML, with its plain text beside it, while the room
 // is the paired person's and the account's alone.
+// mxcServerAndID splits an mxc://server/id address into its two parts.
+func mxcServerAndID(uri string) (server, mediaID string, ok bool) {
+	rest, found := strings.CutPrefix(uri, "mxc://")
+	if !found {
+		return "", "", false
+	}
+	server, mediaID, found = strings.Cut(rest, "/")
+	if !found || server == "" || mediaID == "" || strings.ContainsAny(server+mediaID, "/?#\\ ") {
+		return "", "", false
+	}
+	return server, mediaID, true
+}
+
+// fetch opens a file by its mxc address through the account's own
+// homeserver, as authenticated media, or as the older unauthenticated path
+// when the homeserver has none.
+func (m *matrix) fetch(ctx context.Context, f fileRef) (io.ReadCloser, error) {
+	server, mediaID, ok := mxcServerAndID(f.url)
+	if !ok {
+		return nil, errors.New("a file's address is not an mxc address")
+	}
+	root := strings.TrimSuffix(m.base, "/_matrix/client/v3")
+	tail := "/" + url.PathEscape(server) + "/" + url.PathEscape(mediaID)
+	body, _, err := openGet(ctx, m.client, root+"/_matrix/client/v1/media/download"+tail, "Bearer "+m.token, "downloading a file", m.scrub)
+	var se *ServiceError
+	if errors.As(err, &se) && (se.Code == http.StatusNotFound || se.Code == http.StatusMethodNotAllowed) {
+		body, _, err = openGet(ctx, m.client, root+"/_matrix/media/v3/download"+tail, "Bearer "+m.token, "downloading a file", m.scrub)
+	}
+	return body, err
+}
+
+// matrixMsgType is the message type a file of mimeType is sent as.
+func matrixMsgType(mimeType string) string {
+	switch {
+	case strings.HasPrefix(mimeType, "image/"):
+		return "m.image"
+	case strings.HasPrefix(mimeType, "audio/"):
+		return "m.audio"
+	case strings.HasPrefix(mimeType, "video/"):
+		return "m.video"
+	}
+	return "m.file"
+}
+
+// sendFile uploads the file to the account's homeserver and sends a message
+// of it to the room, with its caption as the body.
+func (m *matrix) sendFile(ctx context.Context, chat string, f outFile) error {
+	if m.members(ctx, chat) != 2 {
+		return errNotDirect
+	}
+	root := strings.TrimSuffix(m.base, "/_matrix/client/v3")
+	a, err := doBytes(ctx, m.client, http.MethodPost, root+"/_matrix/media/v3/upload?filename="+url.QueryEscape(f.name), "Bearer "+m.token, f.mime, f.data, fileTimeout, "uploading a file", m.scrub)
+	if err != nil {
+		return err
+	}
+	if a.status/100 != 2 {
+		var e struct {
+			Errcode string `json:"errcode"`
+			Error   string `json:"error"`
+		}
+		_ = json.Unmarshal(a.body, &e)
+		if a.status == http.StatusUnauthorized || e.Errcode == "M_UNKNOWN_TOKEN" {
+			return errMatrixRefused
+		}
+		return &ServiceError{Service: "the homeserver", Method: "uploading a file", Code: a.status, Description: m.scrub(strings.TrimSpace(e.Errcode + " " + e.Error))}
+	}
+	var up struct {
+		URI string `json:"content_uri"`
+	}
+	if json.Unmarshal(a.body, &up) != nil || !strings.HasPrefix(up.URI, "mxc://") {
+		return errors.New("uploading a file: the homeserver named no address for it")
+	}
+	body := f.caption
+	if body == "" {
+		body = f.name
+	}
+	txn := strconv.FormatInt(m.start, 36) + "-" + strconv.FormatInt(m.txn.Add(1), 10)
+	content := map[string]any{"msgtype": matrixMsgType(f.mime), "body": body, "filename": f.name, "url": up.URI, "info": map[string]any{"mimetype": f.mime, "size": len(f.data)}}
+	return m.call(ctx, http.MethodPut, "/rooms/"+url.PathEscape(chat)+"/send/m.room.message/"+url.PathEscape(txn), content, nil, callTimeout, "a file")
+}
+
 func (m *matrix) send(ctx context.Context, chat string, p Part) error {
 	if m.members(ctx, chat) != 2 {
 		return errNotDirect

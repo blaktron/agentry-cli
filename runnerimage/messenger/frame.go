@@ -14,11 +14,12 @@ import (
 // first, which carries the account's credential, then replies, typing and
 // pairing changes; the role writes its ready line, then the messages it
 // accepted, the pairing codes unpaired senders sent, the messages it
-// dropped, delivery reports and its connection's state. Each line holds
-// exactly one of them, and a line that holds anything else, or a field
-// neither side knows, is refused. Nothing on the link names a tool, a
-// roster entry, a grant or the agent's lifecycle, so a message from the
-// service can only ever become a turn's text.
+// dropped, delivery reports and its connection's state; files cross it in
+// chunks. Each line holds exactly one of them, and a line that holds
+// anything else, or a field neither side knows, is refused. Nothing on the
+// link names a tool, a roster entry, a grant or the agent's lifecycle, so a
+// message from the service can only ever become a turn's text and the bytes
+// of files, which the supervisor checks before the agent sees them.
 
 // MaxLine bounds one line of the link either way.
 const MaxLine = 256 << 10
@@ -63,10 +64,11 @@ type Paired struct {
 
 // ToRole is one line the supervisor writes.
 type ToRole struct {
-	Start  *Start  `json:"start,omitempty"`
-	Reply  *Reply  `json:"reply,omitempty"`
-	Typing *Typing `json:"typing,omitempty"`
-	Paired *Paired `json:"paired,omitempty"`
+	Start  *Start   `json:"start,omitempty"`
+	Reply  *Reply   `json:"reply,omitempty"`
+	Typing *Typing  `json:"typing,omitempty"`
+	Paired *Paired  `json:"paired,omitempty"`
+	File   *FileOut `json:"file,omitempty"`
 }
 
 // Ready is the role's first line, once the service took the credential:
@@ -74,6 +76,71 @@ type ToRole struct {
 type Ready struct {
 	Account string `json:"account"`
 	Name    string `json:"name,omitempty"`
+}
+
+// The files that cross the link, one chunk a line: a file the paired person
+// sent is written by the role in FileIn chunks ahead of the Inbound line of
+// its message, and a file the agent sends is given to the role in FileOut
+// chunks ahead of the line that names it. A chunk's bytes are base64 in the
+// JSON, at most MaxFileChunk of them raw.
+const MaxFileChunk = 96 << 10
+
+// MaxFileBytes bounds one file either way, whatever a service takes.
+const MaxFileBytes = 25 << 20
+
+// MaxFilesPerMessage bounds the files one message of the paired person
+// passes on; more are dropped.
+const MaxFilesPerMessage = 5
+
+// The sorts of a file, as the role names what the person sent.
+const (
+	FileKindFile  = "file"
+	FileKindImage = "image"
+	FileKindVoice = "voice"
+	FileKindAudio = "audio"
+	FileKindVideo = "video"
+)
+
+// FileIn is one chunk of a file the paired person sent, or the end of one
+// the role could not take. ID names the file on this link and Msg the
+// message it came with (Inbound.ID); the chunks of one file are in order
+// from Seq 0, and Last ends it. Error, set on a chunk with no bytes, ends
+// the file with why the role did not pass it on.
+type FileIn struct {
+	ID     uint64 `json:"id"`
+	Msg    int64  `json:"msg,omitempty"`
+	Chat   string `json:"chat"`
+	Sender string `json:"sender"`
+	Kind   string `json:"kind,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Mime   string `json:"mime,omitempty"`
+	// Size is the size the service declared, 0 when it did not.
+	Size  int64  `json:"size,omitempty"`
+	Seq   int    `json:"seq"`
+	Data  []byte `json:"data,omitempty"`
+	Last  bool   `json:"last,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// The reasons the role gives for a file it did not pass on.
+const (
+	FileTooBig   = "too-big"
+	FileTooMany  = "too-many"
+	FileNotTaken = "not-taken"
+)
+
+// FileOut is one chunk of a file for the paired person's chat. The role
+// holds the chunks until Last, then sends the file with Caption, and says
+// how it went in a Sent line for ID.
+type FileOut struct {
+	ID      uint64 `json:"id"`
+	Chat    string `json:"chat"`
+	Name    string `json:"name,omitempty"`
+	Mime    string `json:"mime,omitempty"`
+	Caption string `json:"caption,omitempty"`
+	Seq     int    `json:"seq"`
+	Data    []byte `json:"data,omitempty"`
+	Last    bool   `json:"last,omitempty"`
 }
 
 // Inbound is a message from the paired person.
@@ -85,6 +152,10 @@ type Inbound struct {
 	Text   string `json:"text"`
 	// Cut says the text was longer than MaxInboundText.
 	Cut bool `json:"cut,omitempty"`
+	// Files is how many files came with the message: the FileIn lines
+	// ahead of this one that end with its ID in Msg. The text may be empty
+	// when it is not 0.
+	Files int `json:"files,omitempty"`
 }
 
 // Pairing is a pairing code an unpaired sender sent in a direct message:
@@ -133,6 +204,7 @@ type FromRole struct {
 	Dropped *Dropped `json:"dropped,omitempty"`
 	Sent    *Sent    `json:"sent,omitempty"`
 	State   *State   `json:"state,omitempty"`
+	File    *FileIn  `json:"file,omitempty"`
 }
 
 // errFrame refuses a line that is not exactly one frame.
@@ -144,7 +216,7 @@ func ReadToRole(line []byte) (ToRole, error) {
 	if err := strictDecode(line, &f); err != nil {
 		return ToRole{}, err
 	}
-	if count(f.Start != nil, f.Reply != nil, f.Typing != nil, f.Paired != nil) != 1 {
+	if count(f.Start != nil, f.Reply != nil, f.Typing != nil, f.Paired != nil, f.File != nil) != 1 {
 		return ToRole{}, errFrame
 	}
 	return f, nil
@@ -156,7 +228,7 @@ func ReadFromRole(line []byte) (FromRole, error) {
 	if err := strictDecode(line, &f); err != nil {
 		return FromRole{}, err
 	}
-	if count(f.Ready != nil, f.Inbound != nil, f.Pairing != nil, f.Dropped != nil, f.Sent != nil, f.State != nil) != 1 {
+	if count(f.Ready != nil, f.Inbound != nil, f.Pairing != nil, f.Dropped != nil, f.Sent != nil, f.State != nil, f.File != nil) != 1 {
 		return FromRole{}, errFrame
 	}
 	return f, nil

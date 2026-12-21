@@ -23,6 +23,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/pkg/runner/session"
+	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 )
 
 // fakeSegment is a segment's session that answers each turn by echoing it.
@@ -255,6 +256,7 @@ type starter struct {
 	// the last such segment.
 	checksShare bool
 	checkErr    error
+	verdict     func(rel string) (toolsrv.ShareVerdict, bool)
 	checking    *checkingSegment
 	// steers makes each segment one whose harness takes a message during a
 	// turn (session.Steerer); steering is the last such segment.
@@ -268,6 +270,17 @@ type checkingSegment struct {
 	*fakeSegment
 	err     error
 	folders []string
+	// verdict, when set, is the check's verdict on a share file
+	// (engine.ShareVerdictReader); with none, the share is not checked.
+	verdict func(rel string) (toolsrv.ShareVerdict, bool)
+}
+
+func (c *checkingSegment) ShareVerdict(rel string) (toolsrv.ShareVerdict, bool, bool) {
+	if c.verdict == nil {
+		return toolsrv.ShareVerdict{}, false, false
+	}
+	v, ok := c.verdict(rel)
+	return v, true, ok
 }
 
 func (c *checkingSegment) CheckShareFolder(_ context.Context, folder string) error {
@@ -339,7 +352,7 @@ func (s *starter) start(ctx context.Context, seg localrun.Segment) (engine.Persi
 		return s.compacting, nil
 	}
 	if s.checksShare {
-		s.checking = &checkingSegment{fakeSegment: s.last, err: s.checkErr}
+		s.checking = &checkingSegment{fakeSegment: s.last, err: s.checkErr, verdict: s.verdict}
 		return s.checking, nil
 	}
 	if s.steers {
