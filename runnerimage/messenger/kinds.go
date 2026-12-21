@@ -48,6 +48,9 @@ type Kind struct {
 	Format Format
 	// Typing says the service lets the account show that it is typing.
 	Typing bool
+	// MaxFileIn and MaxFileOut are the largest file, in bytes, the service
+	// lets the role fetch from the person and send to them.
+	MaxFileIn, MaxFileOut int64
 }
 
 // The kinds: Telegram, through a bot the person makes with BotFather;
@@ -74,29 +77,37 @@ var kinds = []Kind{
 		Account:    "bot",
 		Format:     FormatHTML,
 		Typing:     true,
+		// A bot downloads files of 20 MiB at most, and uploads 50 MiB.
+		MaxFileIn: telegramMaxDownload, MaxFileOut: 50 << 20,
 	},
 	{
 		Name: KindDiscord, Title: "Discord",
 		// The REST API and the gateway's WebSocket. The role always opens
 		// the gateway at this address and never resumes at another, since
 		// the relay reaches no other.
-		Hosts: []string{"discord.com:443", "gateway.discord.gg:443"},
+		// Attachments are served from its two content hosts.
+		Hosts: []string{"discord.com:443", "gateway.discord.gg:443", "cdn.discordapp.com:443", "media.discordapp.net:443"},
 		// A message's content holds at most 2000 characters.
 		MaxMessage: 2000,
 		Account:    "bot",
 		Format:     FormatMarkdown,
 		Typing:     true,
+		// A message holds attachments of 10 MiB in all unless the server
+		// that holds the conversation is boosted, which a direct message is
+		// not.
+		MaxFileIn: MaxFileBytes, MaxFileOut: 10 << 20,
 	},
 	{
 		Name: KindSlack, Title: "Slack",
-		// The Web API, and the two addresses Socket Mode's connections are
-		// opened at.
-		Hosts: []string{"slack.com:443", "wss-primary.slack.com:443", "wss-backup.slack.com:443"},
+		// The Web API, the two addresses Socket Mode's connections are
+		// opened at, and the host files are uploaded to and downloaded from.
+		Hosts: []string{"slack.com:443", "wss-primary.slack.com:443", "wss-backup.slack.com:443", "files.slack.com:443"},
 		// Slack takes far longer text, but asks for at most 4000
 		// characters a message.
 		MaxMessage: 4000,
 		Account:    "app",
 		Format:     FormatSlack,
+		MaxFileIn:  MaxFileBytes, MaxFileOut: MaxFileBytes,
 	},
 	{
 		Name: KindMatrix, Title: "Matrix",
@@ -107,6 +118,8 @@ var kinds = []Kind{
 		Account:    "account",
 		Format:     FormatHTML,
 		Typing:     true,
+		// A homeserver's own limit applies; its refusal is reported.
+		MaxFileIn: MaxFileBytes, MaxFileOut: MaxFileBytes,
 	},
 }
 

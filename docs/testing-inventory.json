@@ -10508,6 +10508,30 @@
           ]
         },
         {
+          "path": "pkg/runner/persistent/messengerfiles_test.go",
+          "tests": [
+            "TestAFileFromThePairedPersonLandsInTheCheckedInboxAndIsNamedInTheTurn",
+            "TestAFileTheCheckFoundSomethingInIsRemovedAndNeverGivenToTheAgent",
+            "TestAFileWithNoVerdictIsNotGivenToTheAgent",
+            "TestFilesOfOneMessageKeepTheirNamesWithoutOverwritingAndRefusalsAreCounted",
+            "TestAFileFromAStrangerIsNeverKept",
+            "TestFilesAnHourAreBounded",
+            "TestInboxNamesAreSafe",
+            "TestMessengerSendSendsAFileOfTheShareToThePairedPersonAlone",
+            "TestMessengerSendTakesNoFileOutsideTheShare",
+            "TestMessengerSendRefusesAFileTheCheckFoundSomethingInOrOverTheLimit",
+            "TestMessengerSendFilesAnHourAreBoundedAndAFileMayAnswerAMessage",
+            "TestMessengerSendReportsAFileTheServiceRefused"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
           "path": "pkg/runner/persistent/messengersend_test.go",
           "tests": [
             "TestMessengerSendNamesNoRecipientAndReachesOnlyThePairedPerson",
@@ -13381,6 +13405,38 @@
           "dependencyHints": [
             "HTTP transport",
             "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/files_test.go",
+          "tests": [
+            "TestAFileFromThePairedPersonArrivesInChunksBeforeItsMessage",
+            "TestAFilesNameIsPassedAsTheServiceGaveItAndLeftToTheSupervisorToMakeSafe",
+            "TestAFileFromAnUnpairedSenderIsNeverDownloaded",
+            "TestAFileOverTheLimitIsEndedWithoutBeingPassedOn",
+            "TestAPhotoIsTheLargestSizeTheRoleTakesAndAVoiceNoteIsAudio",
+            "TestOnlyFiveFilesPassFromOneMessageAndTheRestAreEnded",
+            "TestAFileTheServiceCannotGiveIsEndedNotTaken",
+            "TestAFileGoesOnlyToThePairedPerson",
+            "TestAFileTheServiceRefusesIsReportedNotSent",
+            "TestAFileTooLargeOrOutOfOrderIsRefused",
+            "TestFileFramesAreStrict",
+            "TestDiscordAttachmentsArriveAndAVoiceMessageIsAudio",
+            "TestDiscordFetchesOnlyFromItsOwnContentHosts",
+            "TestDiscordSendsAFileAsAnAttachmentToThePairedChatAlone",
+            "TestSlackFileShareArrivesWithTheBotsTokenAndANonFileIsNotTaken",
+            "TestSlackFetchesOnlyFromItsFilesHost",
+            "TestSlackUploadsAFileInThreeSteps",
+            "TestSlackAMissingFileScopeIsReportedAndTheRoleStaysUp",
+            "TestMatrixFilesArriveThroughTheAuthenticatedMediaPathOrTheOlderOne",
+            "TestMatrixAVoiceMessageIsAudioAndABadAddressIsNotTaken",
+            "TestMatrixUploadsAFileAndSendsItToTheDirectRoom"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
           ]
         },
         {

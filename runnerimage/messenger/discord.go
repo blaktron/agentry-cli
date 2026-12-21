@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +54,8 @@ type discord struct {
 	proxy         string
 	client        *http.Client
 	self          string
+	// anyHost lets an attachment's address be any host: a test's server.
+	anyHost bool
 }
 
 // newDiscord is a client for the bot whose token is token. base is "" for
@@ -67,6 +71,7 @@ func newDiscord(base, token, proxy string) (*discord, error) {
 		base = strings.TrimRight(base, "/")
 		d.rest = base + "/api/v10"
 		d.gateway = "ws" + strings.TrimPrefix(base, "http") + "/gateway?v=10&encoding=json"
+		d.anyHost = true
 	}
 	return d, nil
 }
@@ -143,7 +148,18 @@ type discordMessage struct {
 	Content   string      `json:"content"`
 	Timestamp string      `json:"timestamp"`
 	Type      int         `json:"type"`
+	Flags     int         `json:"flags"`
+	// Attachments are the files that came with the message.
+	Attachments []struct {
+		Filename    string `json:"filename"`
+		Size        int64  `json:"size"`
+		ContentType string `json:"content_type"`
+		URL         string `json:"url"`
+	} `json:"attachments"`
 }
+
+// discordVoiceMessage is the flag of a voice message.
+const discordVoiceMessage = 1 << 13
 
 // The close codes after which identifying again cannot help.
 var discordFatalClose = map[int]string{
@@ -266,6 +282,18 @@ func (d *discord) message(m discordMessage) message {
 	// a pin, a call or a join is the service's own.
 	if m.Type != 0 && m.Type != 19 {
 		out.text = ""
+		return out
+	}
+	for _, a := range m.Attachments {
+		service := ""
+		if m.Flags&discordVoiceMessage != 0 {
+			service = FileKindVoice
+		}
+		name := a.Filename
+		if name == "" {
+			name = "attachment" + extFor(a.ContentType)
+		}
+		out.files = append(out.files, fileRef{kind: fileKindOf(a.ContentType, service), name: name, mime: a.ContentType, size: a.Size, url: a.URL})
 	}
 	return out
 }
@@ -311,6 +339,52 @@ func (d *discord) send(ctx context.Context, chat string, p Part) error {
 
 func (d *discord) typing(ctx context.Context, chat string) error {
 	return d.call(ctx, http.MethodPost, "/channels/"+url.PathEscape(chat)+"/typing", nil, nil, "typing")
+}
+
+// discordFileHosts are the hosts Discord serves attachments from, which the
+// role's relay reaches.
+var discordFileHosts = []string{"cdn.discordapp.com", "media.discordapp.net"}
+
+// fetch opens an attachment at the address Discord gave, which must be one of
+// its own content hosts.
+func (d *discord) fetch(ctx context.Context, f fileRef) (io.ReadCloser, error) {
+	u, err := url.Parse(f.url)
+	if err != nil || (!d.anyHost && (u.Scheme != "https" || !slices.Contains(discordFileHosts, u.Hostname()))) {
+		return nil, errors.New("an attachment's address is not one of Discord's content hosts")
+	}
+	body, _, err := openGet(ctx, d.client, f.url, "", "downloading an attachment", d.scrub)
+	return body, err
+}
+
+// sendFile sends the file as an attachment of a message of its own, pinging
+// no one.
+func (d *discord) sendFile(ctx context.Context, chat string, f outFile) error {
+	payload, _ := json.Marshal(map[string]any{
+		"content":          truncateRunes(f.caption, 2000),
+		"allowed_mentions": map[string]any{"parse": []string{}},
+		"attachments":      []map[string]any{{"id": 0, "filename": f.name}},
+	})
+	a, err := doMultipart(ctx, d.client, d.rest+"/channels/"+url.PathEscape(chat)+"/messages", "Bot "+d.token,
+		[]formPart{{"payload_json", string(payload)}}, formFile{"files[0]", f.name, f.mime}, f.data, "a file", d.scrub)
+	if err != nil {
+		return err
+	}
+	if a.status == http.StatusUnauthorized {
+		return errDiscordRefused
+	}
+	if a.status/100 != 2 {
+		var e struct {
+			Message    string  `json:"message"`
+			RetryAfter float64 `json:"retry_after"`
+		}
+		_ = json.Unmarshal(a.body, &e)
+		se := &ServiceError{Service: "Discord", Method: "a file", Code: a.status, Description: d.scrub(e.Message)}
+		if a.status == http.StatusTooManyRequests {
+			se.After = max(time.Duration(e.RetryAfter*float64(time.Second)), retryAfterHeader(a.header))
+		}
+		return se
+	}
+	return nil
 }
 
 // seqBox is the gateway's last sequence number, null before the first.
