@@ -9,6 +9,7 @@ package persistent
 // list, or emptying it, asks again and removing a site asks nothing.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -17,6 +18,8 @@ import (
 
 	"golang.org/x/net/idna"
 
+	"github.com/blaktron/agentry-cli/pkg/drafter"
+	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 )
 
@@ -147,26 +150,16 @@ func browserEntry(a Agent, c Config) RosterEntry {
 		covered: siteListCovered(browserBase, browserAny, browserOnly, browserTail, c.BrowserSites)}
 }
 
-// browserNeedsBypass is the refusal of a browser with AI Review on: the
-// browser's page snapshots would reach the agent unread, which only the
-// person's own choice (Without AI Review) allows.
-func browserNeedsBypass(agent string) error {
-	return fmt.Errorf("the browser's pages are read by AI Review before the agent sees them, and this version of Agentry cannot read them yet: "+
-		"run the agent without AI Review (agentry agent grant %s %s on), or switch the browser off (agentry agent grant %s %s off)", agent, EntryUnreviewed, agent, EntryBrowser)
-}
-
 // openBrowser is the segment's browser: given when the agent declares it
-// and its roster has it on, and then only with AI Review switched off for
-// the agent. It reads nothing and holds no key.
-func openBrowser(a Agent, c Config, on func(id string) bool) (*spec.BrowserCap, error) {
+// and its roster has it on. With AI Review switched off for the agent its
+// results reach the agent unread; otherwise every result is read by AI
+// Review first (the browser server runs in a container of the runner's and
+// the tools server, which holds the key, proxies it), which takes the review
+// configuration the segment's web tools or fetch already opened, or opens
+// one. The browser container holds no key either way.
+func openBrowser(ctx context.Context, a Agent, c Config, on func(id string) bool, openers Openers, web *engine.WebRun) (*spec.BrowserCap, *engine.WebRun, error) {
 	if !a.ReachesBrowser() || !on(EntryBrowser) {
-		return nil, nil
-	}
-	if !on(EntryUnreviewed) {
-		return nil, browserNeedsBypass(a.Name)
-	}
-	if why := unreviewedRefusal(currentManaged()); why != "" {
-		return nil, fmt.Errorf("%s: switch the browser off with agentry agent grant %s %s off", why, a.Name, EntryBrowser)
+		return nil, nil, nil
 	}
 	b := &spec.BrowserCap{Persistent: true, Agreed: true}
 	if len(c.BrowserSites) == 0 {
@@ -174,5 +167,25 @@ func openBrowser(a Agent, c Config, on func(id string) bool) (*spec.BrowserCap, 
 	} else {
 		b.Hosts = slices.Clone(c.BrowserSites)
 	}
-	return b, nil
+	if on(EntryUnreviewed) {
+		if why := unreviewedRefusal(currentManaged()); why != "" {
+			return nil, nil, fmt.Errorf("%s: switch the browser off with agentry agent grant %s %s off", why, a.Name, EntryBrowser)
+		}
+		return b, nil, nil
+	}
+	b.Reviewed = true
+	if web != nil {
+		return b, nil, nil
+	}
+	if openers.Web == nil {
+		return nil, nil, errors.New("the agent has the browser on, and this client cannot read the keys AI Review runs with")
+	}
+	scan, err := openers.Web(ctx)
+	if err != nil {
+		if errors.Is(err, drafter.ErrNoJevKey) {
+			return nil, nil, fmt.Errorf("the browser's pages are read by AI Review with your own TypeSafe key: %w (set it; or read pages unread by AI Review with agentry agent grant %s %s on; or switch the browser off with agentry agent grant %s %s off)", err, a.Name, EntryUnreviewed, a.Name, EntryBrowser)
+		}
+		return nil, nil, fmt.Errorf("the browser's pages are read by AI Review: %w (switch the browser off with agentry agent grant %s %s off)", err, a.Name, EntryBrowser)
+	}
+	return b, scan, nil
 }

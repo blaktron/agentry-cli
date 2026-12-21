@@ -261,3 +261,11 @@ agentry/assistant@1.24.0 sha256:5528d053e5f09d698361394570c5298d727ec89fe71e35d9
 agentry/drafter@1.22.4 sha256:590e865102c0bb958ded9ae4235952d258cafb8d815206a57b0f7e6474b7b309
 agentry/drafter@1.22.5 sha256:a1d16cb47b2992bf6d11066af58ca91325ace0c6a9fadda552e9fd2f1104c12d
 agentry/assistant@1.25.0 sha256:34462d9045cdc7000343e9d595e9e3a7fafd712af7027fa145e1773285c15f83
+# 1.26.0, over 1.25.0: the Assistant says when to use messenger_send, the tool a paired messenger gives it to write to the person first.
+agentry/assistant@1.26.0 sha256:3ff3e48545b1fc0fb72d9d5c3ad0591e6d113f0c35509326c47e9949100fa889
+# 1.8.0, over 1.7.2: the Coding agent says when to use messenger_send.
+agentry/coder@1.8.0 sha256:c9c1714c8c30421e90929b5ece174e29e6febafb51aa69224c0aa78f190fa979
+# 1.27.0, over 1.26.0: the Assistant says how files arrive in share/inbox/ from a messenger and how messenger_send sends one of the share folder.
+agentry/assistant@1.27.0 sha256:69f0003130011c6994af88cbba20eeac2227f91e7b9209e0ec09b56193563182
+# 1.9.0, over 1.8.0: the Coding agent says the same of files on a messenger.
+agentry/coder@1.9.0 sha256:89ab77a07d183bac948c4149754ff448315fb0550e34a8dbe11ceca79cd959cf

@@ -44,6 +44,9 @@ type browserRun struct {
 	sites, private []string
 	// hosted is a hosted run's browser, whose sites are public only.
 	hosted bool
+	// hubURL is the address of a browser server the engine runs itself
+	// (spec.BrowserSpec.Hub), once it is listening.
+	hubURL string
 	// copied is set once the output folder reached reports/browser/.
 	copied bool
 }
@@ -263,6 +266,9 @@ func prepareBrowser(ctx context.Context, d dockerx.Client, p Params, rd *runDirs
 	td.add(func(context.Context) { copyBrowserOut(rd, p.Stderr) })
 	env.CapabilitiesEnforced["browser.image"] = p.Plan.Browser.Image + ", pulled by digest"
 	env.CapabilitiesEnforced["browser.scope"] = browserScopeLine(c, b)
+	if line := browserReviewLine(c, p); line != "" {
+		env.CapabilitiesEnforced["browser.review"] = line
+	}
 	if len(c.Secrets) > 0 {
 		env.CapabilitiesEnforced["browser.secrets"] = browserSecretsLine(c.Secrets, given)
 	}
@@ -388,7 +394,7 @@ func browserNetwork(runID string) string { return "agentry-" + runID + "-browser
 // makeBrowserNetwork makes the browser's network, internal, and queues its
 // removal, which runs after the gateway and its relays are gone.
 func makeBrowserNetwork(ctx context.Context, d dockerx.Client, p Params, runID string, td *teardown) error {
-	if p.Plan.Browser == nil {
+	if p.Plan.GatewayBrowser() == nil {
 		return nil
 	}
 	name := browserNetwork(runID)
@@ -407,7 +413,7 @@ func makeBrowserNetwork(ctx context.Context, d dockerx.Client, p Params, runID s
 // is kept for the docker filter's relay pin.
 func startBrowseProxy(ctx context.Context, d dockerx.Client, p Params, rd *runDirs, td *teardown, runID string) error {
 	b := rd.browser
-	if b == nil {
+	if b == nil || p.Plan.GatewayBrowser() == nil {
 		return nil
 	}
 	_, out := relayNetworks(runID)

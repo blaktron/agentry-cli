@@ -432,6 +432,9 @@ type PlanInputs struct {
 	// Subagents lets the app link list the subagent tools
 	// (compile.Inputs.Subagents): set by a Segment alone.
 	Subagents bool
+	// Messengers lets the app link list messenger_send
+	// (compile.Inputs.Messengers): set by a Segment alone.
+	Messengers bool
 	// Publisher lets the app link list the publisher tools
 	// (compile.Inputs.Publisher): set by a Segment of a built-in that
 	// carries them alone.
@@ -681,6 +684,7 @@ func compileInputs(in PlanInputs, runnerImage string, key []byte) compile.Inputs
 		AgentFiles:   in.AgentFiles,
 		AppLink:      in.AppLink,
 		Subagents:    in.Subagents,
+		Messengers:   in.Messengers,
 		Publisher:    in.Publisher,
 		Settings:     in.Settings,
 		Coder:        in.Coder,

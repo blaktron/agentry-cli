@@ -277,8 +277,8 @@ func TestSlackManifestAsksForDirectMessagesOverSocketModeAlone(t *testing.T) {
 	if err := json.Unmarshal([]byte(SlackManifest("Helper")), &m); err != nil {
 		t.Fatal(err)
 	}
-	if !m.Settings.SocketMode || strings.Join(m.Settings.Events.Bot, ",") != "message.im" || strings.Join(m.OAuth.Scopes.Bot, ",") != "chat:write,im:history" {
-		t.Fatalf("manifest = %+v, want Socket Mode, message.im and two scopes alone", m)
+	if !m.Settings.SocketMode || strings.Join(m.Settings.Events.Bot, ",") != "message.im" || strings.Join(m.OAuth.Scopes.Bot, ",") != "chat:write,files:read,files:write,im:history" {
+		t.Fatalf("manifest = %+v, want Socket Mode, message.im and the four scopes alone", m)
 	}
 }
 

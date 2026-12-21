@@ -59,7 +59,7 @@ func checkWeb(p Params) error {
 	has := webNeeded(p.Plan.Capabilities)
 	switch {
 	case !has && p.Web != nil:
-		return Classify(ExitCLI, errors.New("this plan has no web tools and no fetch read by AI Review, so a run cannot be given their configuration"))
+		return Classify(ExitCLI, errors.New("this plan has no web tools, no fetch and no browser read by AI Review, so a run cannot be given their configuration"))
 	case !has:
 		return nil
 	case p.Web == nil:
@@ -75,7 +75,7 @@ func checkWeb(p Params) error {
 			return Classify(ExitPolicy, errors.New("a local draft's scans need your own Jev key"))
 		}
 	case toolsrv.WebScanUnreviewed:
-		if !p.Plan.Capabilities.WebUnreviewed || p.Plan.Capabilities.PublicFetch.Reviewed() {
+		if !p.Plan.Capabilities.WebUnreviewed || p.Plan.Capabilities.PublicFetch.Reviewed() || p.Plan.Capabilities.Browser.Hub() {
 			return Classify(ExitPolicy, errors.New("this plan reads every web result through AI Review, so a run cannot be given the web tools without it"))
 		}
 		if p.Web.JevKey != "" || p.Web.JobToken != "" {
@@ -110,7 +110,9 @@ func checkWeb(p Params) error {
 // webNeeded says the plan's tools server reads texts with AI Review: the
 // web tools do, and so does a persistent agent's fetch that is not run
 // without it.
-func webNeeded(c spec.CapSummary) bool { return c.WebTools || c.PublicFetch.Reviewed() }
+func webNeeded(c spec.CapSummary) bool {
+	return c.WebTools || c.PublicFetch.Reviewed() || c.Browser.Hub()
+}
 
 // webSecrets are the web keys as the gateway secrets file names them. Every
 // one is written, empty when this run has none, so the gateway sets each
@@ -145,7 +147,7 @@ func grantWeb(gatewayDir string, w *WebRun) error {
 	if err := dec.Decode(&ts); err != nil {
 		return fmt.Errorf("the rendered tools spec does not decode as the tools server reads it: %w", err)
 	}
-	if !ts.Web.Enabled && !ts.Fetch.Review {
+	if !ts.Web.Enabled && !ts.Fetch.Review && ts.BrowserHub == nil {
 		return errors.New("this run's rendered tools spec grants no web tools and no reviewed fetch; remove the plan directory to recompile it with this CLI")
 	}
 	ts.Web.Scan, ts.Web.Search, ts.Web.Registry = w.Scan, w.Search, w.Registry

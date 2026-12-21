@@ -136,6 +136,10 @@ func withContainers(enforced map[string]string, p Params) map[string]string {
 		containers = append(containers, "the browse proxy")
 		readOnly = append(readOnly, "the browse proxy (tmpfs /tmp)")
 	}
+	if p.Plan.Browser.Hubbed() {
+		containers = append(containers, "the browser server")
+		readOnly = append(readOnly, "the browser server (tmpfs "+browser.Home+", /tmp)")
+	}
 	hostLink := ""
 	if p.Plan.HostLink != nil {
 		// The host link is one of the gateway's containers (below); it
@@ -154,7 +158,14 @@ func withContainers(enforced map[string]string, p Params) map[string]string {
 		line += "; the share outbox's one-shot, run only when a container saved there what the person cannot read or remove, keeps CHOWN, DAC_READ_SEARCH and FOWNER alone, on no network, given the outbox alone, with a read-only root"
 	}
 	browserLine := ""
-	if p.Plan.Browser != nil {
+	if p.Plan.Browser.Hubbed() {
+		seccomp := "with the seccomp profile that lets Chromium's own sandbox run (moby's default plus clone, unshare, setns and chroot)"
+		if p.Plan.Runtime() != "" {
+			seccomp = "under " + p.Plan.Runtime() + " with Docker's default seccomp profile"
+		}
+		browserLine = "; the browser server (" + p.Plan.Browser.Image + ") is started by the runner, not the gateway, run as the invoking user with no capability, a read-only root (tmpfs " + browser.Home + ", /tmp), no key, share or data volume, on an internal network that only the browse proxy and the tools server share, " + seccomp
+	}
+	if p.Plan.GatewayBrowser() != nil {
 		// The browser server is one of the gateway's containers, held by
 		// the docker filter to its class.
 		seccomp := "with the seccomp profile that lets Chromium's own sandbox run (moby's default plus clone, unshare, setns and chroot)"

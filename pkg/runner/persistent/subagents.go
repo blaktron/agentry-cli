@@ -91,14 +91,22 @@ func SubagentNamed(a Agent, c Config, ref string) (Subagent, bool) {
 	return Subagents(a, c)[i], true
 }
 
-// AppLinkWith is the agent's app link tool set: its declared parts, and the
-// subagent tools when its roster names a subagent.
+// AppLinkWith is the agent's app link tool set: its declared parts, the
+// subagent tools when its roster names a subagent, and the messenger tool
+// when the person set up a messenger for it.
 func (a Agent) AppLinkWith(c Config) string {
 	set := a.AppLink()
-	if len(Subagents(a, c)) == 0 {
+	parts := applink.SetParts(set)
+	if len(Subagents(a, c)) > 0 {
+		parts = append(parts, applink.PartSubagents)
+	}
+	if a.TakesMessengers() && len(c.Messengers) > 0 {
+		parts = append(parts, applink.PartMessengers)
+	}
+	if len(parts) == len(applink.SetParts(set)) {
 		return set
 	}
-	return applink.Compose(append(applink.SetParts(set), applink.PartSubagents)...)
+	return applink.Compose(parts...)
 }
 
 // subagentLine is a subagent entry's consent sentence.

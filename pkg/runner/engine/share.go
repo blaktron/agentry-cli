@@ -444,6 +444,31 @@ type ShareFolderChecker interface {
 	CheckShareFolder(ctx context.Context, folder string) error
 }
 
+// ShareVerdictReader is a persistent agent's session that can say what the
+// share's check found in one file: a client that puts a file into the share
+// for the agent checks it with CheckShareFolder, then asks here whether the
+// agent may be given it.
+type ShareVerdictReader interface {
+	// ShareVerdict is the check's verdict on the share file rel, a slash path
+	// within the share. checked says the share is checked at all (a share
+	// whose check is off is read as it is); ok says rel has a verdict now.
+	ShareVerdict(rel string) (v toolsrv.ShareVerdict, checked, ok bool)
+}
+
+// ShareVerdict implements ShareVerdictReader.
+func (s *liveSession) ShareVerdict(rel string) (toolsrv.ShareVerdict, bool, bool) {
+	if s.rd == nil || s.rd.shareChecks == "" {
+		return toolsrv.ShareVerdict{}, false, false
+	}
+	s.shareMu.Lock()
+	defer s.shareMu.Unlock()
+	if s.shares == nil {
+		return toolsrv.ShareVerdict{}, true, false
+	}
+	v, ok := s.shares.verdicts[rel]
+	return v, true, ok
+}
+
 // CheckShareFolder implements ShareFolderChecker.
 func (s *liveSession) CheckShareFolder(ctx context.Context, folder string) error {
 	if s.rd == nil || s.rd.shareChecks == "" {

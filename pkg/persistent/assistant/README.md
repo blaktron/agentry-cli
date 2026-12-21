@@ -269,6 +269,15 @@ assistant` lists what it has:
   what the task is for (a reminder, something you asked to be told) the
   Assistant sends with `tell_person`, which the chat shows as a message from
   it.
+- **A messenger the person set up** (Telegram, Discord, Slack or Matrix, paired
+  with their own account) gives it `messenger_send`: it writes to the person
+  first there, for example to deliver what a task found. The tool takes the
+  text and a messenger's name and no address, reaches only the paired person,
+  and sends a few messages an hour at most. It is answered by the agent's
+  supervisor, and the person agrees to it with the messenger itself. Files go
+  both ways: a file the person sends is checked and put in
+  `share/inbox/<messenger>/`, and the tool's `file` argument sends one file of
+  the share folder, with its text as the caption.
 - **Each start is a segment**, with its own receipts and result envelope in
   the agent's folder under the runner home, and the conversation's record
   continues across segments.

@@ -88,6 +88,11 @@ type client interface {
 	listen(ctx context.Context, r *role) error
 	// send writes one part of an answer to chat.
 	send(ctx context.Context, chat string, p Part) error
+	// fetch opens a file that came with a message; the role reads at most
+	// the kind's limit from it.
+	fetch(ctx context.Context, f fileRef) (io.ReadCloser, error)
+	// sendFile sends a file, with its caption, to chat.
+	sendFile(ctx context.Context, chat string, f outFile) error
 	// typing shows chat that the agent is answering, where the service
 	// lets an account do that.
 	typing(ctx context.Context, chat string) error
@@ -106,9 +111,11 @@ type message struct {
 	// bot says another bot wrote it.
 	bot bool
 	at  time.Time
-	// text is empty for a message with no text: a sticker, a photo, a
-	// voice note.
+	// text is empty for a message with no text: a sticker, or a file with
+	// no caption.
 	text string
+	// files are what came with it: a document, a photo, a voice note.
+	files []fileRef
 	// command says it is the service's own command (Telegram's /start).
 	command bool
 	// encrypted says it is end-to-end encrypted, which the role cannot read.
@@ -173,6 +180,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, logw io.Writer, cfg
 	r := &role{kind: k, c: c, w: NewWriter(out), log: logw, peer: start.Peer, started: time.Now(), wait: minBackoff}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	r.ctx = ctx
 	ready, err := r.connect(ctx)
 	if err != nil {
 		return err
@@ -204,6 +212,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, logw io.Writer, cfg
 type role struct {
 	kind    Kind
 	c       client
+	ctx     context.Context
 	w       *Writer
 	log     io.Writer
 	started time.Time
@@ -213,6 +222,8 @@ type role struct {
 	pairings  []time.Time
 	connected *bool
 	wait      time.Duration
+	files     uint64
+	assembly  fileAssembly
 }
 
 func (r *role) logf(format string, args ...any) {
@@ -320,7 +331,7 @@ func (r *role) pass(m message) {
 		r.drop(DroppedEncrypted)
 		return
 	}
-	if m.text == "" {
+	if m.text == "" && len(m.files) == 0 {
 		r.drop(DroppedNoText)
 		return
 	}
@@ -330,11 +341,19 @@ func (r *role) pass(m message) {
 			r.drop(DroppedCommand)
 			return
 		}
+		files := 0
+		if len(m.files) > 0 {
+			files = r.takeFiles(r.ctx, m)
+		}
 		text, cut := m.text, false
 		if len(text) > MaxInboundText {
 			text, cut = strings.ToValidUTF8(text[:MaxInboundText], ""), true
 		}
-		_ = r.w.Write(FromRole{Inbound: &Inbound{ID: m.id, Chat: m.chat, Sender: m.sender, Text: text, Cut: cut}})
+		_ = r.w.Write(FromRole{Inbound: &Inbound{ID: m.id, Chat: m.chat, Sender: m.sender, Text: text, Cut: cut, Files: files}})
+		return
+	}
+	if m.text == "" {
+		r.drop(DroppedUnpaired)
 		return
 	}
 	code, ok := NormalizeCode(m.text)
@@ -389,6 +408,10 @@ func (r *role) handle(ctx context.Context, f ToRole) {
 		}
 	case f.Reply != nil:
 		_ = r.w.Write(FromRole{Sent: r.reply(ctx, peer, *f.Reply)})
+	case f.File != nil:
+		if sent := r.sendFile(ctx, peer, *f.File); sent != nil {
+			_ = r.w.Write(FromRole{Sent: sent})
+		}
 	}
 }
 

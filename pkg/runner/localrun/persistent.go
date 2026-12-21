@@ -392,6 +392,9 @@ type Grants struct {
 	// Subagents says the roster names subagents, so the app link lists the
 	// subagent tools beside the parts the package declares.
 	Subagents bool
+	// Messengers says the agent has a messenger set up, so the app link lists
+	// messenger_send.
+	Messengers bool
 	// Coder is what the Coding agent's roster has on of its grant; nil for
 	// any other agent, which is refused it.
 	Coder *spec.CoderGrant
@@ -407,6 +410,9 @@ type Grants struct {
 	// AI Review.
 	Fetch     *spec.PublicFetch
 	FetchScan *engine.WebRun
+	// BrowserScan is the configuration of AI Review for a browser whose
+	// results it reads, when the web tools did not open one.
+	BrowserScan *engine.WebRun
 	// DevHost is the Coding agent's dev server, readied (its address, its
 	// pinned host key, its sign-in): set exactly when Coder.DevHost is.
 	DevHost *targethost.Host
@@ -729,7 +735,7 @@ func (s Segment) Start(ctx context.Context, d dockerx.Client) (engine.Persistent
 		Connections: s.Grants.Connections, RenewConnection: s.Grants.RenewConnection,
 		SecretOverrides: s.secretOverrides(), WithheldSecrets: slices.Clone(s.Grants.WithheldSecrets),
 		AccountTokens: s.accountTokens(), CalendarURLs: s.calendarURLs(),
-		Voice: s.Grants.Voice, Web: cmp.Or(s.Grants.Web, s.Grants.FetchScan), Review: s.Grants.Review,
+		Voice: s.Grants.Voice, Web: cmp.Or(s.Grants.Web, s.Grants.FetchScan, s.Grants.BrowserScan), Review: s.Grants.Review,
 		Desktop:    desktopLink,
 		Persistent: &seg,
 	})
@@ -851,6 +857,9 @@ func (s Segment) appLinkSet(m *manifest.Manifest) string {
 	set := s.grantedBuiltin().WithGrantedParts(compile.AppLinkSet(m.Capabilities.Persistent))
 	if s.Grants.Subagents {
 		set = applink.Compose(append(applink.SetParts(set), applink.PartSubagents)...)
+	}
+	if s.Grants.Messengers {
+		set = applink.Compose(append(applink.SetParts(set), applink.PartMessengers)...)
 	}
 	return set
 }
@@ -1243,7 +1252,7 @@ func (s Segment) Plan(ctx context.Context, logw io.Writer) (*SegmentPlan, error)
 	in := PlanInputs{
 		Home: s.Home, Manifest: m, Meta: meta, InstallDir: installDir, WorkspaceDir: workspace,
 		Policy: s.Policy, PolicySHA: s.PolicySHA, Adapter: adapterName, Mode: manifest.ModePersistent,
-		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Browser: s.browserGrant(), Fetch: s.fetchGrant(), Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
+		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Messengers: s.Grants.Messengers, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Browser: s.browserGrant(), Fetch: s.fetchGrant(), Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
 		Web: s.Grants.Web != nil, Review: s.Grants.Review != nil,
 		WebUnreviewed: s.Grants.Web != nil && s.Grants.Web.Scan == toolsrv.WebScanUnreviewed,
 		Endpoint:      KeptEndpoint(s.Home, s.Policy, adapterName),

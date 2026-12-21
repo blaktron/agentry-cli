@@ -753,6 +753,31 @@ func TestSubagentHasNoAppLink(t *testing.T) {
 	}
 }
 
+// TestTheMessengerToolIsOnTheAppLinkOnlyWithAMessenger: messenger_send is on
+// a persistent agent's app link when the agent has a messenger set up, and
+// the plan's enforcement line says it writes to the paired person and to no
+// address of the agent's choosing.
+func TestTheMessengerToolIsOnTheAppLinkOnlyWithAMessenger(t *testing.T) {
+	set := applink.Compose(applink.PartHelper, applink.PartMessengers)
+	in := persistentInputs(t, &spec.AgentFiles{Share: true})
+	in.Source, in.AppLink = "registry", set
+	var refusal *PolicyRefusal
+	if _, err := Compile(in, t.TempDir()); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "messenger tool") {
+		t.Errorf("the messenger tool without a messenger: %v", err)
+	}
+	in.Messengers = true
+	plan, err := Compile(in, t.TempDir())
+	if err != nil {
+		t.Fatalf("an agent with a messenger: %v", err)
+	}
+	if !slices.Contains(applink.Tools(plan.Capabilities.AppLink), applink.MessengerSend) {
+		t.Errorf("the app link lists %v", applink.Tools(plan.Capabilities.AppLink))
+	}
+	if line := plan.Enforcement["persistent.appLink"]; !strings.Contains(line, "never to an address it names") {
+		t.Errorf("the enforcement line is %q", line)
+	}
+}
+
 // TestTheWebToolsWithoutAIReviewArePersistentAlone: a persistent agent's
 // web tools may run without AI Review, and the plan says so in its flag and
 // in the web line, which then claims no review; any other plan, a

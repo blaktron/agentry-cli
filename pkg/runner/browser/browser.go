@@ -115,6 +115,22 @@ func Args(proxy string, secrets bool) []string {
 	return a
 }
 
+// HubPort is the port of a browser server the runner runs itself, which
+// answers MCP over HTTP.
+const HubPort = 8931
+
+// HubArgs are the arguments of a browser server the runner runs itself, for
+// a persistent agent's browser whose results AI Review reads: Args without
+// secrets, and the server answering MCP over HTTP on every address of the
+// internal network it is alone on with the browse proxy and the tools
+// server. A browser context is shared, so a client that connects again finds
+// the pages it left. The host check is off: it defends a browser on the
+// person's own computer from a page that rebinds a name, and on this network
+// nothing but the two named containers can send a request at all.
+func HubArgs(proxy string) []string {
+	return append(Args(proxy, false), "--host", "0.0.0.0", "--port", strconv.Itoa(HubPort), "--allowed-hosts", "*", "--shared-browser-context")
+}
+
 // Config is the server's --config file: Chromium's own sandbox on (the
 // server's default passes --no-sandbox), which the docker filter's
 // seccomp profile lets run under runc.

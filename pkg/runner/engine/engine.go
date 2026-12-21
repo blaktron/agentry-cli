@@ -1009,6 +1009,16 @@ func startInfra(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 			return err
 		}
 	}
+	// A persistent agent's browser that AI Review reads is the runner's own
+	// container, and the tools server joins its network through the filter.
+	if p.Plan.Browser.Hubbed() {
+		if !filterSupported {
+			return Classify(ExitPolicy, errors.New("the browser whose results AI Review reads needs the run's docker filter to join the tools server to the browser's network, and the filter does not run on this engine: switch the browser off, or run the agent without AI Review"))
+		}
+		if err := startBrowserHub(ctx, d, p, rd, td, runID); err != nil {
+			return err
+		}
+	}
 	// The gateway's daemon socket is this run's filter, not the daemon's
 	// (dockerfilter.go). Queued before the gateway's teardown, so it
 	// closes after the gateway has stopped and reaped the containers it

@@ -553,8 +553,6 @@ func applyChange(home string, a Agent, c *Config, ch Change, malwareCheck bool) 
 			return false, lockedSwitchRefusal(r, sw.ID, sw.On)
 		case e.State == StateNeedsSignIn && sw.On:
 			return false, fmt.Errorf("%s is a package server that signs in by OAuth, which a persistent agent cannot be given in this version", e.Name)
-		case sw.ID == EntryBrowser && sw.On && a.ReachesBrowser() && !next.Switches[EntryUnreviewed]:
-			return false, browserNeedsBypass(a.Name)
 		case sw.ID == EntryUnreviewed && sw.On && e.Reason != "":
 			return false, errors.New(e.Reason)
 		case sw.ID == EntryMeetings && sw.On && !hb.On:

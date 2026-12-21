@@ -63,7 +63,7 @@ const (
 func (s *Supervisor) listenAppLink() error {
 	// An agent from the registry may be given subagents while it runs, and
 	// with them an app link it had none of.
-	if a := s.agent(); a.AppLink() == "" && (a.Release == nil || a.Source == SourceLocal) {
+	if a := s.agent(); a.AppLink() == "" && !a.TakesMessengers() && (a.Release == nil || a.Source == SourceLocal) {
 		return nil
 	}
 	path := AppSocketPath(s.opts.Home, s.opts.Agent.Name)
@@ -141,6 +141,8 @@ func (s *Supervisor) answerAppLink(ctx context.Context, req applink.Request) app
 	switch {
 	case !slices.Contains(applink.Tools(s.agent().AppLinkWith(cfg)), req.Tool):
 		return applink.Answer{Text: "no such tool: " + req.Tool, IsError: true}
+	case req.Tool == applink.MessengerSend:
+		return s.answerMessengerSend(ctx, cfg, req.Arguments)
 	case applink.IsSubagentTool(req.Tool):
 		return s.answerSubagent(ctx, cfg, req)
 	case req.Tool == applink.SettingsOpen && s.opts.AppLink != nil:

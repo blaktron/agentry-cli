@@ -121,8 +121,8 @@ func (d *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return "A", true // the runner's, for run A
 		case strings.HasPrefix(id, "agentry-B-relays"):
 			return "B", true
-		case id == "agentry-A-web":
-			return "A", true // the runner's web network, for run A
+		case id == "agentry-A-web", id == "agentry-A-hub":
+			return "A", true // the runner's web and browser hub networks, for run A
 		case id == "agentry-B-web":
 			return "B", true
 		}
@@ -2061,4 +2061,52 @@ func TestAFolderAboveAnOfflineRootIsHeldAsTheRoot(t *testing.T) {
 	if err := f.held(context.Background(), resolved, false, mounter{offline: true}); err != nil {
 		t.Errorf("an offline server: %v", err)
 	}
+}
+
+// A run with a reviewed persistent browser: the browser server runs in the
+// runner's own container on an internal network, and the web tools' server
+// is joined to it by the filter beside the web network. Nothing else names
+// that network.
+func TestTheBrowserHubNetworkIsJoinedByTheWebToolsServerAlone(t *testing.T) {
+	const target = "/etc/agentry/toolspec.json"
+	var specPath string
+	hub := func(c *Config) {
+		specPath = filepath.Join(c.BindRoots[0], "cfg", "toolspec.json")
+		if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(specPath, []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c.WebNetwork, c.WebImage = "agentry-A-web", "agentry-runner:test"
+		c.WebCmd, c.WebSpec, c.WebSpecTarget = []string{"tools", "--spec", target}, specPath, target
+		c.BrowserHubNetwork = "agentry-A-hub"
+	}
+	g := newRig(t, Limits{}, hub)
+	server := map[string]any{
+		"Image": "agentry-runner:test", "Cmd": []string{"tools", "--spec", target},
+		"HostConfig":       map[string]any{"NetworkMode": "default", "Binds": []string{specPath + ":" + target + ":ro"}},
+		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{"default": map[string]any{}}},
+	}
+	if code, body := g.do(t, "POST", "/containers/create", server); code != http.StatusCreated {
+		t.Fatalf("the web tools' server: %d %s", code, body)
+	}
+	sent := g.body("POST /containers/create")
+	if hc, _ := sent["HostConfig"].(map[string]any); hc["NetworkMode"] != "id-agentry-A-web" {
+		t.Fatalf("primary network %v, want the web network", hc["NetworkMode"])
+	}
+	nc, _ := sent["NetworkingConfig"].(map[string]any)
+	eps, _ := nc["EndpointsConfig"].(map[string]any)
+	if len(eps) != 2 || eps["id-agentry-A-web"] == nil || eps["id-agentry-A-hub"] == nil {
+		t.Fatalf("endpoints %v, want the web network and the hub's", eps)
+	}
+	g.refused(t, "the gateway naming the hub", "POST", "/containers/create", map[string]any{"Image": "agentry-runner:test",
+		"HostConfig": map[string]any{"NetworkMode": "agentry-A-hub"}}, "browser server's hub")
+	g.refused(t, "another image naming the hub by endpoint", "POST", "/containers/create", map[string]any{"Image": "mcp/osv",
+		"HostConfig":       map[string]any{"NetworkMode": "none"},
+		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{"agentry-A-hub": map[string]any{}}}}, "browser server's hub")
+	g.refused(t, "the web tools' server also naming the hub", "POST", "/containers/create", map[string]any{"Image": "agentry-runner:test", "Cmd": []string{"tools", "--spec", target},
+		"HostConfig":       map[string]any{"NetworkMode": "default", "Binds": []string{specPath + ":" + target + ":ro"}},
+		"NetworkingConfig": map[string]any{"EndpointsConfig": map[string]any{"default": map[string]any{}, "agentry-A-hub": map[string]any{}}}}, "browser server's hub")
+	g.refused(t, "connecting another container to the hub", "POST", "/networks/agentry-A-hub/connect", map[string]any{"Container": "runa-1"}, "browser server's hub")
 }

@@ -129,6 +129,11 @@ func (s *server) buildTools() {
 		orGrep = " For a regular expression, use grep."
 	}
 	for _, name := range granted {
+		if s.spec.BrowserHub != nil && slices.Contains(BrowserHubTools, name) {
+			desc, schema := hubDefinition(name)
+			add(name, desc, schema, s.toolBrowser(name))
+			continue
+		}
 		switch name {
 		case ToolFSRead:
 			add(name, s.fsReadDescription(), fsReadSchema(s.pathWord(), s.spec.ShareChecks != nil), (*server).toolFSRead)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,6 +93,17 @@ type messengerHub struct {
 	queue  []queuedMessage
 	turn   string
 	nextID uint64
+	// last is the messenger the person last wrote from; sends counts the
+	// messages a turn sent with messenger_send, turn being the user turn
+	// it counted them in.
+	last      string
+	sends     int
+	sendsTurn int
+	// intake takes the messages that came with files, which are put into
+	// the share and checked before they wait for a turn; intaking counts
+	// the messages in it, so a message after one of them waits behind it.
+	intake   chan intakeJob
+	intaking int
 }
 
 // messengerRole is one account's role and its state.
@@ -109,6 +121,26 @@ type messengerRole struct {
 	sent  []time.Time
 	// lastID is the newest message id the paired person's chat passed on.
 	lastID int64
+	// pending are the replies handed to the role whose delivery report has
+	// not come, by id: each holds a place of a whole answer in the hour's
+	// bound until it does.
+	pending map[uint64]*pendingReply
+	// recv are the files the role is giving the supervisor, by their id on
+	// the link; outcomes what each message's files came to, by the
+	// message's id; takenFiles when files were accepted, for the hour's
+	// bound; sentFiles when files were sent, for the same.
+	recv       map[uint64]*receivedFile
+	outcomes   map[int64]*messageFiles
+	takenFiles []time.Time
+	sentFiles  []time.Time
+}
+
+// pendingReply is a reply the role was given and has not reported on.
+type pendingReply struct {
+	at   time.Time
+	via  string
+	file bool
+	done chan messenger.Sent
 }
 
 type queuedMessage struct {
@@ -132,14 +164,18 @@ func (r *messengerRole) current() (MessengerConn, string) {
 // the turn that takes their messages.
 func (s *Supervisor) startMessengers() {
 	ctx, cancel := context.WithCancel(context.Background())
-	hub := &messengerHub{ctx: ctx, cancel: cancel, kick: make(chan struct{}, 1), roles: map[string]*messengerRole{}}
+	hub := &messengerHub{ctx: ctx, cancel: cancel, kick: make(chan struct{}, 1), roles: map[string]*messengerRole{}, intake: make(chan intakeJob, maxIntake)}
 	s.mu.Lock()
 	s.msgs = hub
 	s.mu.Unlock()
-	hub.wg.Add(1)
+	hub.wg.Add(2)
 	go func() {
 		defer hub.wg.Done()
 		s.dispatchMessengers(hub)
+	}()
+	go func() {
+		defer hub.wg.Done()
+		s.intakeFiles(hub)
 	}()
 	s.reconcileMessengers()
 }
@@ -293,6 +329,7 @@ func (s *Supervisor) runMessengerRole(ctx context.Context, hub *messengerHub, r 
 		return
 	}
 	defer func() { _ = logf.Close() }()
+	s.clearStaging(r.kind.Name)
 	wait := messengerRetryMin
 	for ctx.Err() == nil {
 		token, err := keys.Get(MessengerKeychainAccount(a.Name, r.kind.Name))
@@ -394,10 +431,20 @@ func (s *Supervisor) messengerFrame(ctx context.Context, hub *messengerHub, r *m
 		}
 		r.mu.Unlock()
 		rec := messengerRecord{Messenger: kind, Direction: dirOut, Outcome: msgSent, Parts: f.Sent.Parts, Cut: f.Sent.Cut}
+		r.mu.Lock()
+		p := r.pending[f.Sent.ID]
+		delete(r.pending, f.Sent.ID)
+		r.mu.Unlock()
+		if p != nil {
+			rec.Via = p.via
+			p.done <- *f.Sent
+		}
 		if f.Sent.Error != "" {
 			rec.Outcome, rec.Reason = msgNotSent, f.Sent.Error
 		}
 		s.logMessenger(rec)
+	case f.File != nil:
+		s.messengerFileChunk(r, *f.File)
 	case f.Pairing != nil:
 		s.messengerPairing(r, *f.Pairing)
 	case f.Inbound != nil:
@@ -486,7 +533,12 @@ func (s *Supervisor) messengerInbound(ctx context.Context, hub *messengerHub, r 
 			return
 		}
 	}
+	var files *messageFiles
+	if in.Files > 0 {
+		files = r.takeOutcomes(in.ID)
+	}
 	if strings.EqualFold(strings.TrimSpace(in.Text), stopCommand) {
+		files.discard()
 		s.logMessenger(messengerRecord{Messenger: kind, Direction: dirIn, Outcome: msgStopped})
 		ictx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := s.Interrupt(ictx)
@@ -499,12 +551,25 @@ func (s *Supervisor) messengerInbound(ctx context.Context, hub *messengerHub, r 
 		return
 	}
 	hub.mu.Lock()
-	full := len(hub.queue) >= MaxMessengerQueue
+	full := len(hub.queue)+hub.intaking >= MaxMessengerQueue
+	// A message with files, or one that follows such a message, goes through
+	// the intake, which keeps them in the order they were sent.
+	viaIntake := !full && (files != nil || hub.intaking > 0)
 	if !full {
-		hub.queue = append(hub.queue, queuedMessage{kind: kind, chat: peer.Chat, text: in.Text, cut: in.Cut})
+		hub.last = kind
+		if viaIntake {
+			hub.intaking++
+		} else {
+			hub.queue = append(hub.queue, queuedMessage{kind: kind, chat: peer.Chat, text: in.Text, cut: in.Cut})
+		}
 	}
 	hub.mu.Unlock()
+	if viaIntake {
+		hub.intake <- intakeJob{r: r, kind: kind, chat: peer.Chat, text: in.Text, cut: in.Cut, files: files}
+		return
+	}
 	if full {
+		files.discard()
 		s.logMessenger(messengerRecord{Messenger: kind, Direction: dirIn, Outcome: msgDropped, Reason: "queue-full"})
 		s.messengerReply(r, peer.Chat, fmt.Sprintf("%d of your messages are waiting for the agent already, so this one was not taken. Send it again once it answers.", MaxMessengerQueue))
 		return
@@ -674,16 +739,60 @@ func (s *Supervisor) messengerTyping(hub *messengerHub, kind, chat string) func(
 // messengerReply sends text to the paired person's chat on r's messenger:
 // masked whole first, under the hourly bound, and to that chat alone.
 func (s *Supervisor) messengerReply(r *messengerRole, chat, text string) {
+	_ = s.deliver(r, chat, text, "")
+}
+
+// pendingHeld is how long a reply the role has not reported on keeps its
+// place in the hour's bound.
+const pendingHeld = 2 * time.Minute
+
+// delivery is what handing a message to a role came to: refused for reason
+// (clears, when it is the bound, says when room comes), or given to the
+// role, whose report on it arrives on done.
+// pendingParts is the most messages a reply the role has not reported on
+// may still come to.
+func pendingParts(p *pendingReply) int {
+	if p.file {
+		return 1
+	}
+	return messenger.MaxParts
+}
+
+type delivery struct {
+	refused string
+	clears  time.Time
+	done    <-chan messenger.Sent
+}
+
+// deliver hands text to r's role for the paired person's chat: masked whole
+// first, under the hour's bound, which counts the messages the role has
+// reported and a whole answer's place for each it has not yet, and to that
+// chat alone. via names the tool that chose to write, or is empty for an
+// answer; every refusal and every report is a receipt line.
+func (s *Supervisor) deliver(r *messengerRole, chat, text, via string) delivery {
+	return s.deliverWith(r, chat, text, via, nil)
+}
+
+// deliverWith is deliver for a message that may carry a file: the file's
+// bytes follow as chunks, its text is the caption, and it takes one place
+// of the hour's bound where a text takes up to a whole answer's.
+func (s *Supervisor) deliverWith(r *messengerRole, chat, text, via string, file *outgoingFile) delivery {
 	kind := r.kind.Name
+	refuse := func(outcome, reason string) delivery {
+		s.logMessenger(messengerRecord{Messenger: kind, Direction: dirOut, Outcome: outcome, Reason: reason, Via: via})
+		return delivery{refused: reason}
+	}
 	peer := s.pairedPeer(kind)
 	if peer == nil || chat != peer.Chat {
-		s.logMessenger(messengerRecord{Messenger: kind, Direction: dirOut, Outcome: msgNotSent, Reason: "not the paired person's chat"})
-		return
+		return refuse(msgNotSent, "not the paired person's chat")
 	}
 	conn, token := r.current()
 	if conn == nil {
-		s.logMessenger(messengerRecord{Messenger: kind, Direction: dirOut, Outcome: msgNotSent, Reason: "not connected"})
-		return
+		return refuse(msgNotSent, "not connected")
+	}
+	hub := s.hub()
+	if hub == nil {
+		return refuse(msgNotSent, "not connected")
 	}
 	now := time.Now()
 	r.mu.Lock()
@@ -694,25 +803,78 @@ func (s *Supervisor) messengerReply(r *messengerRole, chat, text string) {
 		}
 	}
 	r.sent = kept
-	// Room for a whole answer, cut at its most messages.
-	capped := len(r.sent)+messenger.MaxParts > MaxMessengerSentAnHour
+	// A whole answer's room, cut at its most messages: what the role has
+	// reported, and the most each reply it has not reported on may still
+	// come to.
+	held := slices.Clone(r.sent)
+	for id, p := range r.pending {
+		if now.Sub(p.at) > 5*pendingHeld {
+			delete(r.pending, id)
+		} else if now.Sub(p.at) < pendingHeld {
+			for range pendingParts(p) {
+				held = append(held, p.at)
+			}
+		}
+	}
+	slices.SortFunc(held, func(a, b time.Time) int { return a.Compare(b) })
+	need := messenger.MaxParts
+	if file != nil {
+		need = 1
+		kept := r.sentFiles[:0]
+		for _, t := range r.sentFiles {
+			if now.Sub(t) < time.Hour {
+				kept = append(kept, t)
+			}
+		}
+		r.sentFiles = kept
+		if len(r.sentFiles) >= MaxMessengerFilesSentAnHour {
+			r.mu.Unlock()
+			return refuse(msgCapped, fmt.Sprintf("%d files in the last hour", MaxMessengerFilesSentAnHour))
+		}
+	}
+	over := len(held) + need - MaxMessengerSentAnHour
+	var clears time.Time
+	if over > 0 {
+		// Room comes once that many of the oldest have left the hour.
+		clears = held[min(over, len(held))-1].Add(time.Hour)
+	}
 	r.mu.Unlock()
-	if capped {
-		s.logMessenger(messengerRecord{Messenger: kind, Direction: dirOut, Outcome: msgCapped, Reason: fmt.Sprintf("%d messages in the last hour", MaxMessengerSentAnHour)})
-		return
+	if over > 0 {
+		d := refuse(msgCapped, fmt.Sprintf("%d messages in the last hour", MaxMessengerSentAnHour))
+		d.clears = clears
+		return d
 	}
 	masked := maskValues(text, append(s.storedSecretValues(), messenger.CredentialParts(kind, token)...))
-	hub := s.hub()
-	var id uint64
-	if hub != nil {
-		hub.mu.Lock()
-		hub.nextID++
-		id = hub.nextID
-		hub.mu.Unlock()
+	hub.mu.Lock()
+	hub.nextID++
+	id := hub.nextID
+	hub.mu.Unlock()
+	done := make(chan messenger.Sent, 1)
+	r.mu.Lock()
+	if r.pending == nil {
+		r.pending = map[uint64]*pendingReply{}
+	}
+	r.pending[id] = &pendingReply{at: now, via: via, file: file != nil, done: done}
+	if file != nil {
+		r.sentFiles = append(r.sentFiles, now)
+	}
+	r.mu.Unlock()
+	if file != nil {
+		if err := streamFile(conn, id, chat, masked, file); err != nil {
+			r.mu.Lock()
+			delete(r.pending, id)
+			r.mu.Unlock()
+			return refuse(msgNotSent, cutText(err.Error(), maxMessengerReason))
+		}
+		return delivery{done: done}
 	}
 	if err := conn.Send(messenger.ToRole{Reply: &messenger.Reply{ID: id, Chat: chat, Text: masked}}); err != nil {
-		s.logMessenger(messengerRecord{Messenger: kind, Direction: dirOut, Outcome: msgNotSent, Reason: "the role did not take it"})
+		r.mu.Lock()
+		delete(r.pending, id)
+		r.mu.Unlock()
+		return refuse(msgNotSent, "the role did not take it")
 	}
+	return delivery{done: done}
 }
 
 // tellMessengerOfQuestion tells the paired person, on the messenger whose
@@ -773,8 +935,14 @@ type messengerRecord struct {
 	Reason    string `json:"reason,omitempty"`
 	Parts     int    `json:"parts,omitempty"`
 	Cut       bool   `json:"cut,omitempty"`
-	Segment   int    `json:"segment"`
-	Run       string `json:"run"`
+	// Via names the tool that sent the message, when the agent chose to
+	// write first; it is empty for an answer to the person's own message.
+	Via string `json:"via,omitempty"`
+	// Files and Bytes count the files an accepted message came with.
+	Files   int    `json:"files,omitempty"`
+	Bytes   int64  `json:"bytes,omitempty"`
+	Segment int    `json:"segment"`
+	Run     string `json:"run"`
 }
 
 // logMessenger appends a line to the running segment's messenger receipt.

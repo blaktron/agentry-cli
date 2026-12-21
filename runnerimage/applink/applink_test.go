@@ -290,3 +290,22 @@ func TestASetIsComposedOfItsParts(t *testing.T) {
 		t.Error("Has does not read a set's parts")
 	}
 }
+
+// TestTheMessengerToolTakesNoRecipient: messenger_send takes a text and a
+// messenger's name and nothing else, so a call has no way to name who gets
+// the message; no set but a messenger's lists it.
+func TestTheMessengerToolTakesNoRecipient(t *testing.T) {
+	tools := setTools(Compose(PartMessengers))
+	if len(tools) != 1 || tools[0].Name != MessengerSend {
+		t.Fatalf("the messenger part lists %v", Tools(Compose(PartMessengers)))
+	}
+	props := tools[0].Schema["properties"].(map[string]any)
+	if got := slices.Sorted(maps.Keys(props)); !slices.Equal(got, []string{"file", "messenger", "text"}) || tools[0].Schema["additionalProperties"] != false {
+		t.Errorf("messenger_send takes %v", got)
+	}
+	for _, set := range []string{SetMain, SetAssistant} {
+		if slices.Contains(Tools(set), MessengerSend) {
+			t.Errorf("a built-in's own set lists messenger_send: %v", Tools(set))
+		}
+	}
+}
