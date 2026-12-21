@@ -138,8 +138,11 @@ type serverState struct {
 	confine confinement
 	// webState is the web tools' per-run state, built on first use
 	// (web.go); a test may set it first.
-	webOnce  sync.Once
-	webState *webState
+	webOnce sync.Once
+	// The browser hub's client and the browser server's tools (browserhub.go).
+	hubOnce   sync.Once
+	hubClient *browserHubClient
+	webState  *webState
 	// reviewState is the review grant's per-run state, built on first use
 	// (review.go); a test may set it first.
 	reviewOnce  sync.Once
@@ -439,6 +442,11 @@ func validateSpec(spec *Spec) error {
 		// that key, and without the inputs channel it has nothing to read.
 		// The web tools' container, like the review's, runs no program.
 		return errors.New("the review grant is never granted beside fetch or exec, nor without the inputs channel")
+	}
+	if h := spec.BrowserHub; h != nil && (!filepath.IsAbs(h.Dir) || len(spec.Exec.Commands) > 0 || spec.Exec.Any || (spec.Fetch.Enabled && !spec.Fetch.Public)) {
+		// The browser's results are read by the scanner this container
+		// holds the key of: a program beside it could reach that key.
+		return errors.New("the browser hub needs an absolute output folder, and is never granted beside fetch or exec")
 	}
 	if err := validateKnowledge(spec); err != nil {
 		return err

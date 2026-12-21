@@ -206,6 +206,9 @@ func (f *Filter) shared(name string) bool {
 	if f.cfg.BrowserNetwork != "" && name == f.cfg.BrowserNetwork {
 		return true
 	}
+	if f.cfg.BrowserHubNetwork != "" && name == f.cfg.BrowserHubNetwork {
+		return true
+	}
 	_, egress := f.cfg.EgressNetworks[name]
 	return egress
 }

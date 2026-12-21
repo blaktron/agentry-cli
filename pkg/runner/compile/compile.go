@@ -606,7 +606,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 	}
 	var browserSpec *spec.BrowserSpec
 	if caps.Browser != nil {
-		browserSpec = &spec.BrowserSpec{Image: in.Policy.Images.BrowserImage()}
+		browserSpec = &spec.BrowserSpec{Image: in.Policy.Images.BrowserImage(), Hub: caps.Browser.Hub()}
 		files[browserConfigFile] = browser.Config()
 	}
 	var renderSpec *spec.RenderSpec
@@ -683,7 +683,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 	if hostLink != nil {
 		servers = append(servers, hostlink.ServerName)
 	}
-	if browserSpec != nil {
+	if browserSpec != nil && !browserSpec.Hub {
 		servers = append(servers, browser.ServerName)
 	}
 	if caps.AppLink != "" {
@@ -1401,6 +1401,9 @@ func baseToolSpec(caps spec.CapSummary, secrets []string) *toolsrv.Spec {
 		},
 		Fetch: fetchSpec(caps, secrets),
 		Exec:  toolsrv.Exec{Commands: caps.ExecCommands},
+		// The reviewed persistent browser's tools are this server's; the
+		// engine stamps where the browser server is.
+		BrowserHub: browserHub(caps),
 		// The run's half of Web (where it scans, searches, which registry,
 		// the ledger) is the engine's, stamped per run.
 		Web: toolsrv.Web{Enabled: caps.WebTools, RegistrySearch: caps.RegistrySearch, SearchedOnly: caps.WebSearchedOnly, GivenOnly: caps.WebGivenOnly, Render: renderMount(caps)},
@@ -1526,7 +1529,7 @@ func gatewaySpec(image string, servers []string, caps spec.CapSummary, mcpServer
 	if len(caps.TargetHosts) > 0 {
 		writable = append(writable, hostLinkWritable()...)
 	}
-	if caps.Browser != nil {
+	if caps.Browser != nil && !caps.Browser.Hub() {
 		writable = append(writable, browserWritable()...)
 	}
 	if caps.WebRender {
@@ -1611,7 +1614,7 @@ func renderGatewayFiles(files map[string][]byte, tspec *toolsrv.Spec, caps spec.
 	if hostLink != nil {
 		catalog.set(hostlink.ServerName, hostLinkEntry(caps.TargetHosts, hostLink.Image))
 	}
-	if browserSpec != nil {
+	if browserSpec != nil && !browserSpec.Hub {
 		catalog.set(browser.ServerName, browserEntry(caps.Browser, browserSpec.Image))
 	}
 	if caps.AppLink != "" {
@@ -1638,7 +1641,7 @@ func renderGatewayFiles(files map[string][]byte, tspec *toolsrv.Spec, caps spec.
 	if hostLink != nil {
 		names = append(names, hostlink.ServerName)
 	}
-	if browserSpec != nil {
+	if browserSpec != nil && !browserSpec.Hub {
 		names = append(names, browser.ServerName)
 	}
 	if caps.AppLink != "" {
@@ -1679,7 +1682,7 @@ func renderGatewayFiles(files map[string][]byte, tspec *toolsrv.Spec, caps spec.
 	}
 	// The browser's filter is an allowlist, without browser_evaluate where
 	// the line declares secrets.
-	if browserSpec != nil {
+	if browserSpec != nil && !browserSpec.Hub {
 		tools.set(browser.ServerName, strListNode(browserTools(caps)))
 	}
 	if caps.AppLink != "" {
@@ -2572,6 +2575,15 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 			e["network"] = "no declared egress; fetch alone reaches out, from a tools container with no network allowlist of its own, holding its own address rule (see fetch)"
 		} else {
 			e["network"] += "; beside them fetch reaches out over the same network (see fetch)"
+		}
+	}
+	if caps.Browser.Hub() {
+		line := "the browser tools' server also joins the browser's internal network, to forward each browser call; its only other clients are the browser's and AI Review's, which read the result before the agent sees it"
+		switch {
+		case caps.WebTools || caps.PublicFetch != nil:
+			e["network"] += "; " + line
+		default:
+			e["network"] = "no declared egress and no fetch tool; the tools container is on the run's web network, where its only client that leaves the host is AI Review's scanner, and " + line
 		}
 	}
 	if caps.ReviewTools && !caps.WebTools && caps.PublicFetch == nil {

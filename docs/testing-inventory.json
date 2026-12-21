@@ -5813,7 +5813,8 @@
           "path": "pkg/runner/compile/compile_persistent_browser_test.go",
           "tests": [
             "TestAPersistentAgentsBrowserReachesTheGates",
-            "TestAPersistentAgentsBrowserIsRefusedWhereItIsNotTheirs"
+            "TestAPersistentAgentsBrowserIsRefusedWhereItIsNotTheirs",
+            "TestAReviewedBrowserIsTheToolsServersAndHoldsNothing"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -6898,6 +6899,23 @@
             "TestTheBrowserImageIsPulledWhenMissing",
             "TestABrowserRunsRuntimeLineNamesTheBrowseProxy",
             "TestTheSecretsLineNamesOnlyWhatTheRunWasGiven"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/browserhub_test.go",
+          "tests": [
+            "TestTheBrowserHubRunsTheServerAloneBesideTheProxy",
+            "TestTheBrowserHubIsNotStartedForAGatewayBrowser",
+            "TestTheBrowserHubStopsWhenTheServerNeverListens",
+            "TestAReviewedBrowserNeedsTheScannerAndTheFilter",
+            "TestTheReceiptCountsTheBrowsersResultsAIReviewRead"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -10049,6 +10067,7 @@
           "tests": [
             "TestTheBrowserIsARosterSwitchOffUntilAgreed",
             "TestTheBrowserIsGivenPublicOrTheListedHosts",
+            "TestTheBrowserSharesTheWebToolsScanner",
             "TestTheSiteListAsksOnlyWhenItWidens",
             "TestCheckSite",
             "TestTheBrowserReachesThePlan",
@@ -13790,7 +13809,8 @@
             "TestTheShareReachesOnlyAnOfflineContainer",
             "TestTheToolsServerAloneCarriesTheToolsLabel",
             "TestAHeldRootReachesTheContainersItNamesAlone",
-            "TestAFolderAboveAnOfflineRootIsHeldAsTheRoot"
+            "TestAFolderAboveAnOfflineRootIsHeldAsTheRoot",
+            "TestTheBrowserHubNetworkIsJoinedByTheWebToolsServerAlone"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13918,6 +13938,46 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
+            "explicit skip"
+          ]
+        },
+        {
+          "path": "runnerimage/toolsrv/browserhub_image_test.go",
+          "tests": [
+            "TestTheBrowserHubAgainstTheRealImage"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real docker daemon",
+            "child process",
+            "source/file contract",
+            "real-time wait",
+            "explicit skip"
+          ]
+        },
+        {
+          "path": "runnerimage/toolsrv/browserhub_test.go",
+          "tests": [
+            "TestTheReviewedBrowserGivesItsToolsWithTheirOwnDescriptions",
+            "TestAPassedBrowserResultReachesTheAgentAsAIReviewRead",
+            "TestAFlaggedBrowserResultIsWithheld",
+            "TestABrowserResultAIReviewCannotReadIsWithheld",
+            "TestAnImageResultIsNotGivenAndTheTextIsStillRead",
+            "TestASnapshotNameIsNeverAPath",
+            "TestASnapshotThatIsNotARegularFileIsNotGiven",
+            "TestABrowserCallCannotSaveAFile",
+            "TestTheHubOpensANewSessionWhenTheServerLosesIt",
+            "TestABrowserThatDoesNotAnswerIsSaidSo",
+            "TestTheBrowserHubIsNeverBesideExec"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "source/file contract",
             "explicit skip"
           ]
         },

@@ -160,6 +160,11 @@ type Spec struct {
 	// server's environment, masked in every result, and the gateway lets
 	// the container reach the feeds' hosts alone.
 	Calendar Calendar `json:"calendar,omitzero"`
+	// BrowserHub is a persistent agent's browser whose results AI Review
+	// reads: the browser server runs in a container of the engine's, and
+	// the browser tools below are this server's, each answered from that
+	// server and read by AI Review before the agent sees it (browserhub.go).
+	BrowserHub *BrowserHub `json:"browserHub,omitempty"`
 	// Deliverables is the ledger write_report and export_pdf record the files
 	// the agent marked in (deliverables.go): stamped by the engine.
 	Deliverables Deliverables `json:"deliverables,omitzero"`
@@ -450,6 +455,9 @@ func (s *Spec) GrantedTools() []string {
 	}
 	if s.Voice != nil && s.Voice.File != "" {
 		names = append(names, ToolVoiceRead)
+	}
+	if s.BrowserHub != nil {
+		names = append(names, BrowserHubTools...)
 	}
 	if s.Web.Enabled {
 		if s.Web.Search != "" {

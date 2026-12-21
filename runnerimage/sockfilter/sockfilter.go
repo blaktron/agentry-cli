@@ -232,6 +232,11 @@ type Config struct {
 	// the proxy's host name, the relay's PROXY_HOSTNAME.
 	BrowserNetwork    string
 	BrowserNetworkFor string
+	// BrowserHubNetwork is the internal network of a browser server the
+	// runner itself runs, whose results the web tools' server reads and AI
+	// Review reads before the agent does. The filter joins the web tools'
+	// server to it beside the web network; no create may name it.
+	BrowserHubNetwork string
 	BrowseProxy       string
 	// RelayPins are run-time hosts the filter writes into the /etc/hosts of
 	// a relay pointed at one, host to IPv4 address: the run's browse proxy,
