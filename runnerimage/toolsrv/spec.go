@@ -236,6 +236,16 @@ type Fetch struct {
 	Hosts []string `json:"hosts,omitempty"`
 	// AllowAll is the policy-gated "*" egress; the receipt discloses it.
 	AllowAll bool `json:"allowAll"`
+	// Public is a persistent agent's fetch: it dials public addresses alone
+	// on ports 80 and 443, checked at every connection and every redirect
+	// hop, sends no credential, and is held to Hosts (exact names, or "*."
+	// suffixes) when there are any, to any public host otherwise.
+	Public bool `json:"public,omitempty"`
+	// Review says a Public fetch's responses are read by AI Review (the
+	// run's Web.Scan) before the agent sees them: a text response only, and
+	// one that is flagged, not scanned or too large for one result is
+	// withheld. Without it they pass unread.
+	Review bool `json:"review,omitempty"`
 	// SecretEnv lists the environment variable NAMES (manifest secrets:)
 	// the fetch tool may inject as auth headers. The gateway injects the
 	// values into this container only; the tool never returns them to the

@@ -76,7 +76,7 @@ func (h *Harness) contextTokens() int64 {
 		// A summary request measures the conversation and the summary
 		// both, so it is no measure of the conversation; and a server that
 		// reported no count measured nothing.
-		if u := entries[i].Usage; entries[i].Kind == convo.KindUsage && u != nil && entries[i].Reason == "" && u.Input+u.CacheRead+u.CacheWrite > 0 {
+		if u := entries[i].Usage; entries[i].Kind == convo.KindUsage && entries[i].By == "" && u != nil && entries[i].Reason == "" && u.Input+u.CacheRead+u.CacheWrite > 0 {
 			last = i
 			break
 		}
@@ -331,6 +331,15 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 
 	var summary string
 	short := false
+	// The overseer, when the run has one, writes the summary from its whole
+	// view of the record. The model writes it, as it would without one,
+	// when the overseer cannot.
+	writtenBy := ""
+	if h.overseerSummarises() {
+		if text, ok := h.overseerSummary(ctx, reason); ok {
+			summary, writtenBy = text, convo.ByOverseer
+		}
+	}
 	for level := first; level <= summaryLevels && summary == ""; level++ {
 		why := summaryWhySize
 		if reason == reasonLoop {
@@ -417,7 +426,7 @@ func (h *Harness) compact(ctx context.Context, reason string, first int) error {
 		stored += "\n\nYour notes are in " + c.Notes + ": read that file before anything else, then go on from where it says you are, and keep it up to date."
 	}
 	stored += summaryClose
-	if err := h.log.Append(convo.Entry{Kind: convo.KindCompaction, Text: stored, KeepFrom: keep, Reason: reason, Window: int(h.learnedWindow)}); err != nil {
+	if err := h.log.Append(convo.Entry{Kind: convo.KindCompaction, Text: stored, KeepFrom: keep, Reason: reason, Window: int(h.learnedWindow), By: writtenBy}); err != nil {
 		return err
 	}
 	after := h.contextTokens()
@@ -460,6 +469,9 @@ func (h *Harness) keepBudget() int {
 	// so what is kept is a share of it and not of a far larger window.
 	if c := h.cfg.Compaction; c != nil && c.MaxTokens > 0 && (w <= 0 || int64(c.MaxTokens) < w) {
 		w = int64(c.MaxTokens)
+	}
+	if work := h.workingSize(); work > 0 && (w <= 0 || work < w) {
+		w = work
 	}
 	if w > 0 {
 		return int(float64(w) * h.rate() / 8)
@@ -605,7 +617,7 @@ func (h *Harness) coldClear() error {
 	// When the last reply ended.
 	var last time.Time
 	for i := len(entries) - 1; i >= 0 && last.IsZero(); i-- {
-		if entries[i].Kind == convo.KindUsage {
+		if entries[i].Kind == convo.KindUsage && entries[i].By == "" {
 			last, _ = time.Parse(time.RFC3339Nano, entries[i].At)
 		}
 	}

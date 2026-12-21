@@ -21,13 +21,13 @@ permissions:
 # GITLEAKS_SHA256 is the checksum of gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz
 # from the release's own gitleaks_${GITLEAKS_VERSION}_checksums.txt.
 env:
-  GOLANGCI_LINT_VERSION: v2.15.0
-  GOVULNCHECK_VERSION: v1.10.0
+  GOLANGCI_LINT_VERSION: v2.16.0
+  GOVULNCHECK_VERSION: v1.11.0
   GITLEAKS_VERSION: 8.30.1
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-  COSIGN_VERSION: v3.1.6
+  COSIGN_VERSION: v3.1.7
   # COSIGN_SHA256 is the checksum of cosign-linux-amd64 from the release's own cosign_checksums.txt.
-  COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+  COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
 
 # One run per ref: a new push to a PR cancels the superseded run (self-hosted
 # capacity is a handful of runners, not a cloud).
@@ -73,7 +73,7 @@ jobs:
           # modules that broke `go mod verify` in the core.
           cache: false
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           # The runner container keeps its own lint cache; the action's

@@ -446,6 +446,10 @@ func (m *model) apply(ev session.Event) {
 		// The agent's message to the person from a turn of its own: drawn
 		// as a message to them, never faint like the turn's work.
 		m.appendLine(m.styles.assistant.Render("Agent: ") + strings.TrimSpace(ev.Text))
+	case session.KindOverseer:
+		// One quiet line, as a tool call is: the overseer's words are
+		// neither the agent's nor the person's.
+		m.appendLine(m.toolStyle().Render("  · " + ev.Text))
 	case session.KindNotice:
 		m.appendLine(m.styles.runner.Render("Runner: " + ev.Text))
 	case session.KindQuestion:

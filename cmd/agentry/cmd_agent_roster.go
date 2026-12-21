@@ -243,6 +243,7 @@ func newAgentConfigureCmd() *cobra.Command {
 		name, personalityFile, share, runOnStart, addServer, removeServer, addPack, removePack string
 		addSubagentRef, removeSubagentRef                                                      string
 		devHost, devKey, devPassphrase, devPassword, policyPath, addPort, removePort           string
+		addFetchSites, removeFetchSites, addSites, removeSites                                 []string
 		yes, allowVulnerable, noDevHost                                                        bool
 		acct                                                                                   accountFlags
 		noAccount, addSuggested, googleClient, googleSignIn                                    string
@@ -299,7 +300,17 @@ func newAgentConfigureCmd() *cobra.Command {
 			"127.0.0.1 and the same number, so what it serves from its sandbox (a dev\n" +
 			"server it started) opens in your browser; --no-port takes one away by its\n" +
 			"name. A port is a roster entry, switched with agentry agent grant.\n\n" +
-			"  agentry agent configure coder --port web=3000\n\n" + agentAccountLong + agentMailLong + agentGoogleLong + agentMicrosoftLong + agentFastmailLong + agentCalendarLong,
+			"  agentry agent configure coder --port web=3000\n\n" +
+			"--browser-site limits the browser of a persistent agent that declares one to\n" +
+			"a host (example.com, or *.example.com for its subdomains), adding it to the\n" +
+			"list; --no-browser-site takes one off. With no list the browser reaches any\n" +
+			"public website, never a private address. Adding a site to a list, or\n" +
+			"emptying it, asks for your agreement; removing a site asks nothing.\n\n" +
+			"  agentry agent configure assistant --browser-site docs.example.com --browser-site '*.example.org'\n\n" +
+			"--fetch-site does the same for the fetch tool of a persistent agent that\n" +
+			"declares one: public addresses only, and only the hosts you list when there\n" +
+			"is a list.\n\n" +
+			"  agentry agent configure assistant --fetch-site api.example.com\n\n" + agentAccountLong + agentMailLong + agentGoogleLong + agentMicrosoftLong + agentFastmailLong + agentCalendarLong,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := cliAgent(args[0])
@@ -470,6 +481,12 @@ func newAgentConfigureCmd() *cobra.Command {
 			} else if devKey != "" || devPassphrase != "" || devPassword != "" {
 				return engine.Classify(engine.ExitUsage, errors.New("--dev-key, --dev-passphrase and --dev-password go with --dev-host"))
 			}
+			if len(addFetchSites)+len(removeFetchSites) > 0 {
+				ch.AddFetchSites, ch.RemoveFetchSites, set = addFetchSites, removeFetchSites, set+1
+			}
+			if len(addSites)+len(removeSites) > 0 {
+				ch.AddBrowserSites, ch.RemoveBrowserSites, set = addSites, removeSites, set+1
+			}
 			if addPort != "" {
 				portName, number, ok := strings.Cut(addPort, "=")
 				n, err := strconv.Atoi(number)
@@ -575,6 +592,10 @@ func newAgentConfigureCmd() *cobra.Command {
 	f.StringVar(&removePack, "no-knowledge", "", "a knowledge pack to take away")
 	f.StringVar(&addSubagentRef, "subagent", "", "a persistent agent from the registry: let it start runs of this QuickAgent (namespace/name), installed on this computer and run autonomously, at the version it is installed at")
 	f.StringVar(&removeSubagentRef, "no-subagent", "", "take away a subagent you added (namespace/name)")
+	f.StringArrayVar(&addSites, "browser-site", nil, "limit a persistent agent's browser to this host (example.com or *.example.com), adding it to the list; repeatable. A browser with no list reaches any public website")
+	f.StringArrayVar(&removeSites, "no-browser-site", nil, "take this host off the browser's list; with the list emptied the browser reaches any public website again; repeatable")
+	f.StringArrayVar(&addFetchSites, "fetch-site", nil, "limit a persistent agent's fetch to this host (api.example.com or *.example.com), adding it to the list; repeatable. A fetch with no list reaches any public address")
+	f.StringArrayVar(&removeFetchSites, "no-fetch-site", nil, "take this host off the fetch's list; with the list emptied fetch reaches any public address again; repeatable")
 	f.StringVar(&addPort, "port", "", "publish one of the Coding agent's ports on this computer, as name=number (web=3000)")
 	f.StringVar(&removePort, "no-port", "", "take away the Coding agent's port of this name")
 	f.StringVar(&devHost, "dev-host", "", "the Coding agent's dev server, user@host[:port], readied here and kept")

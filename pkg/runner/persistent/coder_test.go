@@ -107,10 +107,15 @@ func TestTheAssistantIsNeverGivenTheCodingAgentsGrants(t *testing.T) {
 	a := assistantAgent(t)
 	c := Config{Enabled: true}
 	r := BuildRoster(a, c, nil)
-	for _, id := range []string{EntryCommands, EntryEgress, EntryBrowser, EntryDevHost} {
+	for _, id := range []string{EntryCommands, EntryEgress, EntryDevHost} {
 		if _, ok := r.Entry(id); ok {
 			t.Errorf("the Assistant's roster has %s", id)
 		}
+	}
+	// Its browser entry is the persistent browser's own, off, never the
+	// Coding agent's grant.
+	if e, ok := r.Entry(EntryBrowser); !ok || e.On || !e.Sited || !strings.HasPrefix(e.Line, browserBase) {
+		t.Errorf("the Assistant's browser entry: %+v (%v)", e, ok)
 	}
 	if _, err := ApplyChange(home, a, &c, Change{Switch: &Switch{ID: EntryEgress, On: true}, Consent: true}); err == nil {
 		t.Error("the Assistant was switched to open egress")

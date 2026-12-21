@@ -163,3 +163,64 @@ func TestDoctorNamesTheContainerHarness(t *testing.T) {
 		t.Fatalf("doctor on a model the harness does not reach: %v\n%s", err, out)
 	}
 }
+
+// The overseer is chosen from the terminal among the saved models, kept in
+// the policy only while set, and refused where the Agentry harness cannot use
+// it.
+func TestTheOverseerFromTheTerminal(t *testing.T) {
+	_, path := modelsFixture(t)
+	t.Setenv("OPENAI_API_KEY", "sk-test-openai")
+	cli(t, "providers", "add", "openai")
+	cli(t, "models", "add", "GPT", "--provider", "openai", "--model", "gpt-5.5")
+	if out := cli(t, "harness", "overseer"); !strings.Contains(out, "overseer: off") {
+		t.Fatalf("a policy with none: %q", out)
+	}
+	if text, _ := readPolicy(t, path); strings.Contains(text, "overseer:\n") {
+		t.Fatalf("a policy that never chose has the key:\n%s", text)
+	}
+
+	// Part of the Agentry harness only.
+	_, _, err := runCLI(t, strings.NewReader(""), "harness", "overseer", "GPT")
+	var ce *engine.ClassifiedError
+	if !errors.As(err, &ce) || ce.Code != engine.ExitUsage || !strings.Contains(err.Error(), "agentry harness use agentry-harness") {
+		t.Fatalf("overseer on the default harness: %v", err)
+	}
+	cli(t, "harness", "use", "agentry-harness")
+	if _, _, err := runCLI(t, strings.NewReader(""), "harness", "overseer", "no-such-model"); err == nil || !strings.Contains(err.Error(), "not a saved model") {
+		t.Fatalf("an unknown model: %v", err)
+	}
+
+	out, errOut, err := runCLI(t, strings.NewReader(""), "harness", "overseer", "GPT")
+	if err != nil || !strings.Contains(out, "overseer: GPT, for summaries, loop messages, the reading of a turn's end, a check every 8 calls") ||
+		!strings.Contains(errOut, "released before this setting existed refuses a policy that holds it") {
+		t.Fatalf("overseer GPT: %q / %q, %v", out, errOut, err)
+	}
+	text, pol := readPolicy(t, path)
+	if pol.OverseerBlock == nil || !strings.Contains(text, "overseer:") {
+		t.Fatalf("the policy after:\n%s", text)
+	}
+	var shown harnessOut
+	if err := json.Unmarshal([]byte(cli(t, "--json", "harness")), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if o := shown.Overseer; o == nil || o.Model != "GPT" || !o.Summaries || !o.LoopMessages || !o.Endings || o.CheckEvery != 8 || !o.Active {
+		t.Fatalf("harness --json: %+v", shown.Overseer)
+	}
+	if out := cli(t, "harness"); !strings.Contains(out, "overseer: GPT") {
+		t.Errorf("harness: %q", out)
+	}
+
+	// Going back to docker-agent leaves the setting, unused, and says so.
+	cli(t, "harness", "use", "docker-agent")
+	if out := cli(t, "harness", "overseer"); !strings.Contains(out, "only by the Agentry harness") {
+		t.Errorf("after harness use docker-agent: %q", out)
+	}
+	cli(t, "harness", "use", "agentry-harness")
+
+	if out := cli(t, "harness", "overseer", "off"); !strings.Contains(out, "overseer: off") || !strings.Contains(out, "(was GPT)") {
+		t.Errorf("off: %q", out)
+	}
+	if text, pol = readPolicy(t, path); pol.OverseerBlock != nil || strings.Contains(text, "\noverseer:") {
+		t.Fatalf("off leaves the key:\n%s", text)
+	}
+}

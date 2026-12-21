@@ -122,6 +122,14 @@ func TestThePersistentPageNamesTheCoresKeysAndTools(t *testing.T) {
 		}
 		slices.Sort(named)
 		want := toolgrant.ToolsOf(toolgrant.Grant("persistent." + c.Key))
+		// A browser and fetch are the run grants of the same names, held
+		// by their persistent keys: the key has no grant of its own.
+		switch c.Key {
+		case "browser":
+			want = toolgrant.ToolsOf(toolgrant.GrantBrowser)
+		case "fetch":
+			want = toolgrant.ToolsOf(toolgrant.GrantEgress)
+		}
 		if c.Key == "coder" {
 			// The coding toolchain holds the grants of exec, fetch, a browser
 			// and target hosts rather than tools of its own.

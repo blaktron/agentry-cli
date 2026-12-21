@@ -426,13 +426,14 @@ func validateSpec(spec *Spec) error {
 	if err := validatePorts(spec.Exec); err != nil {
 		return err
 	}
-	if spec.Web.Enabled && (spec.Fetch.Enabled || len(spec.Exec.Commands) > 0 || spec.Exec.Any) {
+	if spec.Web.Enabled && ((spec.Fetch.Enabled && !spec.Fetch.Public) || len(spec.Exec.Commands) > 0 || spec.Exec.Any) {
 		// The web tools' container has no network allowlist of its own
 		// (web.go): a fetch grant or a declared command beside them would
-		// reach whatever it liked, bounded by nothing of ours.
+		// reach whatever it liked, bounded by nothing of ours. A public
+		// fetch holds the same address rule the web tools do.
 		return errors.New("the web tools are never granted beside fetch or exec")
 	}
-	if spec.Review.Enabled && (spec.Fetch.Enabled || len(spec.Exec.Commands) > 0 || spec.Exec.Any || spec.InputsDir == "") {
+	if spec.Review.Enabled && ((spec.Fetch.Enabled && !spec.Fetch.Public) || len(spec.Exec.Commands) > 0 || spec.Exec.Any || spec.InputsDir == "") {
 		// The review's client asks for TypeSafe alone (review.go), and holds
 		// the person's key: a fetch grant or a program beside it could reach
 		// that key, and without the inputs channel it has nothing to read.

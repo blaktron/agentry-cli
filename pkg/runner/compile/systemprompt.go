@@ -217,7 +217,9 @@ You have no shell, filesystem or network of your own. Your tools come only from 
 		}
 		fmt.Fprintf(b, "\n- **Network.** fetch may reach any public host. There is no web search.%s\n", fetchSaves(c))
 	default:
-		if c.WebTools && c.RegistrySearch {
+		if f := c.PublicFetch; f != nil && !c.WebTools {
+			b.WriteString("\n- **Network.** Only through fetch. " + fetchPrompt(f) + " There is no web search.\n")
+		} else if c.WebTools && c.RegistrySearch {
 			b.WriteString("\n- **Network.** None of your own: the web reaches you only through web_search, web_read and registry_search, described below.\n")
 		} else if c.WebTools {
 			b.WriteString("\n- **Network.** None of your own: the web reaches you only through web_search and web_read, described below.\n")

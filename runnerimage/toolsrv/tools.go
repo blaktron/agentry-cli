@@ -774,6 +774,13 @@ func (s *server) toolFetch(raw json.RawMessage) (string, bool) {
 	if !s.spec.Fetch.Enabled {
 		return "fetch: network egress is not granted", true
 	}
+	reviewed := s.spec.Fetch.Public && s.spec.Fetch.Review
+	if reviewed && a.SaveTo != "" {
+		return "fetch: saveTo is not available while AI Review reads responses: a saved body is never read by it", true
+	}
+	if s.spec.Fetch.Public && a.Auth != nil && (a.Auth.Env != "" || a.Auth.Header != "") {
+		return "fetch: this fetch sends no credential: leave auth out", true
+	}
 	saveTo := ""
 	if a.SaveTo != "" {
 		// Checked before any request is made: a save that cannot be kept
@@ -789,6 +796,12 @@ func (s *server) toolFetch(raw json.RawMessage) (string, bool) {
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Sprintf("fetch: scheme %q is not allowed (http and https only)", u.Scheme), true
+	}
+	if s.spec.Fetch.Public {
+		if err := checkPageURL(u); err != nil {
+			s.recordFetchRefusal(a.URL, failRefusedFetch, err)
+			return "fetch: refused: " + failRefusedFetch + " (" + err.Error() + ")", true
+		}
 	}
 	if !s.fetchHostAllowed(u.Hostname()) {
 		return fmt.Sprintf("fetch: host %q is not in the egress allowlist", u.Hostname()), true
@@ -857,9 +870,13 @@ func (s *server) toolFetch(raw json.RawMessage) (string, bool) {
 			return fmt.Sprintf("fetch: unknown auth.scheme %q (want bearer or header)", a.Auth.Scheme), true
 		}
 	}
+	transport := fetchTransport()
+	if s.spec.Fetch.Public {
+		transport = s.publicFetchTransport()
+	}
 	client := &http.Client{
 		Timeout:   FetchTimeout,
-		Transport: fetchTransport(),
+		Transport: transport,
 		// Redirects re-run the host gate hop by hop: an allowlisted host
 		// must not be usable as a bounce toward one that is not. This is
 		// the only place redirects are validated (spec.go Fetch comment);
@@ -871,6 +888,11 @@ func (s *server) toolFetch(raw json.RawMessage) (string, bool) {
 			if r.URL.Scheme != "http" && r.URL.Scheme != "https" {
 				return fmt.Errorf("redirect to scheme %q refused", r.URL.Scheme)
 			}
+			if s.spec.Fetch.Public {
+				if err := checkPageURL(r.URL); err != nil {
+					return &redirectRefused{err: fmt.Errorf("redirect to %s refused: %w", r.URL.Redacted(), err)}
+				}
+			}
 			if !s.fetchHostAllowed(r.URL.Hostname()) {
 				return fmt.Errorf("redirect to host %q refused: not in the egress allowlist", r.URL.Hostname())
 			}
@@ -879,9 +901,19 @@ func (s *server) toolFetch(raw json.RawMessage) (string, bool) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if reviewed {
+			// A server's own words are unread: the answer is in the
+			// tools' own.
+			word := pageFailure(unwrapURLError(err))
+			s.record(LedgerEntry{Tool: ToolFetch, URL: u.String(), Refused: word, Detail: detail(err)})
+			return "fetch: " + word, true
+		}
 		return s.scrubSecrets("fetch: " + err.Error()), true
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if reviewed {
+		return s.fetchReviewed(u, method, resp)
+	}
 	// Everything below sees the body as the agent will read it: a host that
 	// sent it encoded is decoded first, so the scrub and the save's checks
 	// find a value inside it.
@@ -932,8 +964,17 @@ func (s *server) fetchHostAllowed(host string) bool {
 	if s.spec.Fetch.AllowAll {
 		return true
 	}
+	if s.spec.Fetch.Public && len(s.spec.Fetch.Hosts) == 0 {
+		return true
+	}
+	host = strings.TrimSuffix(host, ".")
 	for _, h := range s.spec.Fetch.Hosts {
 		if strings.EqualFold(h, host) {
+			return true
+		}
+		// A person's list holds "*." suffixes too, never the bare name.
+		if suffix, ok := strings.CutPrefix(h, "*."); ok && s.spec.Fetch.Public && len(host) > len(suffix)+1 &&
+			strings.EqualFold(host[len(host)-len(suffix)-1:], "."+suffix) {
 			return true
 		}
 	}

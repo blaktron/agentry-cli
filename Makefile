@@ -45,11 +45,13 @@ cross:
 	done
 
 ## workflows-check: no job a fork's pull request can start runs on a
-## self-hosted runner without the fork guard, and the check's own tests pass.
+## self-hosted runner without the fork guard, no workflow sets a live-test
+## variable or names a model key, and the checks' own tests pass.
 ## Needs python3 with PyYAML; deliberately not part of `check`, which
 ## needs no Python. CI runs it as its own step in the `check` job.
 workflows-check:
 	python3 scripts/ci/workflow_guard.py
+	python3 scripts/ci/no_model_use.py
 	python3 -m unittest discover -s scripts/ci
 	python3 -m unittest discover -s scripts/modelfacts
 

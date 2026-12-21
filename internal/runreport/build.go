@@ -201,6 +201,11 @@ func (b *builder) harnessLine(line []byte) bool {
 // usage reads the Agentry harness's count of one request, or the size it
 // gives for a conversation a summary has just replaced.
 func (b *builder) usage(u *proto.Usage) {
+	if u.Role != "" {
+		// Another model's request is no request of the conversation, and
+		// its window is not the conversation's.
+		return
+	}
 	if u.ContextLimit > 0 {
 		b.window = u.ContextLimit
 	}

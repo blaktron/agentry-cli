@@ -913,6 +913,7 @@ func TestLoadMovesAFormerDefaultGoBuilder(t *testing.T) {
 		{"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:8a5910f31396cd4d89662f56c68b3ae31d374308270a1c3bd96672ee5ed43414", DefaultGoBuilder},
 		{"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:738d1cf061836894ff6bb8c33881080ac66de8cf0586615012a0c8f592649cfa", DefaultGoBuilder},
 		{"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:d530cf60723abf1ffae0cd16bb546b379ec0550d2f3815e5b16ed69dbc00fba4", DefaultGoBuilder},
+		{"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280", DefaultGoBuilder},
 		{"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000",
 			"ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000"},
 		{"registry.example/golang:1.27-alpine", "registry.example/golang:1.27-alpine"},

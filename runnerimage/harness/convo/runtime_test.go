@@ -15,7 +15,7 @@ func TestEveryNoteIsThePersonsOrTheRuntimes(t *testing.T) {
 	persons := map[string]bool{"": true, NoteSteer: true}
 	runtimes := map[string]bool{
 		NoteNudge: true, NoteCut: true, NoteContinue: true, NoteStopped: true,
-		NoteEmpty: true, NoteFinal: true, NoteNotice: true,
+		NoteEmpty: true, NoteFinal: true, NoteNotice: true, NoteOverseer: true,
 	}
 	for note := range persons {
 		if Runtime(note) {

@@ -254,6 +254,25 @@ func doctorRunHarness(rep *doctorReport, pol *policy.Policy) {
 	}
 }
 
+// doctorOverseer reports the Agentry harness's overseer: the saved model, or
+// the reason the harness cannot use it. Nothing is reported for a policy with
+// none.
+func doctorOverseer(rep *doctorReport, pol *policy.Policy) {
+	o := overseerOf(pol)
+	if o == nil {
+		return
+	}
+	if err := adapter.CheckOverseer(pol); err != nil {
+		rep.failFix("overseer", "choose another saved model with `agentry harness overseer <saved-model>`, or turn it off with `agentry harness overseer off`", "%s: %v", o.Model, err)
+		return
+	}
+	if !o.Active {
+		rep.warn("overseer", "%s is set, but the Agentry harness is not the one chosen (%s): runs do not use it", o.Model, pol.RunContainerHarness())
+		return
+	}
+	rep.ok("overseer", "%s, for %s", o.Model, pol.OverseerBlock.Occasions())
+}
+
 // doctorHarness reports the installation behind a host-run adapter: whether
 // the executable resolves, which release it is, and whether the endpoint
 // the policy points it at can be reached through the run's proxy at all. A
@@ -395,6 +414,7 @@ func doctorPolicy(rep *doctorReport, path string) *policy.Policy {
 		rep.warn("model:kind", "the key is an Anthropic subscription token (apiKeyKind subscription): runs through Claude Code only (`agentry run --adapter claude`); the container harness refuses it — store a Console API key for those")
 	}
 	doctorRunHarness(rep, pol)
+	doctorOverseer(rep, pol)
 	if pol.SecretSource.Mode == "envFile" {
 		if _, err := os.Stat(pol.SecretSource.EnvFile); err != nil {
 			rep.failFix("secretSource", "create the file, or point secretSource.envFile in the policy at the one you keep", "envFile %s: %v", pol.SecretSource.EnvFile, err)

@@ -69,7 +69,54 @@ type Config struct {
 	// (WarnAnswerFormat). The answer is still checked by the runner. Left
 	// out, no request asks for a shape.
 	AnswerSchema json.RawMessage `json:"answerSchema,omitempty"`
+	// Overseer is a second model that reads the whole conversation beside
+	// the run's own and writes what the run's model would lose. Left out,
+	// there is none.
+	Overseer *Overseer `json:"overseer,omitempty"`
 }
+
+// Overseer is the second model of a run and what it is asked.
+//
+// It is sent no tool, and its reply is text. Its view is the conversation's
+// whole record, which the run's own summaries do not cut: it is summarised
+// only when that view nears its own window.
+type Overseer struct {
+	// Model is how the overseer's model is reached. Its window may not be
+	// smaller than the run's model's.
+	Model Model `json:"model"`
+	// Threshold is the share of its window at which its own view is
+	// summarised, above 0 and below 1; zero is OverseerThreshold.
+	Threshold float64 `json:"threshold,omitempty"`
+	// CompactAt is a size in tokens at which its view is summarised
+	// whatever the window, when that comes first. Zero sets none.
+	CompactAt int `json:"compactAt,omitempty"`
+	// WorkingTokens is the size in tokens at which the run's own model is
+	// summarised while the overseer is on, which holds the thread the
+	// summaries drop. Zero is a quarter of the run's model's window.
+	WorkingTokens int `json:"workingTokens,omitempty"`
+	// CheckEvery asks the overseer for a periodic check after this many of
+	// the run's calls, beside the run's next request. Zero asks for none.
+	CheckEvery int `json:"checkEvery,omitempty"`
+	// GuidanceTokens is the most output a periodic check may use. Zero is
+	// OverseerGuidanceTokens.
+	GuidanceTokens int `json:"guidanceTokens,omitempty"`
+	// NoSummary leaves the summaries to the run's own model.
+	NoSummary bool `json:"noSummary,omitempty"`
+	// NoRungs leaves the words of the loop ladder's messages to the
+	// harness's own.
+	NoRungs bool `json:"noRungs,omitempty"`
+	// NoEnding leaves a turn's end unread: the overseer is not asked
+	// whether the task is met.
+	NoEnding bool `json:"noEnding,omitempty"`
+}
+
+// OverseerGuidanceTokens is the most output a periodic check uses when the
+// configuration gives none.
+const OverseerGuidanceTokens = 1024
+
+// OverseerThreshold is the share of the overseer's window at which its own
+// view is summarised when the configuration gives none.
+const OverseerThreshold = 0.7
 
 // Calls says which of a reply's calls may be sent together.
 //
@@ -361,14 +408,16 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	if c.Version != Version {
 		return Config{}, fmt.Errorf("harness configuration: version %d, this harness reads version %d", c.Version, Version)
 	}
-	if c.Model.Fallback && c.Model.API != APIAnthropic {
-		return Config{}, fmt.Errorf("harness configuration: model.fallback is for model.api %q", APIAnthropic)
+	if err := validateModel("model", c.Model); err != nil {
+		return Config{}, err
 	}
-	if c.Model.SystemNotes && c.Model.API != APIAnthropic {
-		return Config{}, fmt.Errorf("harness configuration: model.systemNotes is for model.api %q", APIAnthropic)
-	}
-	if c.Model.StrictTools && c.Model.API != APIAnthropic && c.Model.API != APIResponses {
-		return Config{}, fmt.Errorf("harness configuration: model.strictTools is for model.api %q and %q", APIAnthropic, APIResponses)
+	if o := c.Overseer; o != nil {
+		if err := validateModel("overseer.model", o.Model); err != nil {
+			return Config{}, err
+		}
+		if o.Model.Fallback || o.Model.SystemNotes || o.Model.StrictTools {
+			return Config{}, fmt.Errorf("harness configuration: overseer.model.fallback, overseer.model.systemNotes and overseer.model.strictTools are for a model that is sent tools, which the overseer is not")
+		}
 	}
 	if len(c.AnswerSchema) > 0 {
 		var schema map[string]json.RawMessage
@@ -376,48 +425,11 @@ func DecodeConfig(r io.Reader) (Config, error) {
 			return Config{}, fmt.Errorf("harness configuration: answerSchema is not a JSON object")
 		}
 	}
-	switch c.Model.API {
-	case APIAnthropic, APIResponses, APIGemini:
-		switch {
-		case !validEffort(c.Model.Effort) || !validEffort(c.Model.EffortAsked):
-			return Config{}, fmt.Errorf("harness configuration: model.effort and model.effortAsked are each one of %s, or empty", strings.Join(Efforts, ", "))
-		case c.Model.ShowReasoning && c.Model.API == APIResponses:
-			return Config{}, fmt.Errorf("harness configuration: model.showReasoning is for model.api %q and %q", APIAnthropic, APIGemini)
-		case c.Model.KeyEnv == "":
-			return Config{}, fmt.Errorf("harness configuration: model.keyEnv is empty")
-		case c.Model.Sampling != nil || len(c.Model.ExtraBody) > 0 || c.Model.ReplayReasoning || c.Model.ReasoningField != "" || c.Model.CacheControl:
-			return Config{}, fmt.Errorf("harness configuration: model.sampling, model.extraBody, model.replayReasoning, model.reasoningField and model.cacheControl are for model.api %q", APIChat)
-		}
-	case APIChat:
-		if c.Model.Effort != "" || c.Model.ShowReasoning {
-			return Config{}, fmt.Errorf("harness configuration: model.effort and model.showReasoning are not for model.api %q", APIChat)
-		}
-		if c.Model.BaseURL == "" {
-			return Config{}, fmt.Errorf("harness configuration: model.baseUrl is empty, and model.api %q has no address of its own", APIChat)
-		}
-		if f := c.Model.ReasoningField; f != "" && !slices.Contains(ReasoningFields, f) {
-			return Config{}, fmt.Errorf("harness configuration: model.reasoningField %q is not one of %s", f, strings.Join(ReasoningFields, ", "))
-		}
-		if len(c.Model.ExtraBody) > 0 {
-			var obj map[string]json.RawMessage
-			if json.Unmarshal(c.Model.ExtraBody, &obj) != nil || obj == nil {
-				return Config{}, fmt.Errorf("harness configuration: model.extraBody is not a JSON object")
-			}
-		}
-	default:
-		return Config{}, fmt.Errorf("harness configuration: model.api %q is not one this harness speaks", c.Model.API)
-	}
 	switch {
-	case c.Model.Prices != nil && (c.Model.Prices.Input < 0 || c.Model.Prices.CacheRead < 0 || c.Model.Prices.CacheWrite < 0 || c.Model.Prices.Output < 0):
-		return Config{}, fmt.Errorf("harness configuration: model.prices holds a negative price")
-	case slices.ContainsFunc(slices.Collect(maps.Values(c.Model.OtherPrices)), func(p Prices) bool {
-		return p.Input < 0 || p.CacheRead < 0 || p.CacheWrite < 0 || p.Output < 0
-	}):
-		return Config{}, fmt.Errorf("harness configuration: model.otherPrices holds a negative price")
-	case c.Model.Name == "":
-		return Config{}, fmt.Errorf("harness configuration: model.name is empty")
-	case c.Model.MaxOutputTokens < 0 || c.Model.MaxOutputTokens == 0 && c.Model.API == APIAnthropic:
-		return Config{}, fmt.Errorf("harness configuration: model.maxOutputTokens must be positive")
+	case c.Overseer != nil && (c.Overseer.Threshold < 0 || c.Overseer.Threshold >= 1 || c.Overseer.CompactAt < 0):
+		return Config{}, fmt.Errorf("harness configuration: overseer.threshold must be below 1, and overseer.threshold and overseer.compactAt not negative")
+	case c.Overseer != nil && (c.Overseer.WorkingTokens < 0 || c.Overseer.CheckEvery < 0 || c.Overseer.GuidanceTokens < 0):
+		return Config{}, fmt.Errorf("harness configuration: overseer.workingTokens, overseer.checkEvery and overseer.guidanceTokens must not be negative")
 	case c.Gateway.URL == "":
 		return Config{}, fmt.Errorf("harness configuration: gateway.url is empty")
 	case c.Gateway.TokenEnv == "":
@@ -452,6 +464,73 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("harness configuration: retry.capacity holds a negative figure, or maxSeconds below baseSeconds")
 	}
 	return c, nil
+}
+
+// validateModel is nil when m is a model this harness can reach. label names
+// it in the error: "model" for the run's, "overseer.model" for the
+// overseer's.
+func validateModel(label string, m Model) error {
+	err := validateModelFields(m)
+	if err != nil && label != "model" {
+		return errors.New(strings.ReplaceAll(err.Error(), "model.", label+"."))
+	}
+	return err
+}
+
+func validateModelFields(m Model) error {
+	if m.Fallback && m.API != APIAnthropic {
+		return fmt.Errorf("harness configuration: model.fallback is for model.api %q", APIAnthropic)
+	}
+	if m.SystemNotes && m.API != APIAnthropic {
+		return fmt.Errorf("harness configuration: model.systemNotes is for model.api %q", APIAnthropic)
+	}
+	if m.StrictTools && m.API != APIAnthropic && m.API != APIResponses {
+		return fmt.Errorf("harness configuration: model.strictTools is for model.api %q and %q", APIAnthropic, APIResponses)
+	}
+	switch m.API {
+	case APIAnthropic, APIResponses, APIGemini:
+		switch {
+		case !validEffort(m.Effort) || !validEffort(m.EffortAsked):
+			return fmt.Errorf("harness configuration: model.effort and model.effortAsked are each one of %s, or empty", strings.Join(Efforts, ", "))
+		case m.ShowReasoning && m.API == APIResponses:
+			return fmt.Errorf("harness configuration: model.showReasoning is for model.api %q and %q", APIAnthropic, APIGemini)
+		case m.KeyEnv == "":
+			return fmt.Errorf("harness configuration: model.keyEnv is empty")
+		case m.Sampling != nil || len(m.ExtraBody) > 0 || m.ReplayReasoning || m.ReasoningField != "" || m.CacheControl:
+			return fmt.Errorf("harness configuration: model.sampling, model.extraBody, model.replayReasoning, model.reasoningField and model.cacheControl are for model.api %q", APIChat)
+		}
+	case APIChat:
+		if m.Effort != "" || m.ShowReasoning {
+			return fmt.Errorf("harness configuration: model.effort and model.showReasoning are not for model.api %q", APIChat)
+		}
+		if m.BaseURL == "" {
+			return fmt.Errorf("harness configuration: model.baseUrl is empty, and model.api %q has no address of its own", APIChat)
+		}
+		if f := m.ReasoningField; f != "" && !slices.Contains(ReasoningFields, f) {
+			return fmt.Errorf("harness configuration: model.reasoningField %q is not one of %s", f, strings.Join(ReasoningFields, ", "))
+		}
+		if len(m.ExtraBody) > 0 {
+			var obj map[string]json.RawMessage
+			if json.Unmarshal(m.ExtraBody, &obj) != nil || obj == nil {
+				return fmt.Errorf("harness configuration: model.extraBody is not a JSON object")
+			}
+		}
+	default:
+		return fmt.Errorf("harness configuration: model.api %q is not one this harness speaks", m.API)
+	}
+	switch {
+	case m.Prices != nil && (m.Prices.Input < 0 || m.Prices.CacheRead < 0 || m.Prices.CacheWrite < 0 || m.Prices.Output < 0):
+		return fmt.Errorf("harness configuration: model.prices holds a negative price")
+	case slices.ContainsFunc(slices.Collect(maps.Values(m.OtherPrices)), func(p Prices) bool {
+		return p.Input < 0 || p.CacheRead < 0 || p.CacheWrite < 0 || p.Output < 0
+	}):
+		return fmt.Errorf("harness configuration: model.otherPrices holds a negative price")
+	case m.Name == "":
+		return fmt.Errorf("harness configuration: model.name is empty")
+	case m.MaxOutputTokens < 0 || m.MaxOutputTokens == 0 && m.API == APIAnthropic:
+		return fmt.Errorf("harness configuration: model.maxOutputTokens must be positive")
+	}
+	return nil
 }
 
 // MinResultBytes is the least results.maxBytes may be: room for the notice
@@ -529,6 +608,15 @@ const (
 	// WarnCompactionFailed: a summary could not be made, and the
 	// conversation was left as it was. Reason is why one was wanted.
 	WarnCompactionFailed = "compaction_failed"
+	// WarnOverseerFailed: the overseer could not be had for what it was
+	// asked, and the run's own model did it instead. Reason is what it was
+	// asked for, one of the Occasion constants; Text says why not.
+	WarnOverseerFailed = "overseer_failed"
+	// WarnOverseer: the overseer checked the run. Reason is what it was
+	// asked for (an Occasion constant), Count the run's stall count after
+	// its ledger, and Text what it said to the run's model, or that it found
+	// the run on track.
+	WarnOverseer = "overseer"
 	// WarnRetry: a model request failed and is sent again. Class is the
 	// failure's, Count the attempt, WaitMs the wait before it is sent, and
 	// RetryAfterSeconds what the server asked for when it asked. What the
@@ -621,6 +709,31 @@ const (
 	CompactionLoop = "loop"
 )
 
+// What the overseer is asked for (an overseer_failed warning's reason, and
+// a note's occasion).
+const (
+	// OccasionSummary: to write the summary the run's conversation is
+	// replaced by.
+	OccasionSummary = "summary"
+	// ReasonGuidance is the reason of an overseer warning that carries
+	// guidance for the run's model.
+	ReasonGuidance = "guidance"
+	// OccasionRung: the loop ladder's message, in the overseer's words.
+	OccasionRung = "rung"
+	// OccasionEnding: the reading of the run against the task when a turn
+	// would end. Its verdicts are the Reasons below.
+	OccasionEnding = "ending"
+	// The overseer's verdicts at the end of a turn.
+	VerdictMet    = "met"
+	VerdictNotYet = "not_yet"
+	VerdictCannot = "cannot_be_met"
+	// OccasionCheck: to keep its ledger and, where the run is stalled, to
+	// say what to do about it, every few calls.
+	OccasionCheck = "check"
+	// OccasionOwn: to write the summary its own view is replaced by.
+	OccasionOwn = "own"
+)
+
 // Commands the runner writes to the harness, one JSON object a line.
 const (
 	// CmdPrompt starts a turn with Text as the runner's message.
@@ -679,6 +792,10 @@ type Command struct {
 	// Runtime, on a steer, says Text is the runtime's own message to the
 	// model, not the person's: it reaches the model as the runtime's.
 	Runtime bool `json:"runtime,omitempty"`
+	// Reading, on an accept, says the runner's counts allow one more ask
+	// for the overseer's reading of the run against the task: where the
+	// overseer finds the task not yet met, the turn goes on once more.
+	Reading bool `json:"reading,omitempty"`
 }
 
 // Why a turn ended.
@@ -827,6 +944,9 @@ type Event struct {
 	Streak string `json:"streak,omitempty"`
 }
 
+// RoleOverseer is the role of the requests made to the overseer's model.
+const RoleOverseer = "overseer"
+
 // RequestSummary marks the token count of a request that asked the model
 // for a summary of the conversation (a usage event's request).
 const RequestSummary = "summary"
@@ -875,6 +995,11 @@ type Usage struct {
 	// then replaced by. ContextTokens is then an estimate of the
 	// conversation's size after it.
 	Compacted bool `json:"compacted,omitempty"`
+	// Role says whose request this was when it was not the run's model's:
+	// RoleOverseer. RoleCostUSD is then what that role's requests have cost
+	// so far, this one included, in CostUSD's terms.
+	Role        string  `json:"role,omitempty"`
+	RoleCostUSD float64 `json:"roleCostUsd,omitempty"`
 	// CostUSD is what the whole conversation has cost so far, this request
 	// included, at the configuration's prices; absent when it gave none.
 	// It is a running total of the conversation, not of the process: a

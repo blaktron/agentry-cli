@@ -105,6 +105,18 @@ assistant` lists what it has:
   mail and calendar and the QuickAgents it looks after. It is off until you
   switch it on and agree, and refused while your organization's managed
   settings lock how AI Review is done.
+- **The browser**, off until you switch it on (in a terminal,
+  `agentry agent grant assistant browser on`), which asks you to agree
+  first. It is a headless browser in a container of its own that holds none
+  of your files, memory or keys and never types a secret, and it reaches
+  public websites alone through the runner's browse proxy, which refuses
+  private, loopback, link-local and metadata addresses. It reaches any
+  public website unless you list the sites it may open
+  (`agentry agent configure assistant --browser-site docs.example.com`;
+  `*.example.com` for a site and its subdomains); adding a site to a list
+  or emptying it asks you to agree again, and removing one asks nothing.
+  This version reads no page of the browser with AI Review, so the browser
+  runs only with **Without AI Review** on for the Assistant.
 - **MCP servers it comes with**, each an entry of its roster that you switch
   on and off: Wikipedia (`@cyanheads/wikipedia-mcp-server`, English
   Wikipedia alone), on until you switch it off, and web search with Brave
@@ -264,5 +276,19 @@ assistant` lists what it has:
   timeout, no time limit and no turn limit. You stop it.
 - It runs on the harness and model your runner policy names, in a container,
   with the same sandbox every run has: no route out but the model's.
+- **Fetch**, off until you switch it on (in a terminal,
+  `agentry agent grant assistant fetch on`), which asks you to agree first.
+  The tools container makes the request over http or https on ports 80 and
+  443 to public addresses alone, checked at every connection and redirect,
+  with no credential and no cookie, and it reaches any public host unless you
+  list the hosts it may call
+  (`agentry agent configure assistant --fetch-site api.example.com`;
+  `*.example.com` for a host and its subdomains). Adding a host to a list or
+  emptying it asks you to agree again, and removing one asks nothing. Every
+  text response is read by AI Review with your own TypeSafe key before the
+  Assistant sees it, and one it flags is withheld; a response AI Review
+  cannot read (an image, a binary, one larger than a result) is refused, and
+  `saveTo` is not available. With **Without AI Review** on, responses
+  reach the Assistant unread.
 
 Using Agentry: https://docs.secureagentry.net/

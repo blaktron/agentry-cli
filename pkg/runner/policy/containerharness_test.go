@@ -94,3 +94,73 @@ func TestTheDefaultFileNamesTheContainerHarnessKey(t *testing.T) {
 		t.Fatalf("containerHarness %q in:\n%s", p.ContainerHarness, raw)
 	}
 }
+
+// The overseer is a block of the policy file, written only while set, and a
+// model that is not saved, or a negative interval, is refused.
+func TestTheOverseerIsKeptInThePolicyFileOnlyWhileSet(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.yaml")
+	p := Default()
+	if err := p.AddProvider("openai", Provider{APIKeyEnv: "OPENAI_API_KEY", ProxyAllow: []string{"api.openai.com:443"}}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := p.AddModel(SavedModel{Name: "Second", Provider: "openai", Model: "gpt-5.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(path, p); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "\noverseer:") {
+		t.Fatalf("a policy with none holds the key:\n%s", raw)
+	}
+	on, err := p.WithOverseer("second")
+	if err != nil || on.OverseerBlock == nil || on.OverseerBlock.Model != saved.ID {
+		t.Fatalf("with an overseer: %+v, %v", on.OverseerBlock, err)
+	}
+	if p.OverseerBlock != nil {
+		t.Fatal("the view changed the policy it was made from")
+	}
+	if err := Save(path, on); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, set, ok, err := got.Overseer()
+	if err != nil || !ok || m.Name != "gpt-5.5" || !set.SummaryOn() || !set.RungsOn() || !set.EndingOn() || set.Every() != DefaultOverseerCheckEvery {
+		t.Fatalf("the overseer read back: %+v %+v %v %v", m, set, ok, err)
+	}
+	if ref, none := compileFingerprint(got), compileFingerprint(p); ref == none {
+		t.Error("settings and none have one fingerprint")
+	}
+	off, err := got.WithOverseer("OFF")
+	if err != nil || off.OverseerBlock != nil {
+		t.Fatalf("off: %+v, %v", off.OverseerBlock, err)
+	}
+	if _, err := p.WithOverseer("nope"); err == nil {
+		t.Error("a model that is not saved was taken")
+	}
+	// Each occasion is switched off by its own key.
+	no, every := false, 0
+	got.OverseerBlock.Rungs, got.OverseerBlock.CheckEvery = &no, &every
+	if got.OverseerBlock.RungsOn() || got.OverseerBlock.Every() != 0 || !strings.Contains(got.OverseerBlock.Occasions(), "summaries") || strings.Contains(got.OverseerBlock.Occasions(), "check every") {
+		t.Errorf("occasions: %s", got.OverseerBlock.Occasions())
+	}
+	bad := -1
+	got.OverseerBlock.CheckEvery = &bad
+	if err := got.Validate(); err == nil || !strings.Contains(err.Error(), "overseer.checkEvery") {
+		t.Errorf("a negative interval: %v", err)
+	}
+	got.OverseerBlock = &OverseerPolicy{Model: "missing"}
+	if err := got.Validate(); err == nil || !strings.Contains(err.Error(), "not a saved model") {
+		t.Errorf("a missing model: %v", err)
+	}
+}
+
+func compileFingerprint(p *Policy) string {
+	if p.OverseerBlock == nil {
+		return ""
+	}
+	return p.OverseerBlock.Fingerprint()
+}

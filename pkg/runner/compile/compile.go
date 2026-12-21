@@ -80,6 +80,10 @@ type Inputs struct {
 	// Endpoint is what the endpoint check found the model's server does,
 	// for a harness that follows it; nil for none.
 	Endpoint *spec.EndpointSpec
+	// Overseer is the second model of the Agentry harness, a saved model the
+	// run's harness reaches beside Policy.Model; nil for none. The run's
+	// proxy admits its endpoint as it admits the model's, and no other.
+	Overseer *policy.Model
 	// AdapterName selects the harness adapter ("" = default).
 	AdapterName string
 	// RunnerImage is the local runner image tag.
@@ -191,6 +195,19 @@ type Inputs struct {
 	// a persistent built-in's alone, beside its folders, and refused to
 	// anything else.
 	Coder *spec.CoderGrant
+	// Browser grants a persistent agent that declares
+	// capabilities.persistent.browser the browser its person switched on
+	// (spec.BrowserCap with Persistent set, Public or the person's Hosts):
+	// the browser server in a container of its own beside the browse
+	// proxy, holding none of the agent's folders or keys. Persistent
+	// agents alone, beside none of the coding toolchain.
+	Browser *spec.BrowserCap
+	// Fetch grants a persistent agent that declares
+	// capabilities.persistent.fetch the fetch tool its person switched on
+	// (spec.PublicFetch): public addresses only, the person's hosts when
+	// they limited it. Persistent agents alone, beside none of the coding
+	// toolchain, and beside no egress of the manifest's own.
+	Fetch *spec.PublicFetch
 	// Calendar grants a persistent Assistant the calendar feeds its roster
 	// has on (spec.CalendarGrant): the calendar tools, each feed's address
 	// in the tools container alone, whose network reaches the feeds' hosts
@@ -342,6 +359,19 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		}
 		caps.AppLink = in.AppLink
 	}
+	if in.Browser != nil {
+		if err := persistentBrowserGrant(in, mode); err != nil {
+			return nil, err
+		}
+	}
+	if in.Fetch != nil {
+		if err := persistentFetchGrant(in, mode, caps); err != nil {
+			return nil, err
+		}
+		f := *in.Fetch
+		f.Hosts = slices.Clone(f.Hosts)
+		caps.PublicFetch = &f
+	}
 	if in.Coder != nil {
 		if err := coderGrant(in, &caps); err != nil {
 			return nil, err
@@ -419,6 +449,10 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 	// answered by Agentry Desktop.
 	if caps.Desktop, err = desktopCap(m.Capabilities.Desktop, in); err != nil {
 		return nil, err
+	}
+	if in.Browser != nil {
+		b := *in.Browser
+		caps.Browser = &b
 	}
 	if c := caps.Coder; c != nil {
 		if c.DevHost {
@@ -608,16 +642,21 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		BrowserTools:   browserTools(caps),
 		Persistent:     mode == manifest.ModePersistent,
 		Endpoint:       in.Endpoint,
+		Overseer:       in.Overseer,
+		OverseerPolicy: in.Policy.OverseerBlock,
 	}
 	res, err := ad.Compile(harnessIn)
 	// A harness in a container is given a model endpoint on this computer's
 	// loopback under the alias (loopback.go); a harness that runs on this
 	// computer reaches its loopback itself.
-	if aliased := withLoopbackAlias(in.Policy); err == nil && res.Host == nil && aliased != in.Policy {
-		in.Policy = aliased
-		harnessIn.Model, harnessIn.Harness = aliased.Model, aliased.Harness[adapterName]
+	aliased, aliasedOverseer := withLoopbackAlias(in.Policy), withLoopbackAliasModel(in.Overseer)
+	if err == nil && res.Host == nil && (aliased != in.Policy || aliasedOverseer != in.Overseer) {
+		in.Policy, in.Overseer = aliased, aliasedOverseer
+		harnessIn.Model, harnessIn.Harness, harnessIn.Overseer = aliased.Model, aliased.Harness[adapterName], aliasedOverseer
 		res, err = ad.Compile(harnessIn)
 	}
+	// What the run's proxy admits: the model's endpoint, and the overseer's.
+	egress := withOverseerEgress(in.Policy, in.Overseer)
 	if err != nil {
 		var refusal *adapter.Refusal
 		if errors.As(err, &refusal) {
@@ -674,7 +713,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		Tools:        tspec.GrantedTools(),
 		MCPServers:   in.MCPServers,
 		InputView:    inputView,
-		Enforcement:  enforcement(caps, m.Capabilities.Secrets, m.Capabilities.OptionalSecrets, extraServers, in.Policy, in.MCPServers),
+		Enforcement:  enforcement(caps, m.Capabilities.Secrets, m.Capabilities.OptionalSecrets, extraServers, egress, in.MCPServers),
 		ExecImage:    execImage,
 		HostLink:     hostLink,
 		Browser:      browserSpec,
@@ -684,6 +723,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 			Adapter:       adapterName,
 			Model:         res.Model,
 			SavedModel:    SavedModelOf(in.Policy),
+			Overseer:      OverseerOf(in.Policy),
 			Agent:         res.Agent,
 			Host:          res.Host,
 			ResultKind:    res.ResultKind,
@@ -697,8 +737,8 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		},
 		Proxy: spec.ProxySpec{
 			Image:     in.RunnerImage,
-			Allow:     append([]string(nil), in.Policy.Model.ProxyAllow...),
-			PlainHTTP: plainHTTPTargets(in.Policy),
+			Allow:     append([]string(nil), egress.Model.ProxyAllow...),
+			PlainHTTP: plainHTTPTargets(egress),
 		},
 		Secrets:         sortedCopy(m.Capabilities.Secrets),
 		OptionalSecrets: sortedCopy(m.Capabilities.OptionalSecrets),
@@ -1359,13 +1399,8 @@ func baseToolSpec(caps spec.CapSummary, secrets []string) *toolsrv.Spec {
 			Enabled: caps.FSWriteMode != "none",
 			Paths:   caps.FSWritePaths,
 		},
-		Fetch: toolsrv.Fetch{
-			Enabled:   caps.Fetches(),
-			Hosts:     caps.EgressHosts,
-			AllowAll:  caps.EgressMode == "all",
-			SecretEnv: sortedCopy(secrets),
-		},
-		Exec: toolsrv.Exec{Commands: caps.ExecCommands},
+		Fetch: fetchSpec(caps, secrets),
+		Exec:  toolsrv.Exec{Commands: caps.ExecCommands},
 		// The run's half of Web (where it scans, searches, which registry,
 		// the ledger) is the engine's, stamped per run.
 		Web: toolsrv.Web{Enabled: caps.WebTools, RegistrySearch: caps.RegistrySearch, SearchedOnly: caps.WebSearchedOnly, GivenOnly: caps.WebGivenOnly, Render: renderMount(caps)},
@@ -2232,7 +2267,7 @@ func catalogEntry(tspec *toolsrv.Spec, caps spec.CapSummary, secrets []string, r
 	}
 	e.set("volumes", strListNode(vols))
 
-	if tspec.Fetch.Enabled && !tspec.Fetch.AllowAll {
+	if tspec.Fetch.Enabled && !tspec.Fetch.AllowAll && !tspec.Fetch.Public {
 		// Manifest hosts are DNS names; the gateway wants host:port.
 		// 443 only: declared-host plaintext HTTP failing closed is the
 		// right default for a security tool plane. This stays the
@@ -2245,7 +2280,7 @@ func catalogEntry(tspec *toolsrv.Spec, caps spec.CapSummary, secrets []string, r
 			hosts = append(hosts, h+":443")
 		}
 		e.set("allowHosts", strListNode(hosts))
-	} else if (tspec.Review.Enabled || caps.Calendar != nil) && !tspec.Web.Enabled {
+	} else if (tspec.Review.Enabled || caps.Calendar != nil) && !tspec.Web.Enabled && !tspec.Fetch.Public {
 		// The review grant reaches TypeSafe's API, and the calendar feeds
 		// their own hosts, and nothing else, by the same gateway proxy a
 		// declared host is reached by: the judge's client reads the proxy
@@ -2267,7 +2302,7 @@ func catalogEntry(tspec *toolsrv.Spec, caps spec.CapSummary, secrets []string, r
 	// and search keys local) are the tools container's alone, as a
 	// declared secret is; checkWebGrant leaves no declared secret beside
 	// them.
-	if tspec.Web.Enabled {
+	if tspec.Web.Enabled || tspec.Fetch.Review {
 		secrets = append(append([]string(nil), secrets...), toolsrv.WebSecretEnv()...)
 	}
 	// The review's key, the person's own, likewise (checkReviewGrant).
@@ -2531,7 +2566,15 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 			e["web.render"] = renderEnforcement
 		}
 	}
-	if caps.ReviewTools && !caps.WebTools {
+	if f := caps.PublicFetch; f != nil {
+		e["fetch"] = publicFetchEnforcement(f)
+		if !caps.WebTools {
+			e["network"] = "no declared egress; fetch alone reaches out, from a tools container with no network allowlist of its own, holding its own address rule (see fetch)"
+		} else {
+			e["network"] += "; beside them fetch reaches out over the same network (see fetch)"
+		}
+	}
+	if caps.ReviewTools && !caps.WebTools && caps.PublicFetch == nil {
 		e["network"] = "no declared egress and no fetch tool; the tools container reaches " + reviewReach + " alone, for the review grant, " +
 			"through the gateway's per-server proxy and DNS interception (--block-network)"
 	}
@@ -2540,7 +2583,7 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 			toolsrv.ToolReadInput + " answers a file only after AI Review's model-input questions passed it, and one flagged or not scanned is withheld with its path and the reason; " +
 			"the person's own TypeSafe key, or for AI Review paid with credits an operation's token, is injected into the tools container only"
 	}
-	if g := caps.Calendar; g != nil && !caps.WebTools {
+	if g := caps.Calendar; g != nil && !caps.WebTools && caps.PublicFetch == nil {
 		reach, also := strings.Join(g.Hosts(), ":443, ")+":443", "the hosts of the person's calendar feeds, for the calendar tools"
 		if caps.ReviewTools {
 			reach, also = reviewReach+" and "+reach, "the review grant's host and the hosts of the person's calendar feeds for the calendar tools"
@@ -2548,7 +2591,7 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 		e["network"] = "no declared egress and no fetch tool; the tools container reaches " + reach + " alone, " + also + ", " +
 			"through the gateway's per-server proxy and DNS interception (--block-network), the tools server re-checking each feed's fetch and redirect against its feed's host (see persistent.calendar)"
 	}
-	if caps.WebTools && (caps.ReviewTools || caps.Calendar != nil) {
+	if (caps.WebTools || caps.PublicFetch != nil) && (caps.ReviewTools || caps.Calendar != nil) {
 		var beside []string
 		if caps.ReviewTools {
 			beside = append(beside, "the review grant's client asks for "+reviewReach+" alone")
@@ -2556,7 +2599,7 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 		if g := caps.Calendar; g != nil {
 			beside = append(beside, "the calendar tools fetch each feed from its own host ("+strings.Join(g.Hosts(), ", ")+") by https, refusing a redirect to any other")
 		}
-		e["network"] = strings.Replace(e["network"], "the web tools alone reach out", "the web tools reach out", 1) + "; beside them, over the same network, " + strings.Join(beside, ", and ")
+		e["network"] = strings.Replace(strings.Replace(e["network"], "the web tools alone reach out", "the web tools reach out", 1), "fetch alone reaches out", "fetch reaches out", 1) + "; beside them, over the same network, " + strings.Join(beside, ", and ")
 	}
 	e["filesystem"] = "read " + fsDesc(caps.FSReadMode, caps.FSReadPaths) +
 		"; write " + fsDesc(caps.FSWriteMode, caps.FSWritePaths) +
@@ -2896,6 +2939,15 @@ func SavedModelOf(pol *policy.Policy) *spec.SavedModelRef {
 		return nil
 	}
 	return &spec.SavedModelRef{ID: sm.ID, Name: sm.Name}
+}
+
+// OverseerOf is the overseer pol names, as a plan records it, nil for none.
+func OverseerOf(pol *policy.Policy) *spec.OverseerRef {
+	sm, ok := pol.OverseerSaved()
+	if !ok {
+		return nil
+	}
+	return &spec.OverseerRef{ID: sm.ID, Name: sm.Name, Settings: pol.OverseerBlock.Fingerprint()}
 }
 
 // modelKeySource is the variable a run reads the model key from and, when
