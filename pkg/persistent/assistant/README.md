@@ -269,7 +269,7 @@ assistant` lists what it has:
   what the task is for (a reminder, something you asked to be told) the
   Assistant sends with `tell_person`, which the chat shows as a message from
   it.
-- **A messenger the person set up** (Telegram, Discord, Slack, Matrix or Signal, paired
+- **A messenger the person set up** (Telegram, Discord, Slack or Matrix, paired
   with their own account) gives it `messenger_send`: it writes to the person
   first there, for example to deliver what a task found. The tool takes the
   text and a messenger's name and no address, reaches only the paired person,
