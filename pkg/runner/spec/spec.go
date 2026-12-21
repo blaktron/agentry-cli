@@ -1061,6 +1061,9 @@ type HarnessSpec struct {
 	// person's name for it; nil for a plan compiled from a policy with no
 	// saved model.
 	SavedModel *SavedModelRef `json:"savedModel,omitempty"`
+	// Overseer is the saved model that is the harness's overseer, with the
+	// settings it was compiled for; nil for a plan with none.
+	Overseer *OverseerRef `json:"overseer,omitempty"`
 	// Agent is the agent container. Empty (no image) when Host is set.
 	Agent ContainerSpec `json:"agent"`
 	// Host runs the harness as a process on this machine from the person's own
@@ -1122,6 +1125,14 @@ type EndpointSpec struct {
 type SavedModelRef struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+
+// OverseerRef names the overseer a plan was compiled for: the saved model's
+// id and name, and its settings as the policy fingerprints them.
+type OverseerRef struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Settings string `json:"settings"`
 }
 
 // ContextWindowSource is ContextWindowSpec.Source for a window the policy
@@ -1338,6 +1349,9 @@ type ContainerSpec struct {
 	User string `json:"user,omitempty"`
 	// StdinTask: the engine pipes the task text into stdin.
 	StdinTask bool `json:"stdinTask,omitempty"`
+	// Overseer: the harness has an overseer, a second model that may read
+	// the run against its task when a turn would end.
+	Overseer bool `json:"overseer,omitempty"`
 	// ReadOnlyRoot runs the container with a read-only root filesystem and
 	// Tmpfs as its only writable paths besides its mounts. The adapter sets
 	// both, since where a harness writes is the image's to say.

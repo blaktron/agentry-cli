@@ -539,7 +539,8 @@
             "TestTheContainerHarnessFromTheTerminal",
             "TestTheContainerHarnessSaysWhenASignInDecides",
             "TestSetupSaysTheHarnessAndKeepsTheChoice",
-            "TestDoctorNamesTheContainerHarness"
+            "TestDoctorNamesTheContainerHarness",
+            "TestTheOverseerFromTheTerminal"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2443,6 +2444,27 @@
           ]
         },
         {
+          "path": "internal/harnesstest/overseer_test.go",
+          "tests": [
+            "TestTheOverseerWritesTheSummaryFromTheWholeRecord",
+            "TestTheOverseersRepliesAndRequestsAreInTheRecord",
+            "TestTheExecutorsRequestsKeepTheirBeginningAcrossAnOverseersSummary",
+            "TestAnOverseerThatFailsLeavesTheSummaryToTheModel",
+            "TestTheOverseersViewOutlivesTheExecutorsSummariesAndIsSummarisedAtItsOwnPoint",
+            "TestTheOverseerIsSentNoToolOnAnyOfTheFourAPIs",
+            "TestThePeriodicCheckKeepsTheLedgerAndGuidesWhereTheRunIsStalled",
+            "TestACheckThatFailsOrIsStillAskedWhenTheTurnEndsLeavesTheRunAlone",
+            "TestWithAnOverseerTheRunsModelIsSummarisedAtItsWorkingSize",
+            "TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest",
+            "TestTheOverseerWordsTheMessageOfALoopRung",
+            "TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "internal/harnesstest/parallel_test.go",
           "tests": [
             "TestAGroupOfReadsIsInFlightTogetherUpToTheLimit",
@@ -2773,7 +2795,9 @@
             "TestASessionOfTheAgentryHarnessIsShownLikeARun",
             "TestASessionOfAnotherHarnessIsShownFromTheSessionsOwnEvents",
             "TestAReplyThatWasAskedForAgainIsCountedOnce",
-            "TestALoopSummarysStreakAndASlowFirstByteAreShown"
+            "TestALoopSummarysStreakAndASlowFirstByteAreShown",
+            "TestAnOverseersRequestIsNoRequestOfTheConversation",
+            "TestAnOverseersNotesAreListedAmongTheRuntimesNotices"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -4931,6 +4955,20 @@
           ]
         },
         {
+          "path": "pkg/runner/adapter/agentryharness_overseer_test.go",
+          "tests": [
+            "TestTheOverseerIsConfiguredWithItsOwnModelAndKey",
+            "TestWithNoOverseerTheConfigurationNamesNone",
+            "TestAnOverseerWithASmallerWindowOrAnUnreachableProviderIsRefused",
+            "TestAnOverseerRequestIsTheRunsAndItsShareIsAnEventOfItsOwn",
+            "TestTheOverseersReadingAtATurnsEndIsAskedForAndHeard"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/adapter/agentryharness_session_test.go",
           "tests": [
             "TestAgentryHarnessSessionDrivesOneTurnAndAnswersPermissions",
@@ -5593,12 +5631,16 @@
             "TestTheRunnersOwnHarnessIsPinnedByItsSource",
             "TestTheRunnersOwnHarnessHasNoResultLimitToName",
             "TestCreditsCompileForTheHarnessesThatCanSpendThem",
-            "TestAPlanFollowsThePolicysContainerHarness"
+            "TestAPlanFollowsThePolicysContainerHarness",
+            "TestAnOverseersEndpointPassesTheProxyAsTheModelsDoes",
+            "TestAPlanRecordsTheOverseerThePolicyNames"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
-          "dependencyHints": []
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "pkg/runner/compile/budget_test.go",
@@ -8732,6 +8774,18 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/overseer_usage_test.go",
+          "tests": [
+            "TestTheEnvelopeGivesTheOverseersShareApartAndCountsItInTheRuns",
+            "TestARunWithNoOverseerHasNoOverseerShare",
+            "TestAnOverseersNotYetIsOneOfTheRunsAsks"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/engine/signin_test.go",
           "tests": [
             "TestASignInTokenReachesTheAgentAloneAndIsRenewed",
@@ -10901,7 +10955,8 @@
           "tests": [
             "TestTheContainerHarnessIsOneOfTwo",
             "TestTheContainerHarnessIsKeptInThePolicyFile",
-            "TestTheDefaultFileNamesTheContainerHarnessKey"
+            "TestTheDefaultFileNamesTheContainerHarnessKey",
+            "TestTheOverseerIsKeptInThePolicyFileOnlyWhileSet"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12594,6 +12649,20 @@
           ]
         },
         {
+          "path": "runnerimage/harness/convo/overseer_test.go",
+          "tests": [
+            "TestTheOverseersViewIgnoresTheRunsModelsSummariesAndClears",
+            "TestTheOverseersViewIsAPureFunctionThatOnlyGrowsAtItsEnd",
+            "TestTheOverseersOwnSummaryReplacesItsViewAndNoOtherSummaryDoes",
+            "TestAnEmptyRecordGivesNoView",
+            "TestTheNewestLedgerBeforeASummaryFollowsIt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "runnerimage/harness/convo/runtime_test.go",
           "tests": [
             "TestEveryNoteIsThePersonsOrTheRuntimes",
@@ -12867,7 +12936,8 @@
             "TestAChatCompletionsConfiguration",
             "TestAConfigurationForALongRunGoesThroughUnchanged",
             "TestDecodeConfigRefuses",
-            "TestTheContractIsWhatTheSchemaSays"
+            "TestTheContractIsWhatTheSchemaSays",
+            "TestTheOverseerIsDecodedStrictlyAndItsModelIsChecked"
           ],
           "fuzz": [],
           "benchmarks": [],

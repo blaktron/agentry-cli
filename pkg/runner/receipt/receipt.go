@@ -190,6 +190,9 @@ const (
 	RestartEmptyAnswer   = "empty_answer"
 	RestartReasoningOnly = "reasoning_only_answer"
 	RestartLoopDetected  = "loop_detected"
+	// RestartOverseerReview: the overseer read the run against the task
+	// and found it not yet met.
+	RestartOverseerReview = "overseer_review"
 	// RestartSchemaRepair: the answer did not match the package's output
 	// schema, and was sent back once to be corrected.
 	RestartSchemaRepair = "schema_repair"
@@ -722,6 +725,75 @@ type Usage struct {
 	// Compactions counts the times the harness replaced the conversation
 	// with a summary of it, by why. Absent when none.
 	Compactions Compactions `json:"compactions,omitzero"`
+	// Overseer is the second model's share of the run: its requests, tokens
+	// and cost, which the run's own totals include, and how many times it
+	// was asked for each thing. Absent when the run had no overseer, or it
+	// was never asked.
+	Overseer OverseerUsage `json:"overseer,omitzero"`
+}
+
+// OverseerUsage is what the overseer, the second model of the Agentry
+// harness, was asked and what that cost. The run's usage totals count its
+// tokens and cost too: this is the part of them that was its.
+type OverseerUsage struct {
+	// Requests counts its model requests.
+	Requests int `json:"requests"`
+	// InputTokens and OutputTokens are its requests' tokens, the input
+	// cached or not.
+	InputTokens  int64 `json:"inputTokens"`
+	OutputTokens int64 `json:"outputTokens"`
+	// CostUSD is what its requests cost at its model's prices; absent when
+	// the policy gave none.
+	CostUSD float64 `json:"costUsd,omitempty"`
+	// Summaries counts the summaries it wrote for the run's model to
+	// carry on from, and Views the summaries it made of its own view.
+	Summaries int `json:"summaries,omitempty"`
+	Views     int `json:"views,omitempty"`
+	// Checks counts its periodic checks of the run, and Guidance the times
+	// it sent the run's model guidance.
+	Checks   int `json:"checks,omitempty"`
+	Guidance int `json:"guidance,omitempty"`
+	// Rungs counts the loop messages it worded, and Readings the times it
+	// read the run against the task at the end of a turn: NotYet the ones
+	// that sent the run on, Unmet the ones that found the task cannot be
+	// met, UnmetReason being its words for the latest.
+	Rungs       int    `json:"rungs,omitempty"`
+	Readings    int    `json:"readings,omitempty"`
+	NotYet      int    `json:"notYet,omitempty"`
+	Unmet       int    `json:"unmet,omitempty"`
+	UnmetReason string `json:"unmetReason,omitempty"`
+	// Failed counts the times it could not be had for what it was asked,
+	// and the run's model did the work.
+	Failed int `json:"failed,omitempty"`
+}
+
+// Add counts one request of the overseer's, asked for what: "summary" or
+// "own", the harness's words for it.
+func (o *OverseerUsage) Add(what string, in, out int64, cost float64) {
+	o.Requests++
+	o.InputTokens += in
+	o.OutputTokens += out
+	o.CostUSD = max(o.CostUSD, cost)
+	switch what {
+	case "summary":
+		o.Summaries++
+	case "own":
+		o.Views++
+	case "check":
+		o.Checks++
+	case "rung":
+		o.Rungs++
+	case "ending":
+		o.Readings++
+	}
+}
+
+// Plus is the two shares together.
+func (o OverseerUsage) Plus(p OverseerUsage) OverseerUsage {
+	return OverseerUsage{Requests: o.Requests + p.Requests, InputTokens: o.InputTokens + p.InputTokens, OutputTokens: o.OutputTokens + p.OutputTokens,
+		CostUSD: o.CostUSD + p.CostUSD, Summaries: o.Summaries + p.Summaries, Views: o.Views + p.Views, Checks: o.Checks + p.Checks, Guidance: o.Guidance + p.Guidance,
+		Rungs: o.Rungs + p.Rungs, Readings: o.Readings + p.Readings, NotYet: o.NotYet + p.NotYet, Unmet: o.Unmet + p.Unmet,
+		UnmetReason: cmpOr(p.UnmetReason, o.UnmetReason), Failed: o.Failed + p.Failed}
 }
 
 // MaxToolNames is the most different tools CallsByTool counts by name. The
@@ -948,4 +1020,12 @@ func (e *Envelope) Write(outDir string) error {
 		return fmt.Errorf("write result.json: %w", err)
 	}
 	return nil
+}
+
+// cmpOr is a, or b when a is empty.
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

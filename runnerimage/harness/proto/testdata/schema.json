@@ -3,6 +3,7 @@
     "callId": "string, optional",
     "conversation": "string, optional",
     "noCalls": "bool, optional",
+    "reading": "bool, optional",
     "runtime": "bool, optional",
     "text": "string, optional",
     "type": "string"
@@ -92,6 +93,56 @@
       "strictTools": "bool, optional",
       "systemNotes": "bool, optional"
     },
+    "overseer": {
+      "checkEvery": "int, optional",
+      "compactAt": "int, optional",
+      "guidanceTokens": "int, optional",
+      "model": {
+        "api": "string",
+        "baseUrl": "string, optional",
+        "cacheControl": "bool, optional",
+        "contextWindow": "int, optional",
+        "effort": "string, optional",
+        "effortAsked": "string, optional",
+        "extraBody": "json, optional",
+        "fallback": "bool, optional",
+        "keyEnv": "string, optional",
+        "maxOutputTokens": "int, optional",
+        "name": "string",
+        "otherPrices": {
+          "*": {
+            "cacheRead": "float64",
+            "cacheWrite": "float64",
+            "input": "float64",
+            "output": "float64"
+          }
+        },
+        "prices": {
+          "cacheRead": "float64",
+          "cacheWrite": "float64",
+          "input": "float64",
+          "output": "float64"
+        },
+        "reasoningField": "string, optional",
+        "replayReasoning": "bool, optional",
+        "sampling": {
+          "minP": "float64, optional",
+          "presencePenalty": "float64, optional",
+          "repetitionPenalty": "float64, optional",
+          "temperature": "float64, optional",
+          "topK": "int64, optional",
+          "topP": "float64, optional"
+        },
+        "showReasoning": "bool, optional",
+        "strictTools": "bool, optional",
+        "systemNotes": "bool, optional"
+      },
+      "noEnding": "bool, optional",
+      "noRungs": "bool, optional",
+      "noSummary": "bool, optional",
+      "threshold": "float64, optional",
+      "workingTokens": "int, optional"
+    },
     "results": {
       "maxBytes": "int"
     },
@@ -156,6 +207,8 @@
       "model": "string, optional",
       "output": "int64",
       "request": "string, optional",
+      "role": "string, optional",
+      "roleCostUsd": "float64, optional",
       "started": "string, optional"
     },
     "v": "int",

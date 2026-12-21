@@ -94,19 +94,19 @@ func (g *stopGate) close() {
 // the model's answer: the message to go on with, or "" to let it end, and
 // whether the model is to answer it in words only. c is the running start's
 // collector, read and reset on the goroutine that records its events.
-func (rd *runDirs) endingAnswer(ctx context.Context, p Params, c *eventCollector) (message string, words bool) {
+func (rd *runDirs) endingAnswer(ctx context.Context, p Params, c *eventCollector) (message string, words, reading bool) {
 	// A run told its time is running out is asked nothing more: it has
 	// been told to finish.
 	if rd.wind.noticed() || !rd.canRestartAfter(ctx, finishCheckMargin) ||
 		(rd.callsLedger != "" && blockedOf(rd.callsLedger) != nil) {
-		return "", false
+		return "", false, false
 	}
 	c.flushLiveText()
 	reason, what := c.emptyEnd(), ""
 	switch {
 	case reason != "":
 		if !rd.mayAsk(p, reason) {
-			return "", false
+			return "", false, false
 		}
 		message, what = emptyAnswerMessage, "ended its turn with "+restartWhat(reason)
 	default:
@@ -123,7 +123,10 @@ func (rd *runDirs) endingAnswer(ctx context.Context, p Params, c *eventCollector
 			break
 		}
 		if message = rd.schemaRepair(p, c.lastText); message == "" {
-			return "", false
+			// The answer stands unless an overseer, which the harness may
+			// have, reads the run against the task and finds it not yet
+			// met, and this run's asks allow one more.
+			return "", false, p.Plan.Harness.Agent.Overseer && countsApart(p) && rd.mayAsk(p, receipt.RestartOverseerReview)
 		}
 		reason, words, what = receipt.RestartSchemaRepair, true, "answered with output that does not match the output schema"
 	}
@@ -132,7 +135,7 @@ func (rd *runDirs) endingAnswer(ctx context.Context, p Params, c *eventCollector
 	noteAsked(p.Stderr, what, n, of)
 	// The turn goes on: what the model wrote so far is not its answer.
 	c.discardText()
-	return message, words
+	return message, words, false
 }
 
 // schemaRepair is the message an answer is sent back with when the run
@@ -158,4 +161,16 @@ func noteAsked(w io.Writer, what string, n, of int) {
 	if w != nil {
 		_, _ = fmt.Fprintf(w, "note: the agent %s; it was told to go on (%d of %d)\n", what, n, of)
 	}
+}
+
+// overseerReading records an overseer's reading of the run against the task
+// at the end of a turn. A "not yet" is one of the run's asks, as any other
+// reason for going on is.
+func (rd *runDirs) overseerReading(p Params, ev adapter.Event) {
+	if ev.Verdict != "not_yet" {
+		return
+	}
+	rd.restarts = append(rd.restarts, receipt.Restart{Reason: receipt.RestartOverseerReview, Message: rd.redact.String(ev.Text)})
+	n, of := rd.askNumber(p, receipt.RestartOverseerReview)
+	noteAsked(p.Stderr, "was found by the overseer not to have met the task yet", n, of)
 }

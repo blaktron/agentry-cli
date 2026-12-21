@@ -69,7 +69,26 @@ const (
 	// is a digest of the model, the system prompt and the tools. A process
 	// that opens the conversation with another writes a new one.
 	KindFrame = "frame"
+	// KindOverseer is a reply of the overseer, the second model that reads
+	// the whole record: Text is what it said and Reason what it was asked
+	// for. The run's model is never sent it as a reply of its own.
+	KindOverseer = "overseer"
+	// KindOverseerCompaction replaces, in the overseer's view only, every
+	// entry before it with its text, but for the entries from KeepFrom on.
+	// The run's model's view is not changed by it.
+	KindOverseerCompaction = "overseer_compaction"
+	// KindLedger is the overseer's progress ledger of the run: Text is the
+	// ledger as it wrote it and Stall the run's stall count after it. The
+	// newest one before a summary of the run's own follows that summary.
+	KindLedger = "ledger"
 )
+
+// LedgerHead opens the overseer's ledger where the run's model reads it.
+const LedgerHead = "Note from the agent runtime, not the user: the overseer's progress ledger of the run, from its view of the whole conversation:\n"
+
+// ByOverseer is the By of an entry the overseer's request made or the
+// overseer wrote.
+const ByOverseer = "overseer"
 
 // Who wrote a user entry that is not the runner's prompt.
 const (
@@ -93,6 +112,8 @@ const (
 	// NoteNotice is a message the runner sent in its own name while a turn
 	// was under way. NoteSteer is the person's.
 	NoteNotice = "notice"
+	// NoteOverseer is the overseer's guidance, in the runtime's voice.
+	NoteOverseer = "overseer"
 )
 
 // Runtime reports whether a user entry with note is the agent runtime's
@@ -100,7 +121,7 @@ const (
 // entry's text opens with the runtime's mark.
 func Runtime(note string) bool {
 	switch note {
-	case NoteNudge, NoteCut, NoteContinue, NoteStopped, NoteEmpty, NoteFinal, NoteNotice:
+	case NoteNudge, NoteCut, NoteContinue, NoteStopped, NoteEmpty, NoteFinal, NoteNotice, NoteOverseer:
 		return true
 	}
 	return false
@@ -169,6 +190,12 @@ type Entry struct {
 	Window int `json:"window,omitempty"`
 	// Frame is set on a frame entry.
 	Frame string `json:"frame,omitempty"`
+	// Stall, on a ledger entry, is the stall count after it.
+	Stall int `json:"stall,omitempty"`
+	// By, on a usage entry, says the request was the overseer's, and on a
+	// compaction entry that the overseer wrote its summary. Absent, the
+	// run's model did.
+	By string `json:"by,omitempty"`
 }
 
 // Cleared is one result a clear entry replaces: the call, and the text the
@@ -512,7 +539,17 @@ func Project(entries []Entry) []llm.Message {
 		msgs = append(msgs, llm.Message{Role: llm.User, Parts: parts})
 	}
 	if summary >= 0 {
-		user(llm.Part{Kind: llm.Text, Text: entries[summary].Text})
+		text := entries[summary].Text
+		// The overseer's newest ledger of the run, written before the
+		// summary, follows it, so the goal survives the summary in words the
+		// run's model did not write.
+		for i := summary - 1; i >= 0; i-- {
+			if entries[i].Kind == KindLedger {
+				text += "\n\n" + LedgerHead + entries[i].Text
+				break
+			}
+		}
+		user(llm.Part{Kind: llm.Text, Text: text})
 	}
 	// open is the calls of the reply at index asked that are not answered
 	// yet.

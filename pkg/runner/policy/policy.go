@@ -228,6 +228,11 @@ type Policy struct {
 	// docker-agent or agentry-harness. Unset is docker-agent. A model paid
 	// by a model sign-in runs on its vendor's harness whatever this says.
 	ContainerHarness string `yaml:"containerHarness,omitempty"`
+	// OverseerBlock is the overseer of the Agentry harness (key overseer):
+	// a saved model that reads the whole run and advises the run's model.
+	// Unset is off; a client released before the key existed refuses a
+	// policy that holds it.
+	OverseerBlock *OverseerPolicy `yaml:"overseer,omitempty"`
 	// Exec is the operator's exec catalog: which binaries this machine
 	// provides to a QuickAgent that declares `exec: {commands}`, and from
 	// where.
@@ -1472,6 +1477,9 @@ func (p *Policy) Validate() error {
 	if err := CheckContainerHarness(p.ContainerHarness); err != nil {
 		return err
 	}
+	if err := p.checkOverseer(); err != nil {
+		return err
+	}
 	if p.Budgets.TimeoutSeconds <= 0 {
 		return errors.New("budgets.timeoutSeconds must be positive")
 	}
@@ -1856,6 +1864,18 @@ sessions:
 # built into the runner). A model paid by a model sign-in runs on its
 # vendor's harness whatever this says. agentry harness use <name> sets it.
 # containerHarness: docker-agent
+
+# The overseer of the Agentry harness: a second model, one of your saved
+# models, that reads the whole run and writes its summaries, words the
+# messages for a run going round in circles, reads a turn's end against the
+# task and checks the run every few calls. Off when this block is absent.
+# agentry harness overseer <saved-model>|off sets it.
+# overseer:
+#   model: <a saved model's name or id>
+#   summary: true      # the overseer writes the run's summaries
+#   rungs: true        # it words the loop messages
+#   ending: true       # it reads the run against the task when a turn would end
+#   checkEvery: 8      # the run's calls between its checks; 0 for none
 
 # Adapters that drive YOUR installation of a harness (--adapter claude,
 # and codex/goose as they land) rather than an image the runner pins.

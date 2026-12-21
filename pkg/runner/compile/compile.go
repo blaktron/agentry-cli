@@ -80,6 +80,10 @@ type Inputs struct {
 	// Endpoint is what the endpoint check found the model's server does,
 	// for a harness that follows it; nil for none.
 	Endpoint *spec.EndpointSpec
+	// Overseer is the second model of the Agentry harness, a saved model the
+	// run's harness reaches beside Policy.Model; nil for none. The run's
+	// proxy admits its endpoint as it admits the model's, and no other.
+	Overseer *policy.Model
 	// AdapterName selects the harness adapter ("" = default).
 	AdapterName string
 	// RunnerImage is the local runner image tag.
@@ -608,16 +612,21 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		BrowserTools:   browserTools(caps),
 		Persistent:     mode == manifest.ModePersistent,
 		Endpoint:       in.Endpoint,
+		Overseer:       in.Overseer,
+		OverseerPolicy: in.Policy.OverseerBlock,
 	}
 	res, err := ad.Compile(harnessIn)
 	// A harness in a container is given a model endpoint on this computer's
 	// loopback under the alias (loopback.go); a harness that runs on this
 	// computer reaches its loopback itself.
-	if aliased := withLoopbackAlias(in.Policy); err == nil && res.Host == nil && aliased != in.Policy {
-		in.Policy = aliased
-		harnessIn.Model, harnessIn.Harness = aliased.Model, aliased.Harness[adapterName]
+	aliased, aliasedOverseer := withLoopbackAlias(in.Policy), withLoopbackAliasModel(in.Overseer)
+	if err == nil && res.Host == nil && (aliased != in.Policy || aliasedOverseer != in.Overseer) {
+		in.Policy, in.Overseer = aliased, aliasedOverseer
+		harnessIn.Model, harnessIn.Harness, harnessIn.Overseer = aliased.Model, aliased.Harness[adapterName], aliasedOverseer
 		res, err = ad.Compile(harnessIn)
 	}
+	// What the run's proxy admits: the model's endpoint, and the overseer's.
+	egress := withOverseerEgress(in.Policy, in.Overseer)
 	if err != nil {
 		var refusal *adapter.Refusal
 		if errors.As(err, &refusal) {
@@ -674,7 +683,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		Tools:        tspec.GrantedTools(),
 		MCPServers:   in.MCPServers,
 		InputView:    inputView,
-		Enforcement:  enforcement(caps, m.Capabilities.Secrets, m.Capabilities.OptionalSecrets, extraServers, in.Policy, in.MCPServers),
+		Enforcement:  enforcement(caps, m.Capabilities.Secrets, m.Capabilities.OptionalSecrets, extraServers, egress, in.MCPServers),
 		ExecImage:    execImage,
 		HostLink:     hostLink,
 		Browser:      browserSpec,
@@ -684,6 +693,7 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 			Adapter:       adapterName,
 			Model:         res.Model,
 			SavedModel:    SavedModelOf(in.Policy),
+			Overseer:      OverseerOf(in.Policy),
 			Agent:         res.Agent,
 			Host:          res.Host,
 			ResultKind:    res.ResultKind,
@@ -697,8 +707,8 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		},
 		Proxy: spec.ProxySpec{
 			Image:     in.RunnerImage,
-			Allow:     append([]string(nil), in.Policy.Model.ProxyAllow...),
-			PlainHTTP: plainHTTPTargets(in.Policy),
+			Allow:     append([]string(nil), egress.Model.ProxyAllow...),
+			PlainHTTP: plainHTTPTargets(egress),
 		},
 		Secrets:         sortedCopy(m.Capabilities.Secrets),
 		OptionalSecrets: sortedCopy(m.Capabilities.OptionalSecrets),
@@ -2896,6 +2906,15 @@ func SavedModelOf(pol *policy.Policy) *spec.SavedModelRef {
 		return nil
 	}
 	return &spec.SavedModelRef{ID: sm.ID, Name: sm.Name}
+}
+
+// OverseerOf is the overseer pol names, as a plan records it, nil for none.
+func OverseerOf(pol *policy.Policy) *spec.OverseerRef {
+	sm, ok := pol.OverseerSaved()
+	if !ok {
+		return nil
+	}
+	return &spec.OverseerRef{ID: sm.ID, Name: sm.Name, Settings: pol.OverseerBlock.Fingerprint()}
 }
 
 // modelKeySource is the variable a run reads the model key from and, when

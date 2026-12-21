@@ -76,6 +76,9 @@ var errCallTimeout = errors.New("the call reached its time limit")
 type Ending struct {
 	Text    string
 	NoCalls bool
+	// Reading says the runner would allow one more ask where the overseer
+	// finds the task not yet met.
+	Reading bool
 }
 
 // ErrStopped is the cause a turn's context is cancelled with to stop the
@@ -158,6 +161,12 @@ type Harness struct {
 	said strings.Builder
 	// overlap are the tools whose calls may be sent beside others.
 	overlap map[string]bool
+	// over is the client the overseer's requests go to, nil without one.
+	over llm.Client
+	// check is the overseer's periodic check under way, and checkCalls the
+	// calls made since the last was started.
+	check      *check
+	checkCalls int
 	// relist says the source's tool list changed and was not read again
 	// yet.
 	relist bool
@@ -495,6 +504,8 @@ func (h *Harness) Finish(ctx context.Context, text string) (string, error) {
 // when note is empty, the runner's last ask when it is NoteFinal.
 func (h *Harness) prompt(ctx context.Context, text, note string) (string, error) {
 	words := note == convo.NoteFinal
+	// A check still under way when the turn ends is settled with it.
+	defer h.settleCheck()
 	h.turn = ctx
 	h.said.Reset()
 	// A turn's first request follows a wait for the person, long enough
@@ -546,6 +557,9 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 			return h.end(proto.EndMaxSteps, ""), nil
 		}
 		if err := h.refreshTools(ctx); err != nil {
+			return h.endFailed(proto.ClassHarness, err)
+		}
+		if err := h.takeCheck(ctx, step); err != nil {
 			return h.endFailed(proto.ClassHarness, err)
 		}
 		if !shortened && h.nearWindow() {
@@ -800,7 +814,7 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 				case errors.Is(err, errNoSummary):
 					// No summary could be had, so the model is told once
 					// more in its place.
-					if err := h.nudge(found, false); err != nil {
+					if err := h.nudge(ctx, found, false); err != nil {
 						return h.endFailed(proto.ClassHarness, err)
 					}
 				case err != nil:
@@ -812,11 +826,14 @@ func (h *Harness) prompt(ctx context.Context, text, note string) (string, error)
 				told++
 				last := found.repeats() && h.cfg.Loop.EscalateAfter > 0 && told >= h.cfg.Loop.EscalateAfter && spent
 				warned = warned || last
-				if err := h.nudge(found, last); err != nil {
+				if err := h.nudge(ctx, found, last); err != nil {
 					return h.endFailed(proto.ClassHarness, err)
 				}
 			}
 		}
+		// The overseer's periodic check, when it is due, runs beside the
+		// request that follows.
+		h.startCheck(ctx, step, len(calls))
 		// So does what the runner sent while they ran.
 		if _, err := h.steered(); err != nil {
 			return h.endFailed(proto.ClassHarness, err)
@@ -863,6 +880,11 @@ func (h *Harness) summariseAt() float64 {
 		return 0
 	}
 	at := float64(c.MaxTokens)
+	// With an overseer to hold the thread, the model is summarised at a
+	// working size well inside its window.
+	if work := float64(h.workingSize()); work > 0 && (at <= 0 || work < at) {
+		at = work
+	}
 	if w > 0 {
 		share := min(c.Threshold*float64(w), float64(w-int64(h.summaryBudget())-w/20))
 		if at <= 0 || share < at {
@@ -882,7 +904,11 @@ func (h *Harness) ending(ctx context.Context) (Ending, error) {
 	// comes at once finds it.
 	answer := h.Gate()
 	h.emit(proto.Event{Type: proto.TypeTurnEnding})
-	return answer(ctx)
+	a, err := answer(ctx)
+	if err != nil || a.Text != "" || !a.Reading || !h.overseerReads() {
+		return a, err
+	}
+	return h.reading(ctx), nil
 }
 
 // display is a tool's name as the harness repeats it to the model: the name
@@ -1016,14 +1042,15 @@ func clip(s string, limit int) string {
 // nudge tells the model, after the results of a streak of repeated calls, to
 // reach its goal another way. The turn goes on. last says the next streak
 // ends the turn.
-func (h *Harness) nudge(s streak, last bool) error {
+func (h *Harness) nudge(ctx context.Context, s streak, last bool) error {
 	earlier := 0
 	for _, e := range h.log.Entries() {
 		if e.Kind == convo.KindUser && e.Note == convo.NoteNudge {
 			earlier++
 		}
 	}
-	if err := h.say(convo.NoteNudge, nudgeText(s, earlier, last)); err != nil {
+	said := h.overseerRung(ctx, s, nudgeText(s, earlier, last), last)
+	if err := h.say(convo.NoteNudge, said); err != nil {
 		return err
 	}
 	switch {
@@ -1076,7 +1103,7 @@ func (h *Harness) summariseLoop(ctx context.Context, s streak) error {
 	if err != nil {
 		return err
 	}
-	return h.say(convo.NoteNudge, loopSummaryNote(s))
+	return h.say(convo.NoteNudge, h.overseerRung(ctx, s, loopSummaryNote(s), false))
 }
 
 // endLoop ends a turn in which the model went on repeating calls after it
@@ -1184,20 +1211,20 @@ func (h *Harness) declined(reply *answered) error {
 // configuration gives them. It is counted from the record, so it is the
 // same after the harness is started again.
 func (h *Harness) cost() float64 {
-	if h.cfg.Model.Prices == nil {
-		return 0
-	}
 	var total float64
 	for _, e := range h.log.Entries() {
 		if e.Kind != convo.KindUsage || e.Usage == nil {
 			continue
 		}
-		p := *h.cfg.Model.Prices
-		if other, ok := h.cfg.Model.OtherPrices[e.Model]; ok {
-			p = other
+		// A request of the overseer's is costed at its model's prices, and
+		// counts toward the one cost of the run.
+		if e.By == convo.ByOverseer {
+			if h.cfg.Overseer != nil {
+				total += requestCost(h.cfg.Overseer.Model, e)
+			}
+			continue
 		}
-		u := e.Usage
-		total += float64(u.Input)*p.Input + float64(u.CacheRead)*p.CacheRead + float64(u.CacheWrite)*p.CacheWrite + float64(u.Output)*p.Output
+		total += requestCost(h.cfg.Model, e)
 	}
 	return total / 1e6
 }

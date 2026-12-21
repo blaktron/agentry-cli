@@ -586,6 +586,7 @@ func EnsurePlan(in PlanInputs) (*spec.Plan, string, error) {
 			plan.PolicySHA256 == in.PolicySHA &&
 			plan.Harness.Adapter == in.Adapter &&
 			reflect.DeepEqual(plan.Harness.SavedModel, compile.SavedModelOf(in.Policy)) &&
+			reflect.DeepEqual(plan.Harness.Overseer, compile.OverseerOf(in.Policy)) &&
 			plan.Capabilities.WebTools == in.Web &&
 			plan.Capabilities.RegistrySearch == in.RegistrySearch &&
 			plan.Capabilities.WebSearchedOnly == in.WebSearchedOnly &&
@@ -643,7 +644,14 @@ func EnsurePlan(in PlanInputs) (*spec.Plan, string, error) {
 // compileInputs are the compiler's inputs for in, with the runner image the
 // plan names and the runner home's integrity key.
 func compileInputs(in PlanInputs, runnerImage string, key []byte) compile.Inputs {
+	// The overseer the policy names; a policy that names one that is not a
+	// saved model is refused when it is read, so none here is none set.
+	var overseer *policy.Model
+	if m, _, ok, err := in.Policy.Overseer(); err == nil && ok {
+		overseer = &m
+	}
 	return compile.Inputs{
+		Overseer:            overseer,
 		Manifest:            in.Manifest,
 		Mode:                in.Mode,
 		Digest:              in.Meta.Digest,

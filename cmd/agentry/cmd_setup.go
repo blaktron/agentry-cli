@@ -110,6 +110,9 @@ type setupOutput struct {
 	// the container harness the policy chooses, or the vendor's for a model
 	// paid by a model sign-in.
 	Harness string `json:"harness"`
+	// Overseer is the saved model that is the Agentry harness's overseer,
+	// absent for none: agentry harness overseer sets it.
+	Overseer string `json:"overseer,omitempty"`
 	// Images is "ready" when the gateway, harness and runner images were
 	// pulled or built, "skipped" under --skip-images.
 	Images string `json:"images"`
@@ -188,6 +191,9 @@ func runSetup(cmd *cobra.Command, opts setupOpts) error {
 	resealSignedOut(cmd.ErrOrStderr())
 	result := setupOutput{PolicyPath: policyPath, Provider: pol.Model.Provider, Model: pol.Model.Name,
 		APIKeyEnv: pol.Model.APIKeyEnv, APIKeySource: pol.Model.APIKeySource, APIKeyKind: pol.Model.APIKeyKind, BaseURL: pol.Model.BaseURL, ContextWindow: pol.Model.ContextWindow, Harness: adapter.DefaultFor(pol), Images: "skipped"}
+	if o := overseerOf(pol); o != nil {
+		result.Overseer = o.Model
+	}
 
 	if opts.skipImages {
 		if flags.jsonOut {
@@ -245,6 +251,9 @@ func saySetupHarness(w io.Writer, pol *policy.Policy) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, "harness: %s (agentry harness use <%s> changes it)\n", runsOn, strings.Join(policy.ContainerHarnesses(), "|"))
+	if o := overseerOf(pol); o != nil {
+		_, _ = fmt.Fprintf(w, "overseer: %s (agentry harness overseer <saved-model>|off changes it)\n", o.Model)
+	}
 }
 
 // agentryRegistryFor is the registry this computer is signed in to, for

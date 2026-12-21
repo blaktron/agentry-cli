@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -116,7 +117,10 @@ type runOpts struct {
 	adapterName string
 	// model is --model: the saved model the run is on, by name or id;
 	// empty for the default.
-	model              string
+	model string
+	// overseer is --overseer: the saved model that is the overseer for this
+	// run, or off; empty follows the policy.
+	overseer           string
 	local              string
 	pin                string
 	policyPath         string
@@ -292,6 +296,7 @@ func newRunCmd() *cobra.Command {
 	f.StringVar(&opts.eventsPath, "events", "", "append the harness event stream to FILE as JSON lines while the run is live (the receipt keeps its own copy either way)")
 	f.StringVar(&opts.adapterName, "adapter", "", "harness adapter for this run (default: the container harness agentry harness shows, "+adapter.DefaultName+" unless you chose another, or its vendor's harness when the model is paid by a model sign-in); see --list-adapters")
 	f.StringVar(&opts.model, "model", "", "run on this saved model, by its name or id (default: this computer's default saved model; see agentry models list); its provider's credential pays, and the harness follows that credential unless --adapter names one; with --on, its credential alone travels with the run")
+	f.StringVar(&opts.overseer, "overseer", "", "run with this saved model as the Agentry harness's overseer, by its name or id, or off for none (default: the policy's, see agentry harness overseer)")
 	f.StringVar(&opts.local, "local", "", "run an unpublished QuickAgent DIRECTORY instead of a registry ref")
 	f.StringVar(&opts.pin, "pin", "", "require the resolved archive digest to equal this sha256:… value")
 	f.StringVar(&opts.on, "on", "", "run on this remote runhost (see agentry runhost list) instead of this computer, carrying the run's secrets, files and intake, or an interactive session: the release is verified here, sent, verified again there, and its output sealed to this device and opened into the output folder; a run lost mid-way goes on there (agentry runhost attach); a plan's sign-in is the runhost's own (agentry runhost model --sign-in), and claude and codex run as their images there")
@@ -480,6 +485,21 @@ func runRun(cmd *cobra.Command, ref string, opts runOpts) error {
 	// Held to the organizations' managed settings, this computer's and,
 	// for a remote runhost's run, the sending device's.
 	pol := heldRunPolicy(chosen.Policy, opts)
+	if opts.overseer != "" {
+		with, err := pol.WithOverseer(opts.overseer)
+		if err != nil {
+			return engine.Classify(engine.ExitUsage, fmt.Errorf("--overseer: %w", err))
+		}
+		if with.OverseerBlock != nil {
+			if name := cmp.Or(opts.adapterName, adapter.DefaultFor(with)); name != policy.AgentryHarnessAdapter {
+				return engine.Classify(engine.ExitUsage, fmt.Errorf("--overseer: the overseer is part of the Agentry harness, and this run is on %s: use --adapter %s", name, policy.AgentryHarnessAdapter))
+			}
+			if err := adapter.CheckOverseer(with); err != nil {
+				return engine.Classify(engine.ExitPolicy, fmt.Errorf("--overseer: %w", err))
+			}
+		}
+		pol = with
+	}
 	// A saved model the run names is refused here, by name, when its
 	// credential is not on this computer; the default's is refused by the
 	// engine when it reads it.

@@ -622,6 +622,7 @@ func addUsage(a, b receipt.Usage) receipt.Usage {
 		TotalTokens: a.TotalTokens + b.TotalTokens, CostUSD: a.CostUSD + b.CostUSD, WallMS: a.WallMS + b.WallMS,
 		Turns: a.Turns + b.Turns, UserTurns: a.UserTurns + b.UserTurns, LoopNudges: a.LoopNudges + b.LoopNudges,
 		LengthRecoveries: a.LengthRecoveries.Plus(b.LengthRecoveries),
-		ResultClears:     a.ResultClears + b.ResultClears, Compactions: a.Compactions.Plus(b.Compactions)}
+		ResultClears:     a.ResultClears + b.ResultClears, Compactions: a.Compactions.Plus(b.Compactions),
+		Overseer: a.Overseer.Plus(b.Overseer)}
 	return sum.AddFigures(a).AddFigures(b)
 }
