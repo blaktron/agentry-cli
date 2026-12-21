@@ -407,6 +407,9 @@ type Grants struct {
 	// AI Review.
 	Fetch     *spec.PublicFetch
 	FetchScan *engine.WebRun
+	// BrowserScan is the configuration of AI Review for a browser whose
+	// results it reads, when the web tools did not open one.
+	BrowserScan *engine.WebRun
 	// DevHost is the Coding agent's dev server, readied (its address, its
 	// pinned host key, its sign-in): set exactly when Coder.DevHost is.
 	DevHost *targethost.Host
@@ -729,7 +732,7 @@ func (s Segment) Start(ctx context.Context, d dockerx.Client) (engine.Persistent
 		Connections: s.Grants.Connections, RenewConnection: s.Grants.RenewConnection,
 		SecretOverrides: s.secretOverrides(), WithheldSecrets: slices.Clone(s.Grants.WithheldSecrets),
 		AccountTokens: s.accountTokens(), CalendarURLs: s.calendarURLs(),
-		Voice: s.Grants.Voice, Web: cmp.Or(s.Grants.Web, s.Grants.FetchScan), Review: s.Grants.Review,
+		Voice: s.Grants.Voice, Web: cmp.Or(s.Grants.Web, s.Grants.FetchScan, s.Grants.BrowserScan), Review: s.Grants.Review,
 		Desktop:    desktopLink,
 		Persistent: &seg,
 	})

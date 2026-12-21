@@ -792,6 +792,16 @@ func (f *Filter) webShape(ctx context.Context, c *containerCreateBody) (bool, er
 	if err != nil {
 		return false, err
 	}
+	// The browser hub's network, which checkNetworkList joined the server
+	// to, is the one other the web tools' server has.
+	hubID := ""
+	if f.cfg.BrowserHubNetwork != "" {
+		hub, err := f.ownNetwork(ctx, f.cfg.BrowserHubNetwork, true)
+		if err != nil {
+			return false, err
+		}
+		hubID = hub.id
+	}
 	hc := c.HostConfig
 	joins := hc.NetworkMode == web.id
 	others := hc.NetworkMode != "" && hc.NetworkMode != web.id && hc.NetworkMode != "none" && hc.NetworkMode != "default"
@@ -799,7 +809,7 @@ func (f *Filter) webShape(ctx context.Context, c *containerCreateBody) (bool, er
 		for id, ep := range nc.EndpointsConfig {
 			if id == web.id {
 				joins = true
-			} else {
+			} else if id != hubID || hubID == "" {
 				others = true
 			}
 			if ep != nil && len(ep.Links) > 0 {
@@ -1163,7 +1173,16 @@ func (f *Filter) checkNetworkList(ctx context.Context, c *containerCreateBody, s
 		}
 		return name
 	}
+	hubNamed := func(name string) error {
+		if f.cfg.BrowserHubNetwork != "" && name == f.cfg.BrowserHubNetwork {
+			return deny("network %s is the browser server's hub: the filter joins the web tools' server to it, nothing names it", name)
+		}
+		return nil
+	}
 	mode := netName(c.HostConfig.NetworkMode)
+	if err := hubNamed(mode); err != nil {
+		return err
+	}
 	switch {
 	case mode == "" || mode == "none" || mode == "default":
 	case mode == "host":
@@ -1188,10 +1207,16 @@ func (f *Filter) checkNetworkList(ctx context.Context, c *containerCreateBody, s
 		c.HostConfig.NetworkMode = n.id
 	}
 	if c.NetworkingConfig == nil {
-		return nil
+		if !web || f.cfg.BrowserHubNetwork == "" {
+			return nil
+		}
+		c.NetworkingConfig = &networkingConfig{}
 	}
 	byID := map[string]*endpointSettings{}
 	for key, ep := range c.NetworkingConfig.EndpointsConfig {
+		if err := hubNamed(netName(key)); err != nil {
+			return err
+		}
 		if name := netName(key); name == "default" || name == "bridge" {
 			// The daemon reads an endpoint named "default" as its bridge,
 			// and "bridge" is the bridge by its own name.
@@ -1226,8 +1251,34 @@ func (f *Filter) checkNetworkList(ctx context.Context, c *containerCreateBody, s
 		}
 		byID[n.id] = ep
 	}
+	if web && f.cfg.BrowserHubNetwork != "" {
+		// The web tools' server reads the browser server's results, so it
+		// joins the browser hub's network beside the web network; the
+		// primary network stays the web network's.
+		hub, err := f.ownNetwork(ctx, f.cfg.BrowserHubNetwork, true)
+		if err != nil {
+			return err
+		}
+		if wn, ok := f.primaryID(c); ok {
+			if _, has := byID[wn]; !has {
+				byID[wn] = &endpointSettings{}
+			}
+		}
+		byID[hub.id] = &endpointSettings{}
+	}
 	c.NetworkingConfig.EndpointsConfig = byID
 	return nil
+}
+
+// primaryID is the id of the network a create's NetworkMode names, once
+// the filter has resolved it.
+func (f *Filter) primaryID(c *containerCreateBody) (string, bool) {
+	m := c.HostConfig.NetworkMode
+	switch m {
+	case "", "none", "default", "host", "bridge":
+		return "", false
+	}
+	return m, !strings.HasPrefix(m, "container:")
 }
 
 // checkStorage requires every bind and mount to stay in the run: host
@@ -1767,6 +1818,9 @@ func (f *Filter) connect(r *http.Request, network string, joining bool) error {
 		// the browser server joins no network.
 		if f.cfg.BrowserNetwork != "" && network == f.cfg.BrowserNetwork {
 			return deny("the browser's network takes no container after it is made")
+		}
+		if f.cfg.BrowserHubNetwork != "" && network == f.cfg.BrowserHubNetwork {
+			return deny("the browser server's hub takes no container after it is made")
 		}
 		if browser, err := f.isBrowser(r.Context(), c.imageID); err != nil || browser {
 			return deny("the browser server joins no network after it is made")

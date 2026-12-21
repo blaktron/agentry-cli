@@ -272,6 +272,7 @@ func filterConfig(rd *runDirs, runID string, gwEnv map[string]string, lim policy
 		BrowserUser:        rd.personUser(),
 		BrowserTmpfs:       browserTmpfsOf(plan),
 		BrowserNetwork:     browserNetworkOf(plan, runID),
+		BrowserHubNetwork:  browserHubNetworkOf(plan, runID),
 		BrowserNetworkFor:  browserNetworkForOf(plan, runID),
 		BrowseProxy:        rd.browseProxyName(),
 		Limits: sockfilter.Limits{
@@ -343,21 +344,30 @@ func toolsShared(plan *spec.Plan, rd *runDirs) map[string]string {
 // browserImageOf and browserTmpfsOf are the docker filter's browser class
 // for a plan with a browser server, and nothing without.
 func browserImageOf(plan *spec.Plan) string {
-	if plan.Browser == nil {
+	if plan.GatewayBrowser() == nil {
 		return ""
 	}
-	return plan.Browser.Image
+	return plan.GatewayBrowser().Image
 }
 
 func browserNetworkOf(plan *spec.Plan, runID string) string {
-	if plan.Browser == nil {
+	if plan.GatewayBrowser() == nil {
+		return ""
+	}
+	return browserNetwork(runID)
+}
+
+// browserHubNetworkOf is the internal network of a browser server the
+// engine runs itself (sockfilter.Config.BrowserHubNetwork).
+func browserHubNetworkOf(plan *spec.Plan, runID string) string {
+	if !plan.Browser.Hubbed() {
 		return ""
 	}
 	return browserNetwork(runID)
 }
 
 func browserNetworkForOf(plan *spec.Plan, runID string) string {
-	if plan.Browser == nil {
+	if plan.GatewayBrowser() == nil {
 		return ""
 	}
 	internal, _ := relayNetworks(runID)
@@ -365,7 +375,7 @@ func browserNetworkForOf(plan *spec.Plan, runID string) string {
 }
 
 func browserTmpfsOf(plan *spec.Plan) map[string]string {
-	if plan.Browser == nil {
+	if plan.GatewayBrowser() == nil {
 		return nil
 	}
 	return browserTmpfs()

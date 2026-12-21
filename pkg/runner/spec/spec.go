@@ -939,7 +939,19 @@ type BrowserCap struct {
 	// switched on for that agent (with Hosts, the sites the person limited
 	// it to, or Public for any public site).
 	Persistent bool `json:"persistent,omitempty"`
+	// Reviewed says the persistent browser's results are read by AI Review
+	// before the agent sees them: the browser server runs in a container of
+	// the engine's, on a network of its own that only the tools server
+	// shares, and the tools server gives the browser tools, each answer
+	// read by the scanner it holds the key of. The browser container holds
+	// no key. Without it (the person's Without AI Review) the gateway runs
+	// the server and its results reach the agent unread.
+	Reviewed bool `json:"reviewed,omitempty"`
 }
+
+// Hub says the browser is the reviewed persistent browser, which the tools
+// server proxies.
+func (b *BrowserCap) Hub() bool { return b != nil && b.Persistent && b.Reviewed }
 
 // PublicFetch is a persistent agent's fetch: public addresses only, any
 // host or the exact hosts (or "*." suffixes) the person limited it to.
@@ -953,9 +965,24 @@ type PublicFetch struct {
 // Reviewed says the fetch's responses are read by AI Review.
 func (f *PublicFetch) Reviewed() bool { return f != nil && !f.Unreviewed }
 
+// Hubbed says the engine runs the browser server (Hub).
+func (b *BrowserSpec) Hubbed() bool { return b != nil && b.Hub }
+
+// GatewayBrowser is the browser server the gateway launches, nil where the
+// plan has none or the engine runs it itself (BrowserSpec.Hub).
+func (p *Plan) GatewayBrowser() *BrowserSpec {
+	if p == nil || p.Browser == nil || p.Browser.Hub {
+		return nil
+	}
+	return p.Browser
+}
+
 // BrowserSpec is the browser server's image, a digest-pinned reference.
 type BrowserSpec struct {
 	Image string `json:"image"`
+	// Hub says the engine runs the server and the tools server proxies it
+	// (BrowserCap.Hub); the gateway's catalog has no browser entry.
+	Hub bool `json:"hub,omitempty"`
 }
 
 // RenderSpec is a run's page renderer (CapSummary.WebRender): the browser
@@ -1050,7 +1077,7 @@ func (c CapSummary) Fetches() bool {
 // hold it to: for the web tools, whose tools hold their own address rule,
 // or for unrestricted egress, which the operator's policy permitted.
 func (c CapSummary) ToolsReachPastHost() bool {
-	return c.WebTools || c.EgressMode == "all" || c.PublicFetch != nil
+	return c.WebTools || c.EgressMode == "all" || c.PublicFetch != nil || c.Browser.Hub()
 }
 
 // GatewaySpec is the gateway container launch description. Flags are

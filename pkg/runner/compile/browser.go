@@ -11,6 +11,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/browser"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
+	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 )
 
 // The browser. A release that declares capabilities.browser gets one more
@@ -73,6 +74,16 @@ func persistentBrowserGrant(in Inputs, mode manifest.Mode) error {
 		return &PolicyRefusal{Reason: "a persistent agent's browser reaches any public site or the hosts the person named, one of the two"}
 	}
 	return nil
+}
+
+// browserHub is the tools server's browser hub for the reviewed persistent
+// browser: the browser server's output folder, read-only, where a snapshot a
+// result names is read from. The server's address is the engine's to stamp.
+func browserHub(caps spec.CapSummary) *toolsrv.BrowserHub {
+	if !caps.Browser.Hub() {
+		return nil
+	}
+	return &toolsrv.BrowserHub{Dir: spec.BrowserOutMount}
 }
 
 // browserFolder is a run folder of the browser server's, in plan
@@ -147,6 +158,9 @@ func browserScope(b *spec.BrowserCap) string {
 // browserEnforcement is the plan's browser line: what the run does with a
 // declared browser, before the run knows the site.
 func browserEnforcement(b *spec.BrowserCap, pol *policy.Policy) string {
+	if b.Hub() {
+		return reviewedBrowserEnforcement(b, pol)
+	}
 	line := fmt.Sprintf("a headless Chromium in the browser server (%s, %s, its own container, every capability dropped, a read-only root, Chromium's own sandbox on), "+
 		"whose only route out is the run's browse proxy through one relay: the proxy resolves every name itself, dials only the address it checked, and admits %s; "+
 		"private, loopback, link-local, CGNAT and metadata addresses are refused but, in a local run, the exact private host the person typed; every refusal is in receipts/browser-proxy.log; "+
@@ -157,4 +171,16 @@ func browserEnforcement(b *spec.BrowserCap, pol *policy.Policy) string {
 			strings.Join(b.Secrets, ", "), browser.ToolEvaluate)
 	}
 	return line
+}
+
+// reviewedBrowserEnforcement is the plan's browser line for the reviewed
+// persistent browser: where the server runs, what it holds and what reads
+// its results.
+func reviewedBrowserEnforcement(b *spec.BrowserCap, pol *policy.Policy) string {
+	return fmt.Sprintf("a headless Chromium in the browser server (%s, %s), run by the runner in its own container (every capability dropped, a read-only root, Chromium's own sandbox on) that holds no key, no share and no data volume, "+
+		"on an internal network of the run's own that only the browse proxy and the tools server share with it: its only route out is the run's browse proxy, which resolves every name itself, dials only the address it checked, and admits %s; "+
+		"private, loopback, link-local, CGNAT and metadata addresses are refused; every refusal is in receipts/browser-proxy.log; the server writes only its own output folder, which the tools server reads for the snapshots it names. "+
+		"The browser tools are the tools server's, which holds the key: each call is forwarded to the browser server and everything it answers with is read by AI Review (the person's own key, or credits where an organization pays) before the agent sees it, "+
+		"one flagged or not scanned is withheld, and a screenshot or a saved file, which AI Review cannot read, is not given (%s and %s are not granted)",
+		browser.ServerName, pol.Images.BrowserImage(), browserScope(b), "browser_take_screenshot", "browser_pdf_save")
 }

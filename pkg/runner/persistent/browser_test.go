@@ -7,9 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blaktron/agentry-cli/pkg/drafter"
+	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/pkg/runner/localrun"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
+	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 )
 
 const browserKey = "capabilities:\n  persistent:\n    browser: true\n"
@@ -48,15 +51,10 @@ func TestTheBrowserIsARosterSwitchOffUntilAgreed(t *testing.T) {
 		t.Error("the Coding agent has the bypass entry")
 	}
 
-	// Switching it on asks, and only with the bypass on.
+	// Switching it on asks, with AI Review on or off: the pages are read
+	// by AI Review unless the person switched it off for the agent.
 	c := Config{Enabled: true}
-	on := Change{Switch: &Switch{ID: EntryBrowser, On: true}, Consent: true}
-	if _, err := ApplyChange(home, a, &c, on); err == nil || !strings.Contains(err.Error(), "agentry agent grant assistant unreviewed on") {
-		t.Fatalf("the browser switched on with AI Review on: %v", err)
-	}
-	if _, err := ApplyChange(home, a, &c, Change{Switch: &Switch{ID: EntryUnreviewed, On: true}, Consent: true}); err != nil {
-		t.Fatal(err)
-	}
+	on := Change{Switch: &Switch{ID: EntryBrowser, On: true}}
 	on.Consent = false
 	var ce *ConsentError
 	if _, err := ApplyChange(home, a, &c, on); !errors.As(err, &ce) || !slices.ContainsFunc(ce.Entries, func(e RosterEntry) bool { return e.ID == EntryBrowser }) {
@@ -66,51 +64,91 @@ func TestTheBrowserIsARosterSwitchOffUntilAgreed(t *testing.T) {
 	if _, err := ApplyChange(home, a, &c, on); err != nil {
 		t.Fatal(err)
 	}
+	if c.Switches[EntryUnreviewed] {
+		t.Error("switching the browser on switched AI Review off")
+	}
 }
 
 // TestTheBrowserIsGivenPublicOrTheListedHosts: the segment's grant is any
-// public site with no list and the person's hosts with one, and with AI
-// Review on it is refused, naming the bypass, never given.
+// public site with no list and the person's hosts with one; with AI Review
+// on it is read by AI Review, with the scanner's configuration, and with the
+// bypass it is unreviewed and needs no key.
 func TestTheBrowserIsGivenPublicOrTheListedHosts(t *testing.T) {
 	home := shortHome(t)
 	t.Setenv("HOME", t.TempDir())
 	a := assistantAgent(t)
 	c := Config{Enabled: true}
-	for _, ch := range []Change{
-		{Switch: &Switch{ID: EntryUnreviewed, On: true}, Consent: true},
-		{Switch: &Switch{ID: EntryBrowser, On: true}, Consent: true},
-	} {
-		if _, err := ApplyChange(home, a, &c, ch); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := ApplyChange(home, a, &c, Change{Switch: &Switch{ID: EntryBrowser, On: true}, Consent: true}); err != nil {
+		t.Fatal(err)
 	}
-	apply := func() (localrun.Grants, error) {
-		g, _, done, err := ApplyWith(context.Background(), home, a, c, BuildRoster(a, c, nil), Openers{}, nil, fakeSecrets{})
+	scan := &engine.WebRun{Scan: toolsrv.WebScanJev, JevKey: "jev-test"}
+	keyed := Openers{Web: func(context.Context) (*engine.WebRun, error) { return scan, nil }}
+	apply := func(o Openers) (localrun.Grants, error) {
+		g, _, done, err := ApplyWith(context.Background(), home, a, c, BuildRoster(a, c, nil), o, nil, fakeSecrets{})
 		done()
 		return g, err
 	}
-	g, err := apply()
-	if err != nil || g.Browser == nil || !g.Browser.Public || !g.Browser.Persistent || len(g.Browser.Hosts) != 0 || len(g.Browser.Secrets) != 0 {
-		t.Fatalf("no list: %+v, %v", g.Browser, err)
+	g, err := apply(keyed)
+	if err != nil || g.Browser == nil || !g.Browser.Public || !g.Browser.Persistent || !g.Browser.Reviewed || len(g.Browser.Hosts) != 0 || len(g.Browser.Secrets) != 0 || g.BrowserScan != scan {
+		t.Fatalf("no list: %+v scan %v, %v", g.Browser, g.BrowserScan, err)
 	}
 	if _, err := ApplyChange(home, a, &c, Change{AddBrowserSites: []string{"Docs.Example.com", "*.example.org"}, Consent: true}); err != nil {
 		t.Fatal(err)
 	}
-	if g, err = apply(); err != nil || g.Browser == nil || g.Browser.Public || !slices.Equal(g.Browser.Hosts, []string{"*.example.org", "docs.example.com"}) {
+	if g, err = apply(keyed); err != nil || g.Browser == nil || g.Browser.Public || !g.Browser.Reviewed || !slices.Equal(g.Browser.Hosts, []string{"*.example.org", "docs.example.com"}) {
 		t.Fatalf("a list: %+v, %v", g.Browser, err)
 	}
-	// The bypass off with the browser on, by hand, stops the start.
-	off := c
-	off.Switches = map[string]bool{EntryBrowser: true, EntryUnreviewed: false}
-	if _, _, _, err := ApplyWith(context.Background(), home, a, off, BuildRoster(a, off, nil), Openers{}, nil, fakeSecrets{}); err == nil || !strings.Contains(err.Error(), "unreviewed on") {
-		t.Fatalf("the browser with AI Review on: %v", err)
+	// No key: the start stops, naming the key and both switches.
+	_, err = apply(Openers{Web: func(context.Context) (*engine.WebRun, error) { return nil, drafter.ErrNoJevKey }})
+	if err == nil || !strings.Contains(err.Error(), "TypeSafe key") || !strings.Contains(err.Error(), "unreviewed on") || !strings.Contains(err.Error(), "browser off") {
+		t.Fatalf("the browser with no key: %v", err)
+	}
+	// A client that cannot read the keys at all stops it too.
+	if _, err := apply(Openers{}); err == nil {
+		t.Fatal("the browser started with AI Review on and no way to read the keys")
+	}
+	// The bypass: unreviewed, no scanner, no key needed.
+	if _, err := ApplyChange(home, a, &c, Change{Switch: &Switch{ID: EntryUnreviewed, On: true}, Consent: true}); err != nil {
+		t.Fatal(err)
+	}
+	if g, err = apply(Openers{}); err != nil || g.Browser == nil || g.Browser.Reviewed || g.BrowserScan != nil {
+		t.Fatalf("bypass: %+v scan %v, %v", g.Browser, g.BrowserScan, err)
 	}
 	// Switched off, it is not given.
 	if _, err := ApplyChange(home, a, &c, Change{Switch: &Switch{ID: EntryBrowser, On: false}}); err != nil {
 		t.Fatal(err)
 	}
-	if g, err = apply(); err != nil || g.Browser != nil {
+	if g, err = apply(Openers{}); err != nil || g.Browser != nil {
 		t.Fatalf("switched off: %+v, %v", g.Browser, err)
+	}
+}
+
+// TestTheBrowserSharesTheWebToolsScanner: with the web tools on, the one
+// review configuration serves both, and fetch with the browser opens none
+// of its own.
+func TestTheBrowserSharesTheWebToolsScanner(t *testing.T) {
+	home := shortHome(t)
+	t.Setenv("HOME", t.TempDir())
+	a := assistantAgent(t)
+	c := Config{Enabled: true}
+	for _, id := range []string{EntryWeb, EntryBrowser, EntryFetch} {
+		if _, err := ApplyChange(home, a, &c, Change{Switch: &Switch{ID: id, On: true}, Consent: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opened := 0
+	scan := &engine.WebRun{Scan: toolsrv.WebScanJev, JevKey: "jev-test"}
+	o := Openers{Web: func(context.Context) (*engine.WebRun, error) { opened++; return scan, nil }}
+	g, _, done, err := ApplyWith(context.Background(), home, a, c, BuildRoster(a, c, nil), o, nil, fakeSecrets{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if g.Browser == nil || !g.Browser.Reviewed || g.Fetch == nil || g.Web != scan {
+		t.Fatalf("grants: browser %+v fetch %+v web %v", g.Browser, g.Fetch, g.Web)
+	}
+	if g.BrowserScan != nil || g.FetchScan != nil {
+		t.Errorf("a second review configuration was opened: browser %v fetch %v", g.BrowserScan, g.FetchScan)
 	}
 }
 

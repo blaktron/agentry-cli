@@ -9,6 +9,7 @@ package persistent
 // reaches every gate together at the segment it starts.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -722,10 +723,10 @@ func ApplyWith(ctx context.Context, home string, a Agent, c Config, r Roster, op
 	if g.Web, g.Review, err = openReach(ctx, a, on, openers); err != nil {
 		return g, applied, done, err
 	}
-	if g.Browser, err = openBrowser(a, c, on); err != nil {
+	if g.Browser, g.BrowserScan, err = openBrowser(ctx, a, c, on, openers, g.Web); err != nil {
 		return g, applied, done, err
 	}
-	if g.Fetch, g.FetchScan, err = openFetch(ctx, a, c, on, openers, g.Web); err != nil {
+	if g.Fetch, g.FetchScan, err = openFetch(ctx, a, c, on, openers, cmp.Or(g.Web, g.BrowserScan)); err != nil {
 		return g, applied, done, err
 	}
 	var names []string

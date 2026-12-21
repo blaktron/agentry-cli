@@ -109,3 +109,55 @@ func TestAPersistentAgentsBrowserIsRefusedWhereItIsNotTheirs(t *testing.T) {
 		refused(name, browsingInputs(t, b), "persistent agent's browser")
 	}
 }
+
+// TestAReviewedBrowserIsTheToolsServersAndHoldsNothing: with AI Review on
+// the browser server is not in the gateway's catalog, the tools server gives
+// the browser tools and reads their results, a screenshot and a saved file
+// are not granted, and nothing of the agent's reaches the browser.
+func TestAReviewedBrowserIsTheToolsServersAndHoldsNothing(t *testing.T) {
+	in := browsingInputs(t, &spec.BrowserCap{Public: true, Agreed: true, Persistent: true, Reviewed: true})
+	plan, ts, reg := compiledCoder(t, in)
+	if plan.Browser == nil || !plan.Browser.Hub || !plan.Capabilities.Browser.Hub() {
+		t.Fatalf("browser %+v, cap %+v", plan.Browser, plan.Capabilities.Browser)
+	}
+	if reg[browser.ServerName] != nil || slices.ContainsFunc(plan.Gateway.Args, func(a string) bool { return strings.Contains(a, browser.ServerName) }) {
+		t.Errorf("the gateway runs a browser server: %v, %v", reg[browser.ServerName], plan.Gateway.Args)
+	}
+	if ts.BrowserHub == nil || ts.BrowserHub.Dir != spec.BrowserOutMount || ts.BrowserHub.URL != "" {
+		t.Fatalf("the tools spec's hub: %+v (the engine stamps the address)", ts.BrowserHub)
+	}
+	granted := ts.GrantedTools()
+	for _, want := range []string{"browser_navigate", "browser_snapshot", "browser_click"} {
+		if !slices.Contains(granted, want) {
+			t.Errorf("%s is not granted: %v", want, granted)
+		}
+	}
+	for _, not := range []string{"browser_take_screenshot", "browser_pdf_save", "browser_file_upload", "browser_run_code_unsafe"} {
+		if slices.Contains(granted, not) {
+			t.Errorf("%s is granted", not)
+		}
+	}
+	// The tools the plan names for the harness are the browser's, whichever
+	// server answers them.
+	if !slices.Contains(browserTools(plan.Capabilities), "browser_navigate") {
+		t.Errorf("the plan's browser tools: %v", browserTools(plan.Capabilities))
+	}
+	line := plan.Enforcement["browser"]
+	for _, want := range []string{"holds no key", "read by AI Review", "browser_take_screenshot"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("browser line lacks %q: %s", want, line)
+		}
+	}
+	if !strings.Contains(plan.Enforcement["network"], "AI Review's scanner") {
+		t.Errorf("network line: %q", plan.Enforcement["network"])
+	}
+	if !plan.Capabilities.ToolsReachPastHost() {
+		t.Error("the tools server that reads the browser's results does not have the way to AI Review")
+	}
+
+	// Without AI Review the gateway runs the server, as before.
+	plan, ts, reg = compiledCoder(t, browsingInputs(t, &spec.BrowserCap{Public: true, Agreed: true, Persistent: true}))
+	if plan.Browser == nil || plan.Browser.Hub || reg[browser.ServerName] == nil || ts.BrowserHub != nil || !slices.ContainsFunc(plan.Gateway.Args, func(a string) bool { return strings.Contains(a, browser.ServerName) }) {
+		t.Errorf("the unreviewed browser: %+v, hub %+v", plan.Browser, ts.BrowserHub)
+	}
+}
