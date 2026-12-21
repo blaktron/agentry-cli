@@ -141,6 +141,7 @@
       "meeting_arm",
       "meeting_cancel",
       "meeting_list",
+      "messenger_send",
       "middle_click",
       "mouse_move",
       "quickagent_fetch",

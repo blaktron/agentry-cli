@@ -392,6 +392,9 @@ type Grants struct {
 	// Subagents says the roster names subagents, so the app link lists the
 	// subagent tools beside the parts the package declares.
 	Subagents bool
+	// Messengers says the agent has a messenger set up, so the app link lists
+	// messenger_send.
+	Messengers bool
 	// Coder is what the Coding agent's roster has on of its grant; nil for
 	// any other agent, which is refused it.
 	Coder *spec.CoderGrant
@@ -855,6 +858,9 @@ func (s Segment) appLinkSet(m *manifest.Manifest) string {
 	if s.Grants.Subagents {
 		set = applink.Compose(append(applink.SetParts(set), applink.PartSubagents)...)
 	}
+	if s.Grants.Messengers {
+		set = applink.Compose(append(applink.SetParts(set), applink.PartMessengers)...)
+	}
 	return set
 }
 
@@ -1246,7 +1252,7 @@ func (s Segment) Plan(ctx context.Context, logw io.Writer) (*SegmentPlan, error)
 	in := PlanInputs{
 		Home: s.Home, Manifest: m, Meta: meta, InstallDir: installDir, WorkspaceDir: workspace,
 		Policy: s.Policy, PolicySHA: s.PolicySHA, Adapter: adapterName, Mode: manifest.ModePersistent,
-		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Browser: s.browserGrant(), Fetch: s.fetchGrant(), Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
+		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Messengers: s.Grants.Messengers, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Browser: s.browserGrant(), Fetch: s.fetchGrant(), Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
 		Web: s.Grants.Web != nil, Review: s.Grants.Review != nil,
 		WebUnreviewed: s.Grants.Web != nil && s.Grants.Web.Scan == toolsrv.WebScanUnreviewed,
 		Endpoint:      KeptEndpoint(s.Home, s.Policy, adapterName),

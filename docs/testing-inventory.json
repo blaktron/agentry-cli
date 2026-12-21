@@ -5851,6 +5851,7 @@
             "TestASignedInImageServerIsEnabledByItsCatalogName",
             "TestUndeclaredPersistentCapabilityRefused",
             "TestSubagentHasNoAppLink",
+            "TestTheMessengerToolIsOnTheAppLinkOnlyWithAMessenger",
             "TestTheWebToolsWithoutAIReviewArePersistentAlone"
           ],
           "fuzz": [],
@@ -10507,6 +10508,31 @@
           ]
         },
         {
+          "path": "pkg/runner/persistent/messengersend_test.go",
+          "tests": [
+            "TestMessengerSendNamesNoRecipientAndReachesOnlyThePairedPerson",
+            "TestMessengerSendIsARefusedWhereNobodyIsPaired",
+            "TestMessengerSendNamesAMessengerTheAgentHas",
+            "TestMessengerSendIsRefusedWhereThePolicyForbidsTheMessenger",
+            "TestMessengerSendIsRefusedOnceTheMessengerIsSwitchedOff",
+            "TestMessengerSendHourlyCapSaysWhenItClears",
+            "TestMessengerSendCapHoldsAcrossTurnsAndAnswers",
+            "TestMessengerSendIsBoundedAPerTurn",
+            "TestMessengerSendDoesNotDoubleAnAnswer",
+            "TestMessengerSendTellsWhenTheServiceRefusesIt",
+            "TestMessengerSendMasksTheMessageWholeAndIsAReceiptLine",
+            "TestMessengerSendDefaultsToARunningMessenger",
+            "TestTheMessengerToolIsOfferedWhereAMessengerIsSetUp",
+            "TestATaskTurnIsToldWhereItCanWriteToTheMessenger"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
           "path": "pkg/runner/persistent/microsoft_test.go",
           "tests": [
             "TestTheMicrosoftServerHoldsToItsOffer",
@@ -12340,7 +12366,8 @@
             "TestTheAssistantHasEveryHelperTool",
             "TestAnUnknownSetIsRefused",
             "TestARunAndAScheduleTakeAnswersByQuestionID",
-            "TestASetIsComposedOfItsParts"
+            "TestASetIsComposedOfItsParts",
+            "TestTheMessengerToolTakesNoRecipient"
           ],
           "fuzz": [],
           "benchmarks": [],

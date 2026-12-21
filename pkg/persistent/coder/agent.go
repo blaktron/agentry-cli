@@ -21,5 +21,5 @@ func FS() fs.FS { return files }
 const (
 	Namespace = "agentry"
 	Name      = "coder"
-	Version   = "1.7.2"
+	Version   = "1.8.0"
 )
