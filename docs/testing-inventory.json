@@ -5821,6 +5821,17 @@
           "dependencyHints": []
         },
         {
+          "path": "pkg/runner/compile/compile_persistent_fetch_test.go",
+          "tests": [
+            "TestAPersistentAgentsFetchReachesTheToolsSpec",
+            "TestAPersistentAgentsFetchIsRefusedWhereItIsNotTheirs"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/compile/compile_persistent_test.go",
           "tests": [
             "TestAgentFilesRootTheFilesystemTools",
@@ -9462,7 +9473,7 @@
           "tests": [
             "TestEveryPersistentNameMaps",
             "TestTheWebToolsAndReviewAreDeclaredAlone",
-            "TestAPersistentKeyThisBuildDoesNotRunIsRefused"
+            "TestEveryPersistentKeyThisBuildKnowsIsRun"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -10255,6 +10266,18 @@
             "docker interface (real or fake)",
             "HTTP transport"
           ]
+        },
+        {
+          "path": "pkg/runner/persistent/fetch_test.go",
+          "tests": [
+            "TestFetchIsARosterSwitchOffUntilAgreed",
+            "TestFetchIsGivenPublicOrTheListedHostsAndReadByAIReview",
+            "TestFetchReachesThePlan"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "pkg/runner/persistent/google_test.go",
@@ -14269,6 +14292,20 @@
           "dependencyHints": [
             "HTTP transport",
             "source/file contract"
+          ]
+        },
+        {
+          "path": "runnerimage/toolsrv/fetchpublic_test.go",
+          "tests": [
+            "TestPersistentFetchDialsOnlyPublicAddresses",
+            "TestPersistentFetchSendsNoCredentialAndKeepsToAList",
+            "TestPersistentFetchResponsesAreReadByAIReview"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
           ]
         },
         {

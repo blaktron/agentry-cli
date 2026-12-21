@@ -507,7 +507,7 @@ func daemonLine(rd *runDirs) string {
 		"or exceed the run's memory, CPU and process limits; a container that names no network is created on none, never on the daemon's default bridge; " +
 		"every decision is in receipts/" + dockerFilterLog
 	if rd != nil && (rd.web || rd.anyEgress) {
-		why := "the web tools"
+		why := "the web tools or the fetch tool"
 		switch {
 		case rd.web:
 		case rd.coderEgress:

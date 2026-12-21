@@ -399,6 +399,14 @@ type Grants struct {
 	// that declares capabilities.persistent.browser: any public site, or
 	// the hosts they limited it to; nil for none.
 	Browser *spec.BrowserCap
+	// Fetch is the fetch the person switched on for a persistent agent that
+	// declares capabilities.persistent.fetch: public addresses, any host or
+	// the ones they listed; nil for none. FetchScan is the configuration of
+	// the AI Review that reads its responses, given when Web is not (the
+	// web tools' own is the same one); nil when the fetch runs without
+	// AI Review.
+	Fetch     *spec.PublicFetch
+	FetchScan *engine.WebRun
 	// DevHost is the Coding agent's dev server, readied (its address, its
 	// pinned host key, its sign-in): set exactly when Coder.DevHost is.
 	DevHost *targethost.Host
@@ -721,7 +729,7 @@ func (s Segment) Start(ctx context.Context, d dockerx.Client) (engine.Persistent
 		Connections: s.Grants.Connections, RenewConnection: s.Grants.RenewConnection,
 		SecretOverrides: s.secretOverrides(), WithheldSecrets: slices.Clone(s.Grants.WithheldSecrets),
 		AccountTokens: s.accountTokens(), CalendarURLs: s.calendarURLs(),
-		Voice: s.Grants.Voice, Web: s.Grants.Web, Review: s.Grants.Review,
+		Voice: s.Grants.Voice, Web: cmp.Or(s.Grants.Web, s.Grants.FetchScan), Review: s.Grants.Review,
 		Desktop:    desktopLink,
 		Persistent: &seg,
 	})
@@ -883,6 +891,18 @@ func (s Segment) browserGrant() *spec.BrowserCap {
 	}
 	b := *s.Grants.Browser
 	return &b
+}
+
+// fetchGrant is the persistent fetch the segment's plan has: the roster's,
+// for an agent that declares it, unreviewed exactly when the segment's
+// review configuration is the unreviewed one or there is none.
+func (s Segment) fetchGrant() *spec.PublicFetch {
+	if s.Grants.Fetch == nil {
+		return nil
+	}
+	f := *s.Grants.Fetch
+	f.Hosts = slices.Clone(f.Hosts)
+	return &f
 }
 
 // secretOverrides are the values of the segment's declared secrets: the
@@ -1223,7 +1243,7 @@ func (s Segment) Plan(ctx context.Context, logw io.Writer) (*SegmentPlan, error)
 	in := PlanInputs{
 		Home: s.Home, Manifest: m, Meta: meta, InstallDir: installDir, WorkspaceDir: workspace,
 		Policy: s.Policy, PolicySHA: s.PolicySHA, Adapter: adapterName, Mode: manifest.ModePersistent,
-		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Browser: s.browserGrant(), Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
+		Servers: servers, AgentFiles: s.agentFiles(m), AppLink: s.appLinkSet(m), Subagents: s.Grants.Subagents, Publisher: s.grantedBuiltin().ManagesQuickAgents(), Settings: s.grantedBuiltin().ChangesSettings(), Coder: coderGrant, Browser: s.browserGrant(), Fetch: s.fetchGrant(), Calendar: calendarGrant, ShareServers: s.shareServers(), CompiledBy: s.Build, Log: logw,
 		Web: s.Grants.Web != nil, Review: s.Grants.Review != nil,
 		WebUnreviewed: s.Grants.Web != nil && s.Grants.Web.Scan == toolsrv.WebScanUnreviewed,
 		Endpoint:      KeptEndpoint(s.Home, s.Policy, adapterName),
@@ -1258,7 +1278,7 @@ func PersistentMailProvider(name string) (string, bool) {
 // notRunYet are the capabilities.persistent keys the manifest knows and
 // this build does not run: an agent that declares one is refused rather
 // than run without it.
-var notRunYet = []string{"fetch"}
+var notRunYet = []string{}
 
 // CheckPersistentNames refuses a capabilities.persistent block that names an
 // image server or a mail provider this build does not carry, or a key it

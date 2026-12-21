@@ -116,7 +116,7 @@ func TestRosterRendersAgree(t *testing.T) {
 			t.Errorf("the consent's %s is not the roster's: %+v vs %+v", e.ID, e, got)
 		}
 	}
-	if len(r) != 32 || r[0].ID != EntryShare || r[1].ID != EntryData || !r[1].Fixed || r[2].ID != EntryMemory || !r[2].Fixed || !r[2].On ||
+	if len(r) != 33 || r[0].ID != EntryShare || r[1].ID != EntryData || !r[1].Fixed || r[2].ID != EntryMemory || !r[2].Fixed || !r[2].On ||
 		r[3].ID != EntryHeartbeat || r[3].On || r[4].ID != EntryMeetings || r[4].On {
 		t.Fatalf("the Assistant's own roster: %+v", r)
 	}
@@ -126,18 +126,21 @@ func TestRosterRendersAgree(t *testing.T) {
 			t.Errorf("the Assistant's desktop entry %+v", e)
 		}
 	}
-	for _, e := range r[10 : len(r)-3] {
+	for _, e := range r[10 : len(r)-4] {
 		if e.Kind != KindSkill || e.GrantedBy != GrantedByBuiltin {
 			t.Errorf("the Assistant's own roster ends in %+v, want its built-in skills", e)
 		}
 	}
-	// Then its web tools, its browser and the switch that runs them without
+	// Then its web tools, its browser, its fetch and the switch that runs them without
 	// AI Review, all off until the person switches them on.
-	if web := r[len(r)-3]; web.ID != EntryWeb || web.Kind != KindTools || web.On || web.GrantedBy != GrantedByBuiltin {
-		t.Errorf("the Assistant's roster has %+v three before its last entry, want its web tools, off", web)
+	if web := r[len(r)-4]; web.ID != EntryWeb || web.Kind != KindTools || web.On || web.GrantedBy != GrantedByBuiltin {
+		t.Errorf("the Assistant's roster has %+v four before its last entry, want its web tools, off", web)
 	}
-	if br := r[len(r)-2]; br.ID != EntryBrowser || br.Kind != KindTools || br.On || br.GrantedBy != GrantedByBuiltin {
-		t.Errorf("the Assistant's roster has %+v before its last entry, want its browser, off", br)
+	if br := r[len(r)-3]; br.ID != EntryBrowser || br.Kind != KindTools || br.On || br.GrantedBy != GrantedByBuiltin {
+		t.Errorf("the Assistant's roster has %+v three before its last entry, want its browser, off", br)
+	}
+	if f := r[len(r)-2]; f.ID != EntryFetch || f.Kind != KindTools || f.On || f.GrantedBy != GrantedByBuiltin || !f.Sited {
+		t.Errorf("the Assistant's roster has %+v before its last entry, want its fetch, off", f)
 	}
 	if un := r[len(r)-1]; un.ID != EntryUnreviewed || un.Kind != KindTools || un.On {
 		t.Errorf("the Assistant's roster ends in %+v, want Without AI Review, off", un)
@@ -544,7 +547,7 @@ func TestASwitchTakesEffectAtTheNextTurn(t *testing.T) {
 	}
 	var kinds []session.Kind
 	applying := false
-	for len(kinds) < 32 {
+	for len(kinds) < 33 {
 		select {
 		case ev := <-events:
 			kinds = append(kinds, ev.Kind)

@@ -128,7 +128,7 @@ func TestThePersistentPageNamesTheCoresKeysAndTools(t *testing.T) {
 		case "browser":
 			want = toolgrant.ToolsOf(toolgrant.GrantBrowser)
 		case "fetch":
-			want = nil
+			want = toolgrant.ToolsOf(toolgrant.GrantEgress)
 		}
 		if c.Key == "coder" {
 			// The coding toolchain holds the grants of exec, fetch, a browser

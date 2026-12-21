@@ -37,14 +37,20 @@ const unreviewedLine = "Passes every search result and page the web tools bring 
 // sentence it always had, one with a browser says it of the pages the
 // browser brings back too.
 func unreviewedSentence(a Agent) string {
-	if !a.ReachesBrowser() {
+	if !a.ReachesBrowser() && !a.ReachesFetch() {
 		return unreviewedLine
 	}
-	what := "every page the browser shows"
+	var what []string
 	if a.Declared().Declares("web") {
-		what = "every search result and page the web tools bring back and " + what
+		what = append(what, "every search result and page the web tools bring back")
 	}
-	line := "Passes " + what + " to the agent unread: AI Review reads none of them, and no TypeSafe key is needed"
+	if a.ReachesBrowser() {
+		what = append(what, "every page the browser shows")
+	}
+	if a.ReachesFetch() {
+		what = append(what, "every response fetch brings back")
+	}
+	line := "Passes " + strings.Join(what, ", ") + " to the agent unread: AI Review reads none of them, and no TypeSafe key is needed"
 	if a.Declared().Declares("web") {
 		line += "; web search runs only with a search key of your own"
 	}
@@ -139,7 +145,10 @@ func reachEntries(a Agent, c Config) []RosterEntry {
 	if a.ReachesBrowser() {
 		out = append(out, browserEntry(a, c))
 	}
-	if a.Declared().Declares("web") || a.ReachesBrowser() {
+	if a.ReachesFetch() {
+		out = append(out, fetchEntry(a, c, currentManaged()))
+	}
+	if a.Declared().Declares("web") || a.ReachesBrowser() || a.ReachesFetch() {
 		out = append(out, RosterEntry{ID: EntryUnreviewed, Kind: KindTools, Name: "Without AI Review", GrantedBy: a.grantedBy(), Line: unreviewedSentence(a),
 			Reason: unreviewedRefusal(currentManaged())})
 	}

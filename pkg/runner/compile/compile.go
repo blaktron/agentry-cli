@@ -202,6 +202,12 @@ type Inputs struct {
 	// proxy, holding none of the agent's folders or keys. Persistent
 	// agents alone, beside none of the coding toolchain.
 	Browser *spec.BrowserCap
+	// Fetch grants a persistent agent that declares
+	// capabilities.persistent.fetch the fetch tool its person switched on
+	// (spec.PublicFetch): public addresses only, the person's hosts when
+	// they limited it. Persistent agents alone, beside none of the coding
+	// toolchain, and beside no egress of the manifest's own.
+	Fetch *spec.PublicFetch
 	// Calendar grants a persistent Assistant the calendar feeds its roster
 	// has on (spec.CalendarGrant): the calendar tools, each feed's address
 	// in the tools container alone, whose network reaches the feeds' hosts
@@ -357,6 +363,14 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		if err := persistentBrowserGrant(in, mode); err != nil {
 			return nil, err
 		}
+	}
+	if in.Fetch != nil {
+		if err := persistentFetchGrant(in, mode, caps); err != nil {
+			return nil, err
+		}
+		f := *in.Fetch
+		f.Hosts = slices.Clone(f.Hosts)
+		caps.PublicFetch = &f
 	}
 	if in.Coder != nil {
 		if err := coderGrant(in, &caps); err != nil {
@@ -1385,13 +1399,8 @@ func baseToolSpec(caps spec.CapSummary, secrets []string) *toolsrv.Spec {
 			Enabled: caps.FSWriteMode != "none",
 			Paths:   caps.FSWritePaths,
 		},
-		Fetch: toolsrv.Fetch{
-			Enabled:   caps.Fetches(),
-			Hosts:     caps.EgressHosts,
-			AllowAll:  caps.EgressMode == "all",
-			SecretEnv: sortedCopy(secrets),
-		},
-		Exec: toolsrv.Exec{Commands: caps.ExecCommands},
+		Fetch: fetchSpec(caps, secrets),
+		Exec:  toolsrv.Exec{Commands: caps.ExecCommands},
 		// The run's half of Web (where it scans, searches, which registry,
 		// the ledger) is the engine's, stamped per run.
 		Web: toolsrv.Web{Enabled: caps.WebTools, RegistrySearch: caps.RegistrySearch, SearchedOnly: caps.WebSearchedOnly, GivenOnly: caps.WebGivenOnly, Render: renderMount(caps)},
@@ -2258,7 +2267,7 @@ func catalogEntry(tspec *toolsrv.Spec, caps spec.CapSummary, secrets []string, r
 	}
 	e.set("volumes", strListNode(vols))
 
-	if tspec.Fetch.Enabled && !tspec.Fetch.AllowAll {
+	if tspec.Fetch.Enabled && !tspec.Fetch.AllowAll && !tspec.Fetch.Public {
 		// Manifest hosts are DNS names; the gateway wants host:port.
 		// 443 only: declared-host plaintext HTTP failing closed is the
 		// right default for a security tool plane. This stays the
@@ -2271,7 +2280,7 @@ func catalogEntry(tspec *toolsrv.Spec, caps spec.CapSummary, secrets []string, r
 			hosts = append(hosts, h+":443")
 		}
 		e.set("allowHosts", strListNode(hosts))
-	} else if (tspec.Review.Enabled || caps.Calendar != nil) && !tspec.Web.Enabled {
+	} else if (tspec.Review.Enabled || caps.Calendar != nil) && !tspec.Web.Enabled && !tspec.Fetch.Public {
 		// The review grant reaches TypeSafe's API, and the calendar feeds
 		// their own hosts, and nothing else, by the same gateway proxy a
 		// declared host is reached by: the judge's client reads the proxy
@@ -2293,7 +2302,7 @@ func catalogEntry(tspec *toolsrv.Spec, caps spec.CapSummary, secrets []string, r
 	// and search keys local) are the tools container's alone, as a
 	// declared secret is; checkWebGrant leaves no declared secret beside
 	// them.
-	if tspec.Web.Enabled {
+	if tspec.Web.Enabled || tspec.Fetch.Review {
 		secrets = append(append([]string(nil), secrets...), toolsrv.WebSecretEnv()...)
 	}
 	// The review's key, the person's own, likewise (checkReviewGrant).
@@ -2557,7 +2566,15 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 			e["web.render"] = renderEnforcement
 		}
 	}
-	if caps.ReviewTools && !caps.WebTools {
+	if f := caps.PublicFetch; f != nil {
+		e["fetch"] = publicFetchEnforcement(f)
+		if !caps.WebTools {
+			e["network"] = "no declared egress; fetch alone reaches out, from a tools container with no network allowlist of its own, holding its own address rule (see fetch)"
+		} else {
+			e["network"] += "; beside them fetch reaches out over the same network (see fetch)"
+		}
+	}
+	if caps.ReviewTools && !caps.WebTools && caps.PublicFetch == nil {
 		e["network"] = "no declared egress and no fetch tool; the tools container reaches " + reviewReach + " alone, for the review grant, " +
 			"through the gateway's per-server proxy and DNS interception (--block-network)"
 	}
@@ -2566,7 +2583,7 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 			toolsrv.ToolReadInput + " answers a file only after AI Review's model-input questions passed it, and one flagged or not scanned is withheld with its path and the reason; " +
 			"the person's own TypeSafe key, or for AI Review paid with credits an operation's token, is injected into the tools container only"
 	}
-	if g := caps.Calendar; g != nil && !caps.WebTools {
+	if g := caps.Calendar; g != nil && !caps.WebTools && caps.PublicFetch == nil {
 		reach, also := strings.Join(g.Hosts(), ":443, ")+":443", "the hosts of the person's calendar feeds, for the calendar tools"
 		if caps.ReviewTools {
 			reach, also = reviewReach+" and "+reach, "the review grant's host and the hosts of the person's calendar feeds for the calendar tools"
@@ -2574,7 +2591,7 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 		e["network"] = "no declared egress and no fetch tool; the tools container reaches " + reach + " alone, " + also + ", " +
 			"through the gateway's per-server proxy and DNS interception (--block-network), the tools server re-checking each feed's fetch and redirect against its feed's host (see persistent.calendar)"
 	}
-	if caps.WebTools && (caps.ReviewTools || caps.Calendar != nil) {
+	if (caps.WebTools || caps.PublicFetch != nil) && (caps.ReviewTools || caps.Calendar != nil) {
 		var beside []string
 		if caps.ReviewTools {
 			beside = append(beside, "the review grant's client asks for "+reviewReach+" alone")
@@ -2582,7 +2599,7 @@ func enforcement(caps spec.CapSummary, secrets, optional []string, extraServers 
 		if g := caps.Calendar; g != nil {
 			beside = append(beside, "the calendar tools fetch each feed from its own host ("+strings.Join(g.Hosts(), ", ")+") by https, refusing a redirect to any other")
 		}
-		e["network"] = strings.Replace(e["network"], "the web tools alone reach out", "the web tools reach out", 1) + "; beside them, over the same network, " + strings.Join(beside, ", and ")
+		e["network"] = strings.Replace(strings.Replace(e["network"], "the web tools alone reach out", "the web tools reach out", 1), "fetch alone reaches out", "fetch reaches out", 1) + "; beside them, over the same network, " + strings.Join(beside, ", and ")
 	}
 	e["filesystem"] = "read " + fsDesc(caps.FSReadMode, caps.FSReadPaths) +
 		"; write " + fsDesc(caps.FSWriteMode, caps.FSWritePaths) +

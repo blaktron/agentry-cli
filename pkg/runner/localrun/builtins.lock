@@ -259,3 +259,5 @@ agentry/drafter@1.22.3 sha256:dc8dc5318299c39094ddd8a5a70f52f5b64784b4e1b0ab5429
 agentry/assistant@1.24.0 sha256:5528d053e5f09d698361394570c5298d727ec89fe71e35d925cdf9afe9e76072
 # 1.22.4, over 1.22.3: the drafting guide lists the browser tools of capabilities.persistent.browser, which this version runs, and says to draft it only when a page needs one.
 agentry/drafter@1.22.4 sha256:590e865102c0bb958ded9ae4235952d258cafb8d815206a57b0f7e6474b7b309
+agentry/drafter@1.22.5 sha256:a1d16cb47b2992bf6d11066af58ca91325ace0c6a9fadda552e9fd2f1104c12d
+agentry/assistant@1.25.0 sha256:34462d9045cdc7000343e9d595e9e3a7fafd712af7027fa145e1773285c15f83

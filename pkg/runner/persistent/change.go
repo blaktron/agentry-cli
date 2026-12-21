@@ -60,6 +60,10 @@ type Change struct {
 	// website again, which asks the person to agree.
 	AddBrowserSites    []string `json:"addBrowserSites,omitempty"`
 	RemoveBrowserSites []string `json:"removeBrowserSites,omitempty"`
+	// AddFetchSites and RemoveFetchSites are the same for a persistent
+	// agent's fetch.
+	AddFetchSites    []string `json:"addFetchSites,omitempty"`
+	RemoveFetchSites []string `json:"removeFetchSites,omitempty"`
 	// DevHost saves the Coding agent's dev server, on; ClearDevHost removes
 	// it. Its sign-in is saved in the keychain before, by the client that
 	// asked the person for it.
@@ -252,6 +256,7 @@ func applyChange(home string, a Agent, c *Config, ch Change, malwareCheck bool) 
 	next.Servers = slices.Clone(c.Servers)
 	next.Knowledge = slices.Clone(c.Knowledge)
 	next.BrowserSites = slices.Clone(c.BrowserSites)
+	next.FetchSites = slices.Clone(c.FetchSites)
 	next.Skills = slices.Clone(c.Skills)
 	next.Subagents = slices.Clone(c.Subagents)
 	next.Secrets = slices.Clone(c.Secrets)
@@ -398,6 +403,22 @@ func applyChange(home string, a Agent, c *Config, ch Change, malwareCheck bool) 
 		}
 		for _, s := range ch.RemoveBrowserSites {
 			if next.BrowserSites, err = removeSite(next.BrowserSites, s); err != nil {
+				return false, err
+			}
+		}
+	}
+	if len(ch.AddFetchSites)+len(ch.RemoveFetchSites) > 0 {
+		if !a.ReachesFetch() {
+			return false, fmt.Errorf("the %s agent has no fetch: a persistent agent that declares capabilities.persistent.fetch alone has one", a.Name)
+		}
+		var err error
+		for _, s := range ch.AddFetchSites {
+			if next.FetchSites, err = addSite(next.FetchSites, s); err != nil {
+				return false, err
+			}
+		}
+		for _, s := range ch.RemoveFetchSites {
+			if next.FetchSites, err = removeSite(next.FetchSites, s); err != nil {
 				return false, err
 			}
 		}

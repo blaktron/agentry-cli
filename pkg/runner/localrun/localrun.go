@@ -418,6 +418,9 @@ type PlanInputs struct {
 	// Browser grants a persistent agent the browser its person switched on
 	// (compile.Inputs.Browser): set by a Segment alone.
 	Browser *spec.BrowserCap
+	// Fetch grants a persistent agent the fetch its person switched on
+	// (compile.Inputs.Fetch): set by a Segment alone.
+	Fetch *spec.PublicFetch
 	// Design grants the Report Designer's tools (compile.Inputs.Design),
 	// likewise.
 	Design bool
@@ -602,6 +605,7 @@ func EnsurePlan(in PlanInputs) (*spec.Plan, string, error) {
 			plan.Capabilities.AppLink == in.AppLink &&
 			reflect.DeepEqual(plan.Capabilities.Coder, in.Coder) &&
 			reflect.DeepEqual(persistentBrowserOf(plan.Capabilities.Browser), in.Browser) &&
+			reflect.DeepEqual(plan.Capabilities.PublicFetch, in.Fetch) &&
 			reflect.DeepEqual(plan.Capabilities.Calendar, in.Calendar) &&
 			screenStillAllowed(plan, in.AllowScreen) &&
 			sameDesktop(plan, cin) &&
@@ -681,6 +685,7 @@ func compileInputs(in PlanInputs, runnerImage string, key []byte) compile.Inputs
 		Settings:     in.Settings,
 		Coder:        in.Coder,
 		Browser:      in.Browser,
+		Fetch:        in.Fetch,
 		Calendar:     in.Calendar,
 		ShareServers: in.ShareServers,
 		Unsafe:       in.Unsafe,
