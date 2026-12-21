@@ -43,9 +43,9 @@ const (
 // (PartTasks), the search of its earlier conversations (PartRecall),
 // Agentry's helper tools (PartHelper), the settings tools (PartSettings,
 // settings.go), the meeting tools (PartMeetings), the publisher tools
-// (PartPublisher, publisher.go) and the subagent tools (PartSubagents,
-// subagents.go). A set is the parts it has, in this order, joined by
-// commas (Compose).
+// (PartPublisher, publisher.go), the subagent tools (PartSubagents,
+// subagents.go) and the messenger tool (PartMessengers, messengers.go). A
+// set is the parts it has, in this order, joined by commas (Compose).
 const (
 	PartSelf     = "self"
 	PartTasks    = "tasks"
@@ -213,6 +213,7 @@ var parts = []struct {
 	{PartMeetings, meetingTools},
 	{PartPublisher, publisherTools},
 	{PartSubagents, subagentTools},
+	{PartMessengers, messengerTools},
 }
 
 // Parts are the parts there are, in the order a set lists them.

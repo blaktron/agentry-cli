@@ -176,6 +176,9 @@ type Inputs struct {
 	// app link may then list (applink.PartSubagents): the subagents its
 	// release pins or the person added. An author's folder has none.
 	Subagents bool
+	// Messengers says the agent has a messenger set up, so its app link may
+	// list messenger_send (applink.PartMessengers).
+	Messengers bool
 	// Publisher says the agent is the built-in granted the publisher tools
 	// (applink.PartPublisher), through which it asks the application to
 	// manage the person's QuickAgents: no key grants them, so a release or
@@ -350,6 +353,9 @@ func Compile(in Inputs, planDir string) (*spec.Plan, error) {
 		}
 		if applink.Has(in.AppLink, applink.PartSubagents) && (!in.Subagents || in.Source == "local") {
 			return nil, &PolicyRefusal{Reason: "the subagent tools are granted to a persistent agent whose roster names subagents, and never to one run from an author's folder"}
+		}
+		if applink.Has(in.AppLink, applink.PartMessengers) && !in.Messengers {
+			return nil, &PolicyRefusal{Reason: "the messenger tool is granted to a persistent agent that has a messenger set up, and this one has none"}
 		}
 		if applink.Has(in.AppLink, applink.PartPublisher) && (!in.Publisher || in.Source != "builtin") {
 			return nil, &PolicyRefusal{Reason: "the publisher tools are granted to the built-in that carries them alone, never to a release or an author's folder"}

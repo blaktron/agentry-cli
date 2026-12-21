@@ -29,6 +29,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/pkg/runner/session"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
+	"github.com/blaktron/agentry-cli/runnerimage/applink"
 )
 
 // ErrBusy refuses a turn sent while another is in flight.
@@ -524,6 +525,7 @@ func (s *Supervisor) startSegment(ctx context.Context, byChange bool) error {
 	if s.appLn != nil && a.AppLinkWith(cfg) != "" {
 		seg.Grants.AppLink = AppSocketPath(home, name)
 		seg.Grants.Subagents = len(Subagents(a, cfg)) > 0
+		seg.Grants.Messengers = applink.Has(a.AppLinkWith(cfg), applink.PartMessengers)
 	}
 	start := s.opts.StartSegment
 	if start == nil {

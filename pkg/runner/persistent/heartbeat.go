@@ -291,7 +291,7 @@ func (s *Supervisor) fireTask(ctx context.Context, t Task, at time.Time) {
 	s.taskTurn, s.taskText = cur.ID, text
 	s.telling, s.tellings = cur, 0
 	s.mu.Unlock()
-	err = s.sendLocked(ctx, taskFrame(cur, at), text)
+	err = s.sendLocked(ctx, taskFrame(cur, at, applink.Has(s.agent().AppLinkWith(cfg), applink.PartMessengers)), text)
 	ended := s.now()
 	s.mu.Lock()
 	s.telling = Task{}
@@ -325,12 +325,16 @@ func (s *Supervisor) fireTask(ctx context.Context, t Task, at time.Time) {
 // taskFrame opens a task's turn: whose task it is, when it came due, and
 // that its work is folded away in the chat, so what the person is to see
 // goes through tell_person.
-func taskFrame(t Task, at time.Time) string {
+func taskFrame(t Task, at time.Time, messengers bool) string {
+	reach := ""
+	if messengers {
+		reach = " When the task says to send it on a messenger, or the person asked to be told there, use " + applink.MessengerSend + " as well: it writes to them on the messenger they paired, and to no one else."
+	}
 	return "(Agentry's heartbeat: your task " + t.ID + ", " + strconv.Quote(t.Name) + ", came due at " +
 		at.In(zoneOf(t)).Format("15:04 Mon 2 Jan") + " " + t.Zone + ". You registered it; its instruction is the message below. " +
 		"Act on it as you would a request from the person, within your instructions. The chat folds this turn and your answer away as work you did on your own, " +
 		"so send the person what the task is for (the reminder itself, or what they asked to be told) with " + applink.TellPerson +
-		", and only that; then say what you did in your answer.)\n\n"
+		", and only that; then say what you did in your answer." + reach + ")\n\n"
 }
 
 // answerTell answers tell_person: in a task's turn, the message is the

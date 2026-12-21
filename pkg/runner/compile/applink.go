@@ -83,6 +83,9 @@ func appLinkEnforcement(set string) string {
 	if applink.Has(set, applink.PartRecall) {
 		own = append(own, applink.Recall+" by searching the agent's own earlier conversations")
 	}
+	if applink.Has(set, applink.PartMessengers) {
+		own = append(own, applink.MessengerSend+" by writing to the person paired on one of the agent's messengers, never to an address it names, under an hourly bound")
+	}
 	if len(own) == 0 {
 		return line + ": the client that runs the agent answers each call, and a call it does not answer is refused; every call is logged in receipts/applink.log"
 	}
