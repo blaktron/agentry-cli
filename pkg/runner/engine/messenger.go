@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -55,6 +53,13 @@ type MessengerParams struct {
 	// Image is the runner image.
 	Image  string
 	Policy *policy.Policy
+	// SignalImage is signal-cli's image, pinned by digest, and SignalVolume
+	// the volume that holds the linked device's keys, with VolumeLabels: for
+	// a kind whose account is held by a container of its own
+	// (Kind.Sidecar), whose Token is the account's id.
+	SignalImage  string
+	SignalVolume string
+	VolumeLabels map[string]string
 	// Dir is a folder of the account's own, for the relay's resolv.conf.
 	Dir string
 	// Log gets the role's and the relay's own errors: never the
@@ -149,50 +154,11 @@ func StartMessenger(ctx context.Context, d dockerx.Client, p MessengerParams) (_
 	}
 	undo = append(undo, func(c context.Context) { _ = d.NetworkRemove(c, netName) })
 
-	relay := readOnlyRoot(hardened(dockerx.RunSpec{
-		Name: relayName, Image: p.Image, Network: netName, Alias: messengerRelayAlias, Labels: labels,
-		Argv: []string{"proxy", "--allow", strings.Join(hosts, ","), "--public-only", "--addr", fmt.Sprintf(":%d", spec.ProxyPort)},
-	}, lim), "/tmp")
-	// Under the runtime where the host's name servers are known: its leg out
-	// a network of its own joined at create, and a resolv.conf naming them.
-	sandboxed := false
-	if docker.Runtime != "" {
-		rs := docker.Resolvers
-		if len(rs) == 0 {
-			rs = lookupUpstreamsForMessenger()
-		}
-		if len(rs) > 0 {
-			sandboxed = true
-			if err := os.MkdirAll(p.Dir, 0o700); err != nil {
-				return nil, err
-			}
-			resolv := filepath.Join(p.Dir, "resolv.conf")
-			if err := os.WriteFile(resolv, policy.ResolvConf(rs), 0o644); err != nil { //nolint:gosec // read by the relay's user; names name servers alone
-				return nil, err
-			}
-			egress := "agentry-" + id + "-msgout"
-			if err := d.NetworkCreate(ctx, egress, false, labels); err != nil {
-				return nil, fmt.Errorf("create the messenger relay's network out: %w", err)
-			}
-			undo = append(undo, func(c context.Context) { _ = d.NetworkRemove(c, egress) })
-			relay.ExtraNetworks = []string{egress}
-			relay.Runtime = docker.Runtime
-			relay.Mounts = append(relay.Mounts, dockerx.Mount{Source: resolv, Target: policy.ResolvConfTarget, ReadOnly: true, Relabel: true})
-		}
+	if _, _, err := startMessengerRelay(ctx, d, p, relaySpec{
+		id: id, net: netName, name: relayName, hosts: hosts, labels: labels, lim: lim, docker: docker, tlsRoute: p.Kind.Sidecar,
+	}, &undo); err != nil {
+		return nil, err
 	}
-	if docker.Runtime != "" && !sandboxed {
-		_, _ = fmt.Fprintf(p.Log, "the messenger relay runs on the engine's default runtime, not %s: neither the policy's docker.resolvers nor this machine names a name server it could read under it; the role runs under %s\n", docker.Runtime, docker.Runtime)
-	}
-	if err := dockerx.RunDetachedUnder(ctx, d, relay, "messenger relay"); err != nil {
-		return nil, fmt.Errorf("start the messenger's relay: %w", err)
-	}
-	undo = append(undo, func(c context.Context) { _ = d.RemoveForce(c, relayName) })
-	if !sandboxed {
-		if err := d.NetworkConnect(ctx, "bridge", relayName); err != nil {
-			return nil, fmt.Errorf("connect the messenger's relay: %w", err)
-		}
-	}
-
 	role := readOnlyRoot(hardened(dockerx.RunSpec{
 		Name: roleName, Image: p.Image, Network: netName, Labels: labels,
 		Argv: []string{"messenger", "--proxy", fmt.Sprintf("http://%s:%d", messengerRelayAlias, spec.ProxyPort)},
@@ -200,7 +166,21 @@ func StartMessenger(ctx context.Context, d dockerx.Client, p MessengerParams) (_
 		// person's messages, which the engine keeps no log of.
 		User: "65534:65534", Interactive: true, NoLog: true,
 	}, lim), "/tmp:size=16m,mode=1777")
-	if docker.Runtime != "" {
+	// The role's start line carries the credential; a kind whose account a
+	// container of its own holds starts that container, and the role gets
+	// the account's id and the socket alone.
+	token := p.Token
+	var daemonGone <-chan struct{}
+	if p.Kind.Sidecar {
+		sd, err := startSignalDaemon(ctx, d, p, signalDaemon{id: id, net: netName, relayName: relayName, hosts: hosts, labels: labels, lim: lim, docker: docker, undo: &undo})
+		if err != nil {
+			return nil, err
+		}
+		daemonGone = sd.gone
+		role = sd.roleSpec(role, roleName, p.Image, lim)
+		token = sd.account
+	}
+	if docker.Runtime != "" && !p.Kind.Sidecar {
 		role.Runtime = docker.Runtime
 		// A sandbox does not reach the engine's DNS: the relay's name is
 		// given as its address.
@@ -242,8 +222,20 @@ func StartMessenger(ctx context.Context, d dockerx.Client, p MessengerParams) (_
 		case <-time.After(10 * time.Second):
 		}
 	})
+	if daemonGone != nil {
+		// A daemon that ended takes the role's link with it: the supervisor
+		// starts both again, so a role is never left waiting on a socket
+		// nothing serves.
+		go func() {
+			select {
+			case <-daemonGone:
+				_ = inW.Close()
+			case <-exited:
+			}
+		}()
+	}
 	w := messenger.NewWriter(inW)
-	if err := w.Write(messenger.ToRole{Start: &messenger.Start{Kind: p.Kind.Name, Token: p.Token, Server: p.Server, Peer: p.Peer}}); err != nil {
+	if err := w.Write(messenger.ToRole{Start: &messenger.Start{Kind: p.Kind.Name, Token: token, Server: p.Server, Peer: p.Peer}}); err != nil {
 		return nil, fmt.Errorf("the messenger role did not take its start: %w", err)
 	}
 	l := &MessengerLink{frames: make(chan messenger.FromRole, 64), w: w}

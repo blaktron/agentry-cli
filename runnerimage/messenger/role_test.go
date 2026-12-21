@@ -122,12 +122,18 @@ func startRole(t *testing.T, bot *fakeBot, peer *Peer) *roleUnderTest {
 // serveRole runs Serve against the service at api, started with start.
 func serveRole(t *testing.T, api string, start Start) *roleUnderTest {
 	t.Helper()
+	return serveRoleWith(t, Config{API: api}, start)
+}
+
+// serveRoleWith runs Serve with cfg, started with start.
+func serveRoleWith(t *testing.T, cfg Config, start Start) *roleUnderTest {
+	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &roleUnderTest{in: inW, frames: make(chan FromRole, 64), done: make(chan error, 1), cancel: cancel}
 	go func() {
-		err := Serve(ctx, inR, outW, io.Discard, Config{API: api})
+		err := Serve(ctx, inR, outW, io.Discard, cfg)
 		_ = outW.Close()
 		r.done <- err
 	}()

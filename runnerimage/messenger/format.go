@@ -28,6 +28,10 @@ const (
 	// FormatSlack is Slack's mrkdwn: *bold*, _italic_, ~strike~ and
 	// <url|text> links, with &, < and > escaped.
 	FormatSlack
+	// FormatPlain is text with no marks: a service that renders none (Signal
+	// does not read Markdown), so a model's marks are taken out and a link
+	// is written as its text and its address.
+	FormatPlain
 )
 
 // Part is one message of an answer: in the service's format, and the same
@@ -218,6 +222,8 @@ func codeBlock(f Format, code, lang string) block {
 		h = "```" + lang + "\n" + strings.ReplaceAll(code, "```", "``\u200b`") + "\n```"
 	case FormatSlack:
 		h = "```\n" + slackEscape(strings.ReplaceAll(code, "```", "``\u200b`")) + "\n```"
+	case FormatPlain:
+		h = code
 	default:
 		esc := html.EscapeString(code)
 		h = "<pre>" + esc + "</pre>"
@@ -235,6 +241,8 @@ func escapeFor(f Format, s string) string {
 		return s
 	case FormatSlack:
 		return slackEscape(s)
+	case FormatPlain:
+		return s
 	}
 	return html.EscapeString(s)
 }
@@ -267,6 +275,10 @@ func textBlock(f Format, md string) block {
 			}
 		}
 		out := strings.Join(lines, "\n")
+		return block{rich: out, plain: out, f: f, raw: md}
+	}
+	if f == FormatPlain {
+		out := plainLines(lines)
 		return block{rich: out, plain: out, f: f, raw: md}
 	}
 	var h, p []string
@@ -415,4 +427,42 @@ func HTMLLineBreaks(h string) string {
 		b.WriteString(h[i:end])
 		h = h[end:]
 	}
+}
+
+// plainLines is a paragraph, list or quote as plain text: headings lose
+// their hashes, a quote its marker, a link becomes "text (address)", and
+// bold, strikethrough and a code span's ticks go. Single-asterisk and
+// underscore emphasis is left alone, since a plain line may use either as
+// itself.
+func plainLines(lines []string) string {
+	quoted := len(lines) > 0
+	for _, l := range lines {
+		if !quote.MatchString(l) {
+			quoted = false
+		}
+	}
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		switch {
+		case quoted:
+			l = quote.FindStringSubmatch(l)[1]
+		case rule.MatchString(l):
+			out = append(out, "———")
+			continue
+		}
+		if m := heading.FindStringSubmatch(l); m != nil {
+			l = m[1]
+		} else if m := bullet.FindStringSubmatch(l); m != nil {
+			l = m[1] + "• " + m[2]
+		}
+		l = link.ReplaceAllString(l, "$1 ($2)")
+		l = bold.ReplaceAllStringFunc(l, func(m string) string {
+			g := bold.FindStringSubmatch(m)
+			return g[1] + g[2]
+		})
+		l = strike.ReplaceAllString(l, "$1")
+		l = codeSpan.ReplaceAllString(l, "$1")
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
 }

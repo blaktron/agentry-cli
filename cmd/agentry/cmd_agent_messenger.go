@@ -55,15 +55,27 @@ const agentMessengerLong = "A messenger lets you talk to a persistent agent from
 	"     encrypted chat, and your homeserver can read this one. The\n" +
 	"     homeserver must be on a public address: the messenger's container\n" +
 	"     reaches public addresses alone.\n\n" +
+	"Signal, through a device linked to a Signal account of its own:\n" +
+	"  1. Make a Signal account for the agent, on a spare number: Signal has no\n" +
+	"     chat with oneself that a linked device reads, so the agent's account\n" +
+	"     is not your own.\n" +
+	"  2. agentry agent messenger add assistant signal --link shows a code.\n" +
+	"     In Signal on the agent's account, open Settings, Linked devices, Link\n" +
+	"     new device, and scan it. Name the device with --device-name.\n" +
+	"  3. Pair it from your own Signal account, below. Signal runs in a\n" +
+	"     container of its own that holds the device's keys on a volume of\n" +
+	"     this computer's container engine, needs an amd64 engine, and is not\n" +
+	"     offered with --on.\n\n" +
 	"Then pair it: agentry agent messenger pair assistant <messenger> shows a\n" +
 	"code; send it to the account from your own within 10 minutes. Each\n" +
 	"credential is checked with its service, kept in your system keychain, and\n" +
 	"adding it asks you to agree to what the service carries.\n\n" +
 	"Only the account that sent the code reaches the agent; anyone else who\n" +
 	"writes to it is ignored and never answered, and so is every group, server\n" +
-	"channel and Slack channel. None of these services encrypts a bot's\n" +
-	"conversation end to end, so each can read it. Send /stop to stop what the\n" +
-	"agent is doing. Nothing is approved from a messenger: what the agent asks\n" +
+	"channel and Slack channel. Telegram, Discord, Slack and Matrix do not\n" +
+	"encrypt a bot's conversation end to end, so each can read it; Signal's is\n" +
+	"encrypted to the device Agentry links, which reads it here. Send /stop to\n" +
+	"stop what the agent is doing. Nothing is approved from a messenger: what the agent asks\n" +
 	"your agreement to waits for you in Agentry. A message sent while the agent\n" +
 	"answers another waits, and the waiting ones go together as its next turn.\n" +
 	"One account reaches one agent: give each agent its own.\n\n" +
@@ -83,6 +95,7 @@ const agentMessengerLong = "A messenger lets you talk to a persistent agent from
 	"  agentry agent messenger list assistant\n" +
 	"  agentry agent messenger test assistant telegram\n" +
 	"  agentry agent messenger remove assistant telegram\n" +
+	"  agentry agent messenger add assistant signal --link\n" +
 	"  agentry agent messenger add assistant telegram --on lab\n" +
 	"  agentry agent messenger manifest slack"
 
@@ -185,8 +198,8 @@ func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user 
 }
 
 func newAgentMessengerAddCmd() *cobra.Command {
-	var yes bool
-	var server, user string
+	var yes, link bool
+	var server, user, deviceName string
 	cmd := &cobra.Command{
 		Use:   "add <name> <messenger>",
 		Short: "Add a messenger account to a persistent agent, or set its credential again",
@@ -202,6 +215,18 @@ func newAgentMessengerAddCmd() *cobra.Command {
 			}
 			if ok, why := homeMessengerAllowed(home)(k.Name); !ok {
 				return engine.Classify(engine.ExitUsage, fmt.Errorf("%s: %s", k.Title, why))
+			}
+			if k.Sidecar {
+				if server != "" || user != "" {
+					return engine.Classify(engine.ExitUsage, fmt.Errorf("--homeserver and --user are for a Matrix account, not %s", k.Title))
+				}
+				if !link {
+					return engine.Classify(engine.ExitUsage, fmt.Errorf("%s has no token to paste: Agentry links a device to your %s account, and you scan its code in the app: agentry agent messenger add %s %s --link", k.Title, k.Title, a.Name, k.Name))
+				}
+				return addSignalDevice(cmd, a, k, home, yes, deviceName)
+			}
+			if link || cmd.Flags().Changed("device-name") {
+				return engine.Classify(engine.ExitUsage, fmt.Errorf("--link and --device-name are for Signal, which links a device, not %s", k.Title))
 			}
 			if k.NamesServer {
 				if server, err = checkHomeserver(server); err != nil {
@@ -259,6 +284,8 @@ func newAgentMessengerAddCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "agree to what the messenger carries without being asked")
 	cmd.Flags().StringVar(&server, "homeserver", "", "a Matrix account's homeserver, as https://matrix.example.org")
+	cmd.Flags().BoolVar(&link, "link", false, "Signal: link a device to your Signal account by scanning a code in the Signal app")
+	cmd.Flags().StringVar(&deviceName, "device-name", defaultSignalDeviceName, "Signal: the name the linked device has in the app's list of linked devices")
 	cmd.Flags().StringVar(&user, "user", "", "a Matrix account's user id, to sign in with its password instead of pasting an access token")
 	return cmd
 }
@@ -273,6 +300,8 @@ func pairHint(k messenger.Kind, acct persistent.MessengerAccount) string {
 		return "In Slack, open " + name + " under Apps, and in its Messages tab send"
 	case messenger.KindMatrix:
 		return "From your own Matrix account, start a direct chat with " + name + ", with encryption off, and send"
+	case messenger.KindSignal:
+		return "From your own Signal account, which must not be the one " + name + " is linked to (Signal has no chat with oneself that a linked device reads: use a number of its own for the agent), open a chat with " + name + " and send"
 	}
 	return "From your own " + k.Title + " account, send " + name
 }
@@ -288,6 +317,8 @@ func removeHint(k messenger.Kind) string {
 		return " (the app, at api.slack.com/apps)"
 	case messenger.KindMatrix:
 		return " (its session too, in your Matrix client's sessions)"
+	case messenger.KindSignal:
+		return " (Settings, Linked devices, in the Signal app)"
 	}
 	return ""
 }
@@ -488,6 +519,9 @@ func newAgentMessengerTestCmd() *cobra.Command {
 			if err != nil {
 				return engine.Classify(engine.ExitUsage, fmt.Errorf("the %s credential is not in %s (%v): agentry agent messenger add %s %s%s", k.Title, persistent.KeptIn, err, a.Name, k.Name, onThisRunhost()))
 			}
+			if k.Sidecar {
+				return testSignal(cmd, a, k, home, acct, token)
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
 			defer cancel()
 			cred := messenger.Credential{Kind: k.Name, Token: token, Server: acct.Server}
@@ -534,6 +568,13 @@ func newAgentMessengerRemoveCmd() *cobra.Command {
 			}
 			if err := agentSecrets.Delete(persistent.MessengerKeychainAccount(a.Name, k.Name)); err != nil {
 				return engine.Classify(engine.ExitCLI, err)
+			}
+			var kept error
+			if k.Sidecar {
+				kept = removeSignalStores(cmd, home, a)
+				if kept != nil {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "The device's keys are still on this computer's container engine: %v\n", kept)
+				}
 			}
 			if flags.jsonOut {
 				return emitJSON(cmd.OutOrStdout(), struct {

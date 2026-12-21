@@ -514,6 +514,9 @@ func runhostAgentValue(cmd *cobra.Command, runhostName, sub string, args, fwd []
 		if !ok {
 			return "", fwd, nil
 		}
+		if k.Sidecar {
+			return "", fwd, engine.Classify(engine.ExitUsage, fmt.Errorf("%s links a device on the computer that runs the agent's container engine, which scans a code from this terminal: run it without --on", k.Title))
+		}
 		user, rest := messengerUser(sub, fwd)
 		server := flagValue(rest, "homeserver")
 		if user != "" {

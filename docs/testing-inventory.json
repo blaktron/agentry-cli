@@ -717,6 +717,16 @@
           "dependencyHints": []
         },
         {
+          "path": "cmd/agentry/qrcode_test.go",
+          "tests": [
+            "TestRenderQRIsASquareOfBlackOnWhite"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "cmd/agentry/run_context_window_test.go",
           "tests": [
             "TestRunContextWindow",
@@ -851,6 +861,21 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "cmd/agentry/cmd_agent_messenger_signal_test.go",
+          "tests": [
+            "TestAgentMessengerAddSignalLinksADevice",
+            "TestAgentMessengerRemoveSignalRemovesItsKeys",
+            "TestAgentMessengerSignalIsNotOfferedOnARunhost",
+            "TestAgentMessengerAddSignalJSONKeepsStdoutToTheResult"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)"
+          ]
         },
         {
           "path": "cmd/agentry/cmd_agent_messenger_test.go",
@@ -7917,6 +7942,38 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/messenger_signal_live_test.go",
+          "tests": [
+            "TestLiveSignalDaemonAndRoleMeetOnTheSocket"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "real docker daemon",
+            "source/file contract",
+            "explicit skip"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/messenger_signal_test.go",
+          "tests": [
+            "TestSignalAccountRunsAsARelayADaemonAndARoleWithNoNetwork",
+            "TestSignalAccountRunsUnderThePolicysRuntime",
+            "TestSignalNeedsItsImageAndItsVolume",
+            "TestLinkSignalGivesTheCodeAndAnswersTheAccount",
+            "TestLinkSignalReportsAFailureAndTheEmptyStore"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "explicit skip"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/messenger_test.go",
           "tests": [
             "TestMessengerTokenReachesTheRoleAlone",
@@ -10472,6 +10529,20 @@
           ]
         },
         {
+          "path": "pkg/runner/persistent/messenger_signal_test.go",
+          "tests": [
+            "TestSignalConsentSaysWhereTheKeysAre",
+            "TestSignalVolumesAreOfOneAgentAndHome",
+            "TestResetAllRemovesTheSignalStore"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)"
+          ]
+        },
+        {
           "path": "pkg/runner/persistent/messenger_test.go",
           "tests": [
             "TestAMessengerMessageBecomesATurnAndTheAnswerGoesBack",
@@ -11276,6 +11347,17 @@
           "dependencyHints": [
             "source/file contract"
           ]
+        },
+        {
+          "path": "pkg/runner/policy/signalcli_test.go",
+          "tests": [
+            "TestSignalCLIImageIsPinnedByDigest",
+            "TestSignalCLIImageOfAPolicyMustBePinnedByDigest"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         },
         {
           "path": "pkg/runner/policy/signin_test.go",
@@ -13511,6 +13593,34 @@
           ]
         },
         {
+          "path": "runnerimage/messenger/signal_test.go",
+          "tests": [
+            "TestSignalTheRoleSaysWhichAccountItDrives",
+            "TestSignalRefusesAnAccountTheDaemonDoesNotHold",
+            "TestSignalNeedsTheDaemonsSocket",
+            "TestSignalUnpairedSenderNeverReachesTheAgent",
+            "TestSignalPassesOverWhatIsNotAConversationWithThePerson",
+            "TestSignalIgnoresAnotherAccountsNotifications",
+            "TestSignalAPairingCodeGoesToTheSupervisor",
+            "TestSignalSendsOnlyToThePairedPersonAsPlainText",
+            "TestSignalSplitsALongAnswerAtItsMessageSize",
+            "TestSignalAFailedDeliveryIsReportedNotHidden",
+            "TestSignalShowsTypingToThePairedChatAlone",
+            "TestSignalAFileArrivesFromThePairedPersonAndGoesOutAsADataURI",
+            "TestSignalAFileFromAnUnpairedSenderIsNeverFetched",
+            "TestSignalAnAnswerIsNotMixedWithAMessageThatArrivesBetween",
+            "TestSignalCredentialShapes",
+            "TestSignalIsASidecarKindWithItsHostsAndNoServer"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
           "path": "runnerimage/messenger/slack_test.go",
           "tests": [
             "TestSlackSaysWhoTheAppIs",
@@ -13684,6 +13794,18 @@
             "HTTP transport",
             "real-time wait"
           ]
+        },
+        {
+          "path": "runnerimage/netproxy/tlsroute_test.go",
+          "tests": [
+            "TestTLSRouteCarriesAnAllowedHostToItsAddress",
+            "TestTLSRouteRefusesBeforeAnyUpstreamByte",
+            "TestTLSRouteRefusesAHostThatResolvesToAPrivateAddress"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -15349,6 +15471,7 @@
         "coder-image",
         "gog-image",
         "ms365-image",
+        "signal-cli-image",
         "codex-image",
         "harness-image",
         "typst-image",
@@ -15472,6 +15595,11 @@
     },
     {
       "path": "scripts/verify-ripgrep-image.sh",
+      "disposition": "retain",
+      "kind": "acceptance, image or self-test check"
+    },
+    {
+      "path": "scripts/verify-signal-cli-image.sh",
       "disposition": "retain",
       "kind": "acceptance, image or self-test check"
     },
