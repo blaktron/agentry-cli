@@ -66,7 +66,7 @@ func signalParams(t *testing.T) MessengerParams {
 }
 
 func specNamed(f *dockerx.Fake, suffix string) (dockerx.RunSpec, bool) {
-	for _, r := range runsOf(f) {
+	for _, r := range f.Runs() {
 		if strings.HasSuffix(r.Name, suffix) {
 			return r, true
 		}
