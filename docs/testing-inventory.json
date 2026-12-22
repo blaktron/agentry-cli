@@ -7974,6 +7974,7 @@
           "fixtureEntryPoint": false,
           "dependencyHints": [
             "docker interface (real or fake)",
+            "real-time wait",
             "explicit skip"
           ]
         },
