@@ -269,3 +269,7 @@ agentry/coder@1.8.0 sha256:c9c1714c8c30421e90929b5ece174e29e6febafb51aa69224c0aa
 agentry/assistant@1.27.0 sha256:69f0003130011c6994af88cbba20eeac2227f91e7b9209e0ec09b56193563182
 # 1.9.0, over 1.8.0: the Coding agent says the same of files on a messenger.
 agentry/coder@1.9.0 sha256:89ab77a07d183bac948c4149754ff448315fb0550e34a8dbe11ceca79cd959cf
+# 1.28.0, over 1.27.0: the Assistant names Signal among the messengers.
+agentry/assistant@1.28.0 sha256:ba5a2d01a559bc0ad2c2c7afeadd7a9542309e1b0ee33ac22025ccc7a39591e4
+# 1.10.0, over 1.9.0: the Coding agent names Signal among the messengers.
+agentry/coder@1.10.0 sha256:3d293251e1aade5791474c3b4a80e81d70a743b08d2d87cda7875cd704c6d4fd
