@@ -744,9 +744,15 @@ type OverseerUsage struct {
 	// Requests counts its model requests.
 	Requests int `json:"requests"`
 	// InputTokens and OutputTokens are its requests' tokens, the input
-	// cached or not.
-	InputTokens  int64 `json:"inputTokens"`
-	OutputTokens int64 `json:"outputTokens"`
+	// cached or not. CachedInputTokens is the part of InputTokens its
+	// model's server read from its cache and CacheWriteInputTokens the
+	// part it wrote to it, as Usage's are of the whole run's; a request
+	// whose server said nothing of its cache adds to InputTokens and to
+	// neither. The run's own figures hold these too.
+	InputTokens           int64 `json:"inputTokens"`
+	OutputTokens          int64 `json:"outputTokens"`
+	CachedInputTokens     int64 `json:"cachedInputTokens,omitempty"`
+	CacheWriteInputTokens int64 `json:"cacheWriteInputTokens,omitempty"`
 	// CostUSD is what its requests cost at its model's prices; absent when
 	// the policy gave none.
 	CostUSD float64 `json:"costUsd,omitempty"`
@@ -773,11 +779,16 @@ type OverseerUsage struct {
 }
 
 // Add counts one request of the overseer's, asked for what: "summary" or
-// "own", the harness's words for it.
-func (o *OverseerUsage) Add(what string, in, out int64, cost float64) {
+// "own", the harness's words for it. cached and written are what its server
+// read from and wrote to its cache, counted when cacheReported.
+func (o *OverseerUsage) Add(what string, in, out, cached, written int64, cacheReported bool, cost float64) {
 	o.Requests++
 	o.InputTokens += in
 	o.OutputTokens += out
+	if cacheReported {
+		o.CachedInputTokens += cached
+		o.CacheWriteInputTokens += written
+	}
 	o.CostUSD = max(o.CostUSD, cost)
 	switch what {
 	case "summary":
@@ -796,6 +807,7 @@ func (o *OverseerUsage) Add(what string, in, out int64, cost float64) {
 // Plus is the two shares together.
 func (o OverseerUsage) Plus(p OverseerUsage) OverseerUsage {
 	return OverseerUsage{Requests: o.Requests + p.Requests, InputTokens: o.InputTokens + p.InputTokens, OutputTokens: o.OutputTokens + p.OutputTokens,
+		CachedInputTokens: o.CachedInputTokens + p.CachedInputTokens, CacheWriteInputTokens: o.CacheWriteInputTokens + p.CacheWriteInputTokens,
 		CostUSD: o.CostUSD + p.CostUSD, Summaries: o.Summaries + p.Summaries, Views: o.Views + p.Views, Checks: o.Checks + p.Checks, Guidance: o.Guidance + p.Guidance,
 		Rungs: o.Rungs + p.Rungs, Readings: o.Readings + p.Readings, NotYet: o.NotYet + p.NotYet, Unmet: o.Unmet + p.Unmet,
 		UnmetReason: cmpOr(p.UnmetReason, o.UnmetReason), Failed: o.Failed + p.Failed}

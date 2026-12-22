@@ -111,3 +111,23 @@ func TestTheOverseersReadingAtATurnsEndIsAskedForAndHeard(t *testing.T) {
 		t.Errorf("guidance: %+v", evs)
 	}
 }
+
+// The cache reads and writes of an overseer's request are reported with its
+// input, as a request of the run's own are, so a count of one is of the same
+// requests as a count of the other.
+func TestAnOverseerRequestReportsItsCacheWithItsInput(t *testing.T) {
+	events := func(u proto.Usage) []Event {
+		u.Role, u.Request = proto.RoleOverseer, proto.OccasionCheck
+		line, _ := json.Marshal(proto.Event{V: proto.Version, Seq: 1, Type: proto.TypeUsage, Usage: &u})
+		return (&agentryHarnessAdapter{}).Events(line)
+	}
+	evs := events(proto.Usage{Input: 300, CacheRead: 100, CacheWrite: 20, Output: 40, CacheReported: true})
+	if len(evs) != 1 || evs[0].InputTokens != 420 || evs[0].CachedInputTokens != 100 || evs[0].CacheWriteInputTokens != 20 || !evs[0].CacheReported {
+		t.Errorf("a server that reported its cache: %+v", evs)
+	}
+	// One that said nothing of it has no count made up for it.
+	evs = events(proto.Usage{Input: 300, Output: 40})
+	if len(evs) != 1 || evs[0].InputTokens != 300 || evs[0].CacheReported || evs[0].CachedInputTokens != 0 {
+		t.Errorf("a server that did not: %+v", evs)
+	}
+}

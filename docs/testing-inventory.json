@@ -2492,7 +2492,8 @@
             "TestWithAnOverseerTheRunsModelIsSummarisedAtItsWorkingSize",
             "TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest",
             "TestTheOverseerWordsTheMessageOfALoopRung",
-            "TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd"
+            "TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd",
+            "TestAnOverseersCacheReadsAreCountedAndPricedAtTheCacheRate"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -4996,7 +4997,8 @@
             "TestWithNoOverseerTheConfigurationNamesNone",
             "TestAnOverseerWithASmallerWindowOrAnUnreachableProviderIsRefused",
             "TestAnOverseerRequestIsTheRunsAndItsShareIsAnEventOfItsOwn",
-            "TestTheOverseersReadingAtATurnsEndIsAskedForAndHeard"
+            "TestTheOverseersReadingAtATurnsEndIsAskedForAndHeard",
+            "TestAnOverseerRequestReportsItsCacheWithItsInput"
           ],
           "fuzz": [],
           "benchmarks": [],

@@ -19,9 +19,13 @@ func (overseerLines) Events(line []byte) []adapter.Event {
 	case "run":
 		return []adapter.Event{{Kind: adapter.EventUsage, InputTokens: 100, OutputTokens: 10, ContextTokens: 5000, CostUSD: 0.10, CachedInputTokens: 40, CacheReported: true}}
 	case "summary":
-		return []adapter.Event{{Kind: adapter.EventUsage, Role: "overseer", Text: "summary", InputTokens: 900, OutputTokens: 50, ContextTokens: 90000, CostUSD: 0.30, RoleCostUSD: 0.20}}
+		return []adapter.Event{{Kind: adapter.EventUsage, Role: "overseer", Text: "summary", InputTokens: 900, OutputTokens: 50, ContextTokens: 90000, CostUSD: 0.30, RoleCostUSD: 0.20, CachedInputTokens: 300, CacheWriteInputTokens: 50, CacheReported: true}}
 	case "own":
-		return []adapter.Event{{Kind: adapter.EventUsage, Role: "overseer", Text: "own", InputTokens: 800, OutputTokens: 60, CostUSD: 0.45, RoleCostUSD: 0.35}}
+		return []adapter.Event{{Kind: adapter.EventUsage, Role: "overseer", Text: "own", InputTokens: 800, OutputTokens: 60, CostUSD: 0.45, RoleCostUSD: 0.35, CachedInputTokens: 200, CacheReported: true}}
+	case "bare":
+		// A server that says nothing of its cache: its input counts, and
+		// no cache count is made up for it.
+		return []adapter.Event{{Kind: adapter.EventUsage, Role: "overseer", Text: "check", InputTokens: 70, OutputTokens: 5, CachedInputTokens: 33}}
 	case "failed":
 		return []adapter.Event{{Kind: adapter.EventOverseerFailed, Text: "busy"}}
 	}
@@ -30,20 +34,20 @@ func (overseerLines) Events(line []byte) []adapter.Event {
 
 func TestTheEnvelopeGivesTheOverseersShareApartAndCountsItInTheRuns(t *testing.T) {
 	c := &eventCollector{adapter: overseerLines{}, events: io.Discard}
-	c.consume(strings.NewReader("run\nsummary\nown\nrun\nfailed\n"))
+	c.consume(strings.NewReader("run\nsummary\nown\nrun\nbare\nfailed\n"))
 	u := c.usage()
 	// The run's totals include the overseer's tokens and its cost.
-	if u.InputTokens != 100+900+800+100 || u.OutputTokens != 10+50+60+10 || u.CostUSD != 0.45 {
+	if u.InputTokens != 100+900+800+100+70 || u.OutputTokens != 10+50+60+10+5 || u.CostUSD != 0.45 {
 		t.Errorf("totals: %d in, %d out, $%v", u.InputTokens, u.OutputTokens, u.CostUSD)
 	}
-	want := receipt.OverseerUsage{Requests: 2, InputTokens: 1700, OutputTokens: 110, CostUSD: 0.35, Summaries: 1, Views: 1, Failed: 1}
+	want := receipt.OverseerUsage{Requests: 3, InputTokens: 1770, OutputTokens: 115, CachedInputTokens: 500, CacheWriteInputTokens: 50, CostUSD: 0.35, Summaries: 1, Views: 1, Checks: 1, Failed: 1}
 	if u.Overseer != want {
 		t.Errorf("overseer share %+v, want %+v", u.Overseer, want)
 	}
-	// Its requests say nothing of the conversation's size or the run's
-	// model's cache.
-	if u.PeakContextTokens != 5000 || u.CachedInputTokens == nil || *u.CachedInputTokens != 80 {
-		t.Errorf("peak %d, cached %v", u.PeakContextTokens, u.CachedInputTokens)
+	// Its requests say nothing of the conversation's size, but its cache
+	// reads and writes are counted with the run's, as its input is.
+	if u.PeakContextTokens != 5000 || u.CachedInputTokens == nil || *u.CachedInputTokens != 80+500 || u.CacheWriteInputTokens != 50 {
+		t.Errorf("peak %d, cached %v, written %d", u.PeakContextTokens, u.CachedInputTokens, u.CacheWriteInputTokens)
 	}
 }
 

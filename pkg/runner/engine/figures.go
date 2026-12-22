@@ -48,12 +48,12 @@ func (f *runFigures) record(ev adapter.Event, mask func(string) string) {
 			f.errors++
 		}
 	case adapter.EventUsage:
-		if ev.Role != "" {
-			// Another model's request says nothing of the run's
-			// conversation or of the run's model's cache.
-			return
+		// Another model's request says nothing of the run's conversation,
+		// but its input is in the run's input, so its cache reads and
+		// writes are in the run's too.
+		if ev.Role == "" {
+			f.peak = max(f.peak, ev.ContextTokens)
 		}
-		f.peak = max(f.peak, ev.ContextTokens)
 		if ev.CacheReported {
 			f.cacheSeen = true
 			f.cached += ev.CachedInputTokens

@@ -588,3 +588,39 @@ func TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd(t *testing.T) {
 		t.Errorf("a reply with no verdict was acted on")
 	}
 }
+
+func TestAnOverseersCacheReadsAreCountedAndPricedAtTheCacheRate(t *testing.T) {
+	over := scriptedmodel.New(t, scriptedmodel.Repeat(4, scriptedmodel.Text(stalledLedger).WithUsage(scriptedmodel.Usage{Input: 200, CacheRead: 5000, CacheWrite: 100, Output: 40}))...)
+	small := scriptedmodel.Usage{Input: 100, CacheRead: 900, Output: 10}
+	steps := []scriptedmodel.Step{}
+	for i := 1; i <= 6; i++ {
+		steps = append(steps, asks(fmt.Sprintf("c%d", i), "fs_read", fmt.Sprintf(`{"path":"f%d.txt"}`, i)).WithUsage(small))
+	}
+	model := scriptedmodel.New(t, append(steps, scriptedmodel.Text("Done.").WithUsage(small))...)
+	prices := map[string]any{"input": 10.0, "cacheRead": 1.0, "cacheWrite": 12.5, "output": 50.0}
+	code, events, stderr := run(t, model, newGateway(t, "fs_read"), runOpts{
+		dir: t.TempDir(), task: "Read the files.",
+		configEdit: both(overseerOn(over, map[string]any{"checkEvery": 2}), func(c map[string]any) {
+			c["overseer"].(map[string]any)["model"].(map[string]any)["prices"] = prices
+		}),
+	})
+	if code != harness.ExitAnswered {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	for _, ev := range events {
+		if ev.Type != proto.TypeUsage || ev.Usage == nil || ev.Usage.Role != proto.RoleOverseer {
+			continue
+		}
+		u := ev.Usage
+		if u.Input != 200 || u.CacheRead != 5000 || u.CacheWrite != 100 || !u.CacheReported {
+			t.Errorf("the overseer's counts: %+v", u)
+		}
+		// Each kind of input at its own price, per million tokens.
+		want := (200*10.0 + 5000*1.0 + 100*12.5 + 40*50.0) / 1e6
+		if math.Abs(u.RoleCostUSD-want) > 1e-9 {
+			t.Errorf("the overseer's request cost $%v, want $%v", u.RoleCostUSD, want)
+		}
+		return
+	}
+	t.Errorf("no overseer request in %s", types(events))
+}
