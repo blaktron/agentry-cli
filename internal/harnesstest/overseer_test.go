@@ -589,6 +589,102 @@ func TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd(t *testing.T) {
 	}
 }
 
+// reasoningOverseer plays an overseer on a model that thinks before it
+// answers: the thinking is thought tokens, counted against the request's
+// output limit as a server counts it. A request whose limit is smaller than
+// the thinking ends there with no answer; a larger one answers with reply.
+func reasoningOverseer(t *testing.T, thought int, reply string) *scriptedmodel.Server {
+	t.Helper()
+	think := strings.Repeat("thinking it over. ", 8)
+	return scriptedmodel.New(t, scriptedmodel.Repeat(8, scriptedmodel.Chosen(func(r scriptedmodel.Request) scriptedmodel.Step {
+		if r.MaxTokens < thought {
+			return scriptedmodel.Cut("").WithReasoning(think).WithUsage(scriptedmodel.Usage{Input: 300, Output: r.MaxTokens})
+		}
+		return scriptedmodel.Text(reply).WithReasoning(think).WithUsage(scriptedmodel.Usage{Input: 300, Output: thought + 40})
+	}))...)
+}
+
+// roomy is a configuration edit that lets the overseer's model write as much
+// as a reasoning model needs.
+func roomy(over *scriptedmodel.Server, extra map[string]any) func(map[string]any) {
+	on := overseerOn(over, extra)
+	return func(c map[string]any) {
+		on(c)
+		c["overseer"].(map[string]any)["model"].(map[string]any)["maxOutputTokens"] = 32768
+	}
+}
+
+func failedWarnings(events []proto.Event, reason string) (n int) {
+	for _, ev := range events {
+		if ev.Type == proto.TypeWarning && ev.Code == proto.WarnOverseerFailed && ev.Reason == reason {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAnOverseerThatReasonsHasRoomToThinkAndAnswer(t *testing.T) {
+	// The thinking alone is more than the answer's own allowance.
+	over := reasoningOverseer(t, 1500, stalledLedger)
+	small := scriptedmodel.Usage{Input: 100, Output: 10}
+	steps := []scriptedmodel.Step{}
+	for i := 1; i <= 6; i++ {
+		steps = append(steps, asks(fmt.Sprintf("c%d", i), "fs_read", fmt.Sprintf(`{"path":"f%d.txt"}`, i)).WithUsage(small))
+	}
+	steps = append(steps, scriptedmodel.Text("Done.").WithUsage(small))
+	model := scriptedmodel.New(t, steps...)
+	code, events, stderr := run(t, model, newGateway(t, "fs_read"), runOpts{
+		dir: t.TempDir(), task: "Read the files.", configEdit: roomy(over, map[string]any{"checkEvery": 2}),
+	})
+	if code != harness.ExitAnswered {
+		t.Fatalf("exit %d, stderr: %s", code, stderr)
+	}
+	if n := failedWarnings(events, proto.OccasionCheck); n != 0 {
+		t.Errorf("%d checks failed on the output limit", n)
+	}
+	for i, r := range over.Requests() {
+		// Bounded: the room is a fixed amount beyond the answer's.
+		if r.MaxTokens != proto.OverseerGuidanceTokens+proto.OverseerReasoningTokens {
+			t.Errorf("check %d asked for %d tokens", i+1, r.MaxTokens)
+		}
+	}
+}
+
+func TestAnOverseersReadingThatRunsToTheLimitIsAskedOnceMoreWithMoreRoom(t *testing.T) {
+	read := func(thought int) (*scriptedmodel.Server, []proto.Event, int) {
+		over := reasoningOverseer(t, thought, "NOT YET\nYou did not read b.txt, which the task names.")
+		model := scriptedmodel.New(t, scriptedmodel.Text("It holds A."), scriptedmodel.Text("It holds A and B."))
+		code, events, stderr := run(t, model, newGateway(t, "fs_read"), runOpts{
+			configEdit: roomy(over, nil),
+			answers:    []proto.Command{{Type: proto.CmdAccept, Reading: true}, {Type: proto.CmdAccept}},
+		})
+		if code != harness.ExitAnswered {
+			t.Fatalf("exit %d, stderr: %s", code, stderr)
+		}
+		return over, events, len(model.Requests())
+	}
+
+	// Thinking past the first limit: the second request answers.
+	over, events, asked := read(proto.OverseerGuidanceTokens + proto.OverseerReasoningTokens + 500)
+	reqs := over.Requests()
+	if len(reqs) != 2 || reqs[1].MaxTokens != 2*reqs[0].MaxTokens {
+		t.Fatalf("the overseer was asked %d times", len(reqs))
+	}
+	if failedWarnings(events, proto.OccasionEnding) != 0 || asked != 2 {
+		t.Errorf("the reading was lost: %d failed, the run asked %d times", failedWarnings(events, proto.OccasionEnding), asked)
+	}
+
+	// Thinking with no end: one more request, then the reading is given up,
+	// so the cost stays at two requests.
+	over, events, asked = read(1 << 20)
+	if n := len(over.Requests()); n != 2 {
+		t.Errorf("the overseer was asked %d times, want 2", n)
+	}
+	if failedWarnings(events, proto.OccasionEnding) != 1 || asked != 1 {
+		t.Errorf("%d failed warnings, the run asked %d times", failedWarnings(events, proto.OccasionEnding), asked)
+	}
+}
+
 func TestAnOverseersCacheReadsAreCountedAndPricedAtTheCacheRate(t *testing.T) {
 	over := scriptedmodel.New(t, scriptedmodel.Repeat(4, scriptedmodel.Text(stalledLedger).WithUsage(scriptedmodel.Usage{Input: 200, CacheRead: 5000, CacheWrite: 100, Output: 40}))...)
 	small := scriptedmodel.Usage{Input: 100, CacheRead: 900, Output: 10}

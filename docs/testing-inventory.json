@@ -2493,6 +2493,8 @@
             "TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest",
             "TestTheOverseerWordsTheMessageOfALoopRung",
             "TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd",
+            "TestAnOverseerThatReasonsHasRoomToThinkAndAnswer",
+            "TestAnOverseersReadingThatRunsToTheLimitIsAskedOnceMoreWithMoreRoom",
             "TestAnOverseersCacheReadsAreCountedAndPricedAtTheCacheRate"
           ],
           "fuzz": [],
