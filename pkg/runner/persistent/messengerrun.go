@@ -399,10 +399,21 @@ func (s *Supervisor) startMessengerConn(ctx context.Context, st MessengerStart) 
 	if s.opts.Docker == nil || pol == nil {
 		return nil, errors.New("this client starts no messenger")
 	}
-	l, err := engine.StartMessenger(ctx, s.opts.Docker, engine.MessengerParams{
+	p := engine.MessengerParams{
 		Kind: st.Kind, Token: st.Token, Server: st.Server, Peer: st.Peer, Dir: st.Dir, Log: st.Log,
 		Image: pol.RunnerImageTag(runnerimage.ContentVersion()), Policy: pol,
-	})
+	}
+	if st.Kind.Sidecar {
+		account, store, err := messenger.SignalCredentialParts(st.Token)
+		if err != nil {
+			return nil, err
+		}
+		p.Token = account
+		p.SignalImage = pol.Images.SignalCLIImage()
+		p.SignalVolume = SignalVolumeIn(s.opts.Home, s.opts.Agent.Name, store)
+		p.VolumeLabels = engine.PersistentVolumeLabels(s.opts.Agent.Name, HomeID(s.opts.Home))
+	}
+	l, err := engine.StartMessenger(ctx, s.opts.Docker, p)
 	if err != nil {
 		return nil, err
 	}

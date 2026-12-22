@@ -704,6 +704,13 @@ func reset(ctx context.Context, home, name string, d dockerx.Client, kind resetK
 			return fmt.Errorf("remove the %s agent's volume %s: %w", name, v, err)
 		}
 	}
+	if kind != resetHistory {
+		// A reset configuration has no messenger, so the device a Signal
+		// messenger linked goes with it.
+		if err := RemoveSignalVolumes(ctx, d, home, name, ""); err != nil {
+			return err
+		}
+	}
 	files := []string{transcriptFile, shareVerdictsFile, tasksFile, memorySeededFile}
 	if kind == resetAll {
 		files = append(files, usageFile)

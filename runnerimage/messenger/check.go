@@ -61,6 +61,11 @@ func CheckCredentialShape(kind, token string) error {
 			return errors.New("that is not a Matrix access token: one is printable text of at least 16 characters, with no space")
 		}
 		return nil
+	case KindSignal:
+		if _, _, err := SignalCredentialParts(token); err != nil {
+			return err
+		}
+		return nil
 	}
 	return fmt.Errorf("%q is not a messenger this build knows", kind)
 }
@@ -69,6 +74,14 @@ func CheckCredentialShape(kind, token string) error {
 // own wherever it would appear: a Slack credential's two tokens, any other
 // credential whole.
 func CredentialParts(kind, token string) []string {
+	if kind == KindSignal {
+		// The account's number is the person's own and is no secret; the
+		// store's id names the volume that holds the device's keys.
+		if _, store, err := SignalCredentialParts(token); err == nil {
+			return []string{store}
+		}
+		return nil
+	}
 	if kind == KindSlack {
 		if app, bot, err := SlackTokens(token); err == nil {
 			return []string{token, app, bot}
@@ -96,7 +109,10 @@ func clientFor(c Credential, api string) (client, error) {
 			api = c.Server
 		}
 	}
-	return newClient(k.Name, api, c.Token, "")
+	if k.Sidecar {
+		return nil, fmt.Errorf("%s runs in a container of its own, which the CLI starts to ask it", k.Title)
+	}
+	return newClient(k.Name, api, c.Token, "", "")
 }
 
 // Check asks the service who the account is, as the role does when it
@@ -121,4 +137,33 @@ func SendTest(ctx context.Context, c Credential, api, chat, text string) error {
 		return err
 	}
 	return cl.send(ctx, chat, Part{Rich: strings.TrimSpace(escapeFor(k.Format, text)), Plain: text})
+}
+
+// signalAccountID is a Signal account as signal-cli names it: its phone
+// number, or for an account with none, its account id.
+var signalAccountID = regexp.MustCompile(`^(\+[0-9]{6,15}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
+
+// signalStoreID names the volume that holds the linked device's keys: 128
+// random bits, in hex.
+var signalStoreID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// SignalCredential is a Signal messenger's credential as the keychain
+// keeps it: the account signal-cli names and the id of the volume that holds
+// the linked device's keys, joined by a space.
+func SignalCredential(account, store string) (string, error) {
+	cred := account + " " + store
+	if _, _, err := SignalCredentialParts(cred); err != nil {
+		return "", err
+	}
+	return cred, nil
+}
+
+// SignalCredentialParts splits a Signal credential into the account and the
+// store's id.
+func SignalCredentialParts(cred string) (account, store string, err error) {
+	account, store, ok := strings.Cut(strings.TrimSpace(cred), " ")
+	if !ok || !signalAccountID.MatchString(account) || !signalStoreID.MatchString(store) {
+		return "", "", errors.New("that is not a Signal device: it is made by linking one (agentry agent messenger add <name> signal)")
+	}
+	return account, store, nil
 }

@@ -204,6 +204,21 @@ func (f *Fake) FindRun(substr string) (RunSpec, bool) {
 	return RunSpec{}, false
 }
 
+// Runs returns a snapshot of every Run* or Create call's spec, in order,
+// taken under the lock so a test can read it while a started container's
+// goroutine is still recording.
+func (f *Fake) Runs() []RunSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []RunSpec
+	for _, c := range f.Calls {
+		if strings.HasPrefix(c.Op, "Run") || c.Op == "Create" {
+			out = append(out, c.Run)
+		}
+	}
+	return out
+}
+
 // Available implements Client.
 func (f *Fake) Available(context.Context) error {
 	f.record("Available", "", RunSpec{})

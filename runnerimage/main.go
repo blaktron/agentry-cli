@@ -55,8 +55,10 @@ const usageText = `usage: agentry-runner <mode> [flags]
 
   tools --spec <path>
         serve the MCP tools on stdio, configured by the compiled spec file
-  proxy --allow <host[:port],...> [--addr :3128] [--forward LISTEN=TARGET] [--public-only]
-        run the CONNECT egress allowlist proxy (llm-proxy); --forward adds
+  proxy --allow <host[:port],...> [--addr :3128] [--forward LISTEN=TARGET] [--public-only] [--tls-route]
+        run the CONNECT egress allowlist proxy (llm-proxy); --tls-route
+        serves a TLS router instead, which passes a connection whose
+        handshake names an allowed host to that host's port 443; --forward adds
         a plain TCP pipe (the host's door to the gateway, which never
         leaves the run network)
   bridge --url <https address> [--token-file <path> [--oauth]]
@@ -83,11 +85,13 @@ const usageText = `usage: agentry-runner <mode> [flags]
         then serve the desktop link's socket at /run/agentry-desktop/link.sock
         and carry each tool call over stdio to the CLI, which answers it
         from Agentry Desktop; it has no network
-  messenger --proxy <url>
+  messenger --proxy <url> | --signal-socket <path>
         (a persistent agent's messenger role) hold one messenger account's
         connection: the start line on stdin carries its credential, then the
         paired person's messages go out on stdout and the replies come in on
-        stdin; its one route out is the relay at --proxy
+        stdin; its one route out is the relay at --proxy, or, for Signal,
+        none: it drives the signal-cli daemon's socket at --signal-socket
+        and has no network
   hostlink
         (the host link's container) serve the target-host tools on stdio,
         from /run/agentry/hostspec.json and the run's /run/agentry/hosts;
@@ -508,13 +512,14 @@ func runDesktopLinkRelay(args []string) error {
 func runMessenger(args []string) error {
 	fs := flag.NewFlagSet("messenger", flag.ContinueOnError)
 	proxy := fs.String("proxy", "", "the relay's http:// address, the role's only route out")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *proxy == "" {
-		fmt.Fprintln(os.Stderr, "agentry-runner messenger: takes --proxy and nothing else")
+	socket := fs.String("signal-socket", "", "the socket of the signal-cli daemon in a container beside this one, the role's only route to Signal: it has no network")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || (*proxy == "") == (*socket == "") {
+		fmt.Fprintln(os.Stderr, "agentry-runner messenger: takes --proxy or --signal-socket, one of them, and nothing else")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	return messenger.Serve(ctx, os.Stdin, os.Stdout, os.Stderr, messenger.Config{Proxy: *proxy})
+	return messenger.Serve(ctx, os.Stdin, os.Stdout, os.Stderr, messenger.Config{Proxy: *proxy, Socket: *socket})
 }
 
 // runBridge serves one remote MCP server on stdio until the gateway closes
@@ -549,6 +554,7 @@ func runProxy(args []string) error {
 	unresolved := fs.String("unresolved", "", "comma-separated allowed hosts the machine that started the proxy could not resolve; a failed lookup of one is answered in plain words")
 	addr := fs.String("addr", ":3128", "listen address")
 	publicOnly := fs.Bool("public-only", false, "dial a permitted host only at a public address, refusing one that resolves to any other (an input source's fetch step)")
+	tlsRoute := fs.Bool("tls-route", false, "serve a TLS router instead of a CONNECT proxy: a client's handshake names the host it wants, and the router passes it to that host's port 443 when --allow lists it (a Signal TLS proxy, for signal-cli)")
 	// The browse proxy's scope: any of these makes the
 	// proxy one, and --allow, --plain-http and --public-only are refused
 	// beside them.
@@ -609,6 +615,17 @@ func runProxy(args []string) error {
 		os.Exit(2)
 	}
 	p := &netproxy.Proxy{Allow: hosts, PlainHTTP: plainHosts, Unresolved: splitList(*unresolved), PublicOnly: *publicOnly, NetworkOK: *networkOK, Logw: os.Stderr}
+	if *tlsRoute {
+		if len(plainHosts) > 0 {
+			fmt.Fprintln(os.Stderr, "agentry-runner proxy: a TLS router takes no --plain-http")
+			os.Exit(2)
+		}
+		l, err := net.Listen("tcp", *addr)
+		if err != nil {
+			return err
+		}
+		return p.ServeTLSRoute(context.Background(), l)
+	}
 	return p.ListenAndServe(*addr)
 }
 

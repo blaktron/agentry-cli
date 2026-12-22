@@ -51,18 +51,27 @@ type Kind struct {
 	// MaxFileIn and MaxFileOut are the largest file, in bytes, the service
 	// lets the role fetch from the person and send to them.
 	MaxFileIn, MaxFileOut int64
+	// Sidecar says a program of the service's own, in a container beside the
+	// role, holds the account and its connection (signal-cli), and the role
+	// only drives it over a socket the two containers share. The role then
+	// has no network and no credential of its own: Hosts are what that other
+	// container reaches, through a relay, and the account's keys stay on its
+	// volume.
+	Sidecar bool
 }
 
 // The kinds: Telegram, through a bot the person makes with BotFather;
 // Discord, through a bot of an application the person makes in Discord's
 // developer portal; Slack, through an app the person makes in their
-// workspace from the manifest Agentry gives (SlackManifest); and Matrix,
-// through an account on any homeserver.
+// workspace from the manifest Agentry gives (SlackManifest); Matrix,
+// through an account on any homeserver; and Signal, through a device the
+// person links to a Signal account of its own.
 const (
 	KindTelegram = "telegram"
 	KindDiscord  = "discord"
 	KindSlack    = "slack"
 	KindMatrix   = "matrix"
+	KindSignal   = "signal"
 )
 
 // kinds are the messengers this build knows, in the order a person is shown
@@ -119,6 +128,29 @@ var kinds = []Kind{
 		Format:     FormatHTML,
 		Typing:     true,
 		// A homeserver's own limit applies; its refusal is reported.
+		MaxFileIn: MaxFileBytes, MaxFileOut: MaxFileBytes,
+	},
+	{
+		Name: KindSignal, Title: "Signal",
+		Sidecar: true,
+		// What signal-cli reaches once its device is linked: the messaging
+		// service's websocket, the storage service, the three attachment
+		// hosts, contact discovery and the two secure-value-recovery hosts.
+		// These are the hosts of Signal's own TLS proxy, less the ones a
+		// call, an update check and a link preview use.
+		Hosts: []string{
+			"chat.signal.org:443", "storage.signal.org:443",
+			"cdn.signal.org:443", "cdn2.signal.org:443", "cdn3.signal.org:443",
+			"cdsi.signal.org:443", "svr2.signal.org:443", "svrb.signal.org:443",
+		},
+		// A message longer than this is shown in the apps behind a "read
+		// more" attachment, so an answer is split before it.
+		MaxMessage: 2000,
+		EndToEnd:   true,
+		Account:    "linked device",
+		Format:     FormatPlain,
+		Typing:     true,
+		// Signal's attachments are far larger; the role holds a file whole.
 		MaxFileIn: MaxFileBytes, MaxFileOut: MaxFileBytes,
 	},
 }

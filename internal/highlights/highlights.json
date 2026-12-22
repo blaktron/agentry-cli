@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.7.74",
+      "highlights": [
+        "Reach your agent on Signal: link it to its own Signal account by scanning a code, with keys kept in their own container."
+      ]
+    },
+    {
       "version": "0.7.73",
       "highlights": [
         "A persistent agent's browser now runs with AI Review: every page it reads is reviewed before the agent sees it.",

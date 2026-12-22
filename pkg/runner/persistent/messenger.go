@@ -26,6 +26,7 @@ package persistent
 // from a messenger: it waits in Agentry, and the messenger is told so.
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -37,6 +38,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
+	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/runnerimage/messenger"
 )
 
@@ -132,6 +135,37 @@ func MessengerEntryID(kind string) string { return messengerPrefix + kind }
 // isMessengerEntry says id is a messenger's roster id.
 func isMessengerEntry(id string) bool { return strings.HasPrefix(id, messengerPrefix) }
 
+// SignalVolumePrefix starts the name of each volume that holds the keys of a
+// device an agent's Signal messenger linked: signal-cli's own store, which
+// no other container mounts.
+func SignalVolumePrefix(home, agent string) string {
+	return "agentry-persistent-" + agent + "-" + HomeID(home) + "-signal-"
+}
+
+// SignalVolumeIn is the volume of the Signal store whose id is store.
+func SignalVolumeIn(home, agent, store string) string {
+	return SignalVolumePrefix(home, agent) + store
+}
+
+// RemoveSignalVolumes removes the agent's Signal stores but keep's (""
+// keeps none): a re-link leaves the old device's keys where they were until
+// the new one works, and removing the messenger leaves none.
+func RemoveSignalVolumes(ctx context.Context, d dockerx.Client, home, agent, keep string) error {
+	names, err := d.VolumesByLabel(ctx, engine.PersistentLabel+"="+agent)
+	if err != nil {
+		return err
+	}
+	prefix := SignalVolumePrefix(home, agent)
+	for _, n := range names {
+		if strings.HasPrefix(n, prefix) && n != keep {
+			if err := d.VolumeRemove(ctx, n); err != nil {
+				return fmt.Errorf("remove the %s agent's Signal store %s: %w", agent, n, err)
+			}
+		}
+	}
+	return nil
+}
+
 // MessengerKeychainAccount is the keychain account a messenger account's
 // credential is kept under.
 func MessengerKeychainAccount(agent, kind string) string {
@@ -183,6 +217,21 @@ func messengerLine(k messenger.Kind, m MessengerAccount) string {
 	}
 	carrier, reader := k.Title, k.Title
 	hosts, _ := messenger.HostsFor(k, m.Server)
+	if k.Sidecar {
+		_ = account
+		who := "the " + k.Title + " account it is linked to"
+		if m.Name != "" {
+			who = m.Name
+		}
+		return "Takes your messages on " + k.Title + ", through a device Agentry linked to " + who + ", as turns of its conversation, and answers you there: " +
+			k.Title + " carries them, encrypted end to end, and the device holds the keys that read them. Only your own " + k.Title +
+			" account reaches it, once you pair it with a code Agentry shows; anyone else who writes to it is ignored, never answered, and so is every group. " +
+			"The agent may also write to you first there, to deliver what a task of its found or when you asked it to message you, a few messages an hour at most, and it can write to no one else. " +
+			"Files go both ways: a file you send there is checked for malware and put in the agent's share folder, if it has one, and the agent may send you a file of that folder. " +
+			"Nothing is approved from " + k.Title + ": what the agent asks your agreement to waits for you in Agentry. " +
+			"The device's keys stay on a volume of their own on this computer's container engine, unencrypted there, that one container alone mounts, signal-cli's, which reaches " +
+			strings.Join(hostNames(hosts), ", ") + " and nothing else; the agent is never given them, and removing the messenger removes the volume"
+	}
 	if k.NamesServer {
 		carrier, reader = "your homeserver, "+strings.Join(hostNames(hosts), ", ")+",", "it"
 	}

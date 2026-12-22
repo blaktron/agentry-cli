@@ -12,6 +12,7 @@ func TestCheckCredentialShapeKnowsEveryKind(t *testing.T) {
 		KindDiscord:  discordTestToken,
 		KindSlack:    slackTestCred,
 		KindMatrix:   matrixTestToken,
+		KindSignal:   "+15550100 " + strings.Repeat("ab", 16),
 	}
 	for _, k := range Names() {
 		v, ok := good[k]
