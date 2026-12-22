@@ -2494,7 +2494,8 @@
             "TestTheOverseerWordsTheMessageOfALoopRung",
             "TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd",
             "TestAnOverseerThatReasonsHasRoomToThinkAndAnswer",
-            "TestAnOverseersReadingThatRunsToTheLimitIsAskedOnceMoreWithMoreRoom"
+            "TestAnOverseersReadingThatRunsToTheLimitIsAskedOnceMoreWithMoreRoom",
+            "TestAnOverseersCacheReadsAreCountedAndPricedAtTheCacheRate"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -4998,7 +4999,8 @@
             "TestWithNoOverseerTheConfigurationNamesNone",
             "TestAnOverseerWithASmallerWindowOrAnUnreachableProviderIsRefused",
             "TestAnOverseerRequestIsTheRunsAndItsShareIsAnEventOfItsOwn",
-            "TestTheOverseersReadingAtATurnsEndIsAskedForAndHeard"
+            "TestTheOverseersReadingAtATurnsEndIsAskedForAndHeard",
+            "TestAnOverseerRequestReportsItsCacheWithItsInput"
           ],
           "fuzz": [],
           "benchmarks": [],

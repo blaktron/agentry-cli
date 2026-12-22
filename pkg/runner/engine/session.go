@@ -1374,7 +1374,7 @@ func (s *liveSession) handle(ev adapter.Event) {
 		s.outTok += ev.OutputTokens
 		s.totTok += ev.TotalTokens
 		if ev.Role == "overseer" {
-			s.overseer.Add(ev.Text, ev.InputTokens, ev.OutputTokens, ev.RoleCostUSD)
+			s.overseer.Add(ev.Text, ev.InputTokens, ev.OutputTokens, ev.CachedInputTokens, ev.CacheWriteInputTokens, ev.CacheReported, ev.RoleCostUSD)
 		}
 		s.usageSeen = true
 		// The reply the count is of is whole.

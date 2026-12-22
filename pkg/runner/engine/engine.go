@@ -1968,7 +1968,7 @@ func (c *eventCollector) record(ev adapter.Event) {
 		c.outTok += ev.OutputTokens
 		c.totTok += ev.TotalTokens
 		if ev.Role == "overseer" {
-			c.overseer.Add(ev.Text, ev.InputTokens, ev.OutputTokens, ev.RoleCostUSD)
+			c.overseer.Add(ev.Text, ev.InputTokens, ev.OutputTokens, ev.CachedInputTokens, ev.CacheWriteInputTokens, ev.CacheReported, ev.RoleCostUSD)
 		}
 		if ev.CostUSD > c.costUSD && !c.signIn {
 			c.costUSD = ev.CostUSD

@@ -560,9 +560,15 @@ func (a *agentryHarnessAdapter) Events(line []byte) []Event {
 		if u.Role != "" {
 			// The overseer's request: its tokens and cost are the run's,
 			// and its size says nothing of the run's conversation.
-			return []Event{{Kind: EventUsage, Role: u.Role, RoleCostUSD: u.RoleCostUSD, Text: u.Request,
+			out := Event{Kind: EventUsage, Role: u.Role, RoleCostUSD: u.RoleCostUSD, Text: u.Request,
 				InputTokens: u.Input + u.CacheRead + u.CacheWrite, OutputTokens: u.Output, CostUSD: u.CostUSD, Model: u.Model,
-				Started: agentryHarnessTime(u.Started), FirstByte: agentryHarnessTime(u.FirstByte), Ended: agentryHarnessTime(u.Ended), Raw: raw}}
+				Started: agentryHarnessTime(u.Started), FirstByte: agentryHarnessTime(u.FirstByte), Ended: agentryHarnessTime(u.Ended), Raw: raw}
+			if u.CacheReported {
+				// Counted with the input it is part of, and, as for the
+				// run's own requests, only when its server said it.
+				out.CachedInputTokens, out.CacheWriteInputTokens, out.CacheReported = u.CacheRead, u.CacheWrite, true
+			}
+			return []Event{out}
 		}
 		if u.Compacted {
 			// No request of its own: the conversation's size after a

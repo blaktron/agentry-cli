@@ -521,6 +521,8 @@ usage.lengthRecoveries.toolCall
 usage.loopNudges
 usage.outputTokens
 usage.overseer
+usage.overseer.cacheWriteInputTokens
+usage.overseer.cachedInputTokens
 usage.overseer.checks
 usage.overseer.costUsd
 usage.overseer.failed
@@ -623,6 +625,8 @@ usage.lengthRecoveries.reasoning
 usage.lengthRecoveries.toolCall
 usage.loopNudges
 usage.overseer
+usage.overseer.cacheWriteInputTokens
+usage.overseer.cachedInputTokens
 usage.overseer.checks
 usage.overseer.costUsd
 usage.overseer.failed
