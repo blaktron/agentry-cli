@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.7.75",
+      "highlights": [
+        "The overseer on a reasoning model no longer loses its checks to the output limit.",
+        "A reply that runs to the limit is asked once more with twice the room before it is given up.",
+        "The receipt's cached input now counts the overseer's cache reads, as its input already counts its requests."
+      ]
+    },
+    {
       "version": "0.7.74",
       "highlights": [
         "Reach your agent on Signal: link it to its own Signal account by scanning a code, with keys kept in their own container."
