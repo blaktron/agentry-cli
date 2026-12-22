@@ -2492,7 +2492,9 @@
             "TestWithAnOverseerTheRunsModelIsSummarisedAtItsWorkingSize",
             "TestTheLedgerAWrittenSummaryCarriesFollowsItInTheRunsRequest",
             "TestTheOverseerWordsTheMessageOfALoopRung",
-            "TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd"
+            "TestTheOverseerReadsTheRunAgainstTheTaskWhenATurnWouldEnd",
+            "TestAnOverseerThatReasonsHasRoomToThinkAndAnswer",
+            "TestAnOverseersReadingThatRunsToTheLimitIsAskedOnceMoreWithMoreRoom"
           ],
           "fuzz": [],
           "benchmarks": [],

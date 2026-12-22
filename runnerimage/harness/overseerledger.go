@@ -149,11 +149,7 @@ func (h *Harness) startCheck(ctx context.Context, step, calls int) {
 	if h.stallCount() > 0 {
 		ask = checkGuidanceAsk
 	}
-	budget := o.GuidanceTokens
-	if budget <= 0 {
-		budget = proto.OverseerGuidanceTokens
-	}
-	c := h.prepareAsk(ask, budget)
+	c := h.guidanceCall(ask)
 	// A view past the overseer's own point is summarised by an occasion
 	// the run waits for, never by a check it does not.
 	if at := h.overseerPoint(); at > 0 && float64(c.estimate) >= at {
@@ -277,10 +273,6 @@ func (h *Harness) overseerRung(ctx context.Context, s streak, fallback string, l
 	if !h.overseerRungs() {
 		return fallback
 	}
-	budget := h.cfg.Overseer.GuidanceTokens
-	if budget <= 0 {
-		budget = proto.OverseerGuidanceTokens
-	}
 	what := "the same calls to " + joinNames(s.names())
 	switch {
 	case s.unreasoned > 0:
@@ -288,7 +280,7 @@ func (h *Harness) overseerRung(ctx context.Context, s streak, fallback string, l
 	case !s.repeats():
 		what = "calls made with no word of what they showed"
 	}
-	text, err := h.ask(ctx, proto.OccasionRung, fmt.Sprintf(rungAsk, what), budget, true)
+	text, err := h.ask(ctx, proto.OccasionRung, h.guidanceCall(fmt.Sprintf(rungAsk, what)), true)
 	if err != nil {
 		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseerFailed, Reason: proto.OccasionRung,
 			Text: "The overseer could not word the message for a loop: " + clip(err.Error(), 300) + "; the harness's own was sent."})
@@ -326,11 +318,7 @@ func verdictOf(text string) (verdict, reason string, ok bool) {
 // the runner counted among its asks; the other verdicts end the turn as it
 // would have ended, and "cannot be met" is reported for the person to read.
 func (h *Harness) reading(ctx context.Context) Ending {
-	budget := h.cfg.Overseer.GuidanceTokens
-	if budget <= 0 {
-		budget = proto.OverseerGuidanceTokens
-	}
-	text, err := h.ask(ctx, proto.OccasionEnding, endingAsk, budget, true)
+	text, err := h.ask(ctx, proto.OccasionEnding, h.guidanceCall(endingAsk), true)
 	if err != nil {
 		h.emit(proto.Event{Type: proto.TypeWarning, Code: proto.WarnOverseerFailed, Reason: proto.OccasionEnding,
 			Text: "The overseer could not read the run against the task: " + clip(err.Error(), 300) + "; the turn ended as it was."})

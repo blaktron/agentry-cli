@@ -16,6 +16,9 @@ import (
 type answered struct {
 	*llm.Response
 	started, firstByte, ended time.Time
+	// earlier is the requests made before this one for the same answer,
+	// whose replies were cut off.
+	earlier []*answered
 }
 
 // stamp is a time as the record and the events write it, "" for none.
