@@ -97,8 +97,10 @@ type Overseer struct {
 	// CheckEvery asks the overseer for a periodic check after this many of
 	// the run's calls, beside the run's next request. Zero asks for none.
 	CheckEvery int `json:"checkEvery,omitempty"`
-	// GuidanceTokens is the most output a periodic check may use. Zero is
-	// OverseerGuidanceTokens.
+	// GuidanceTokens is the most the answer of a periodic check, a loop
+	// message or a reading of a turn's end may use, not counting the
+	// overseer model's own reasoning, which has OverseerReasoningTokens
+	// more. Zero is OverseerGuidanceTokens.
 	GuidanceTokens int `json:"guidanceTokens,omitempty"`
 	// NoSummary leaves the summaries to the run's own model.
 	NoSummary bool `json:"noSummary,omitempty"`
@@ -110,9 +112,17 @@ type Overseer struct {
 	NoEnding bool `json:"noEnding,omitempty"`
 }
 
-// OverseerGuidanceTokens is the most output a periodic check uses when the
+// OverseerGuidanceTokens is the most an overseer's answer to a periodic
+// check, a loop message or a reading of a turn's end uses when the
 // configuration gives none.
 const OverseerGuidanceTokens = 1024
+
+// OverseerReasoningTokens is what such a request's output limit holds beyond
+// the answer's, for a model that reasons before it answers: a server counts
+// the reasoning against the limit, so a limit of the answer's size ends the
+// reply before the answer. The limit is also never past the overseer's model's
+// own output limit or a quarter of its window.
+const OverseerReasoningTokens = 3072
 
 // OverseerThreshold is the share of the overseer's window at which its own
 // view is summarised when the configuration gives none.

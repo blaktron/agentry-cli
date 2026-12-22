@@ -166,7 +166,45 @@ type overseerCall struct {
 	system    string
 	msgs      []llm.Message
 	maxTokens int
-	estimate  int64
+	// retryTokens is the limit of one more request when the reply runs to
+	// maxTokens, zero for none.
+	retryTokens int
+	estimate    int64
+}
+
+// guidanceLimit is the output limit of a request whose answer is answer
+// tokens at most: room for the model's reasoning beyond it, kept within the
+// overseer's model's own output limit and a quarter of its window.
+func (h *Harness) guidanceLimit(answer int) int {
+	return h.clipLimit(answer + proto.OverseerReasoningTokens)
+}
+
+// clipLimit is n kept within the overseer's model's own output limit and a
+// quarter of its window.
+func (h *Harness) clipLimit(n int) int {
+	if m := h.cfg.Overseer.Model.MaxOutputTokens; m > 0 {
+		n = min(n, m)
+	}
+	if w := h.overseerWindow(); w > 0 {
+		n = min(n, int(max(w/4, 1)))
+	}
+	return n
+}
+
+// guidanceCall builds a request for an answer of the configured size, with
+// the room for reasoning and one more request, of twice the limit, should
+// the reply still run to it.
+func (h *Harness) guidanceCall(ask string) overseerCall {
+	answer := h.cfg.Overseer.GuidanceTokens
+	if answer <= 0 {
+		answer = proto.OverseerGuidanceTokens
+	}
+	limit := h.guidanceLimit(answer)
+	c := h.prepareAsk(ask, limit)
+	if again := h.clipLimit(2 * (answer + proto.OverseerReasoningTokens)); again > limit {
+		c.retryTokens = again
+	}
+	return c
 }
 
 // prepareAsk builds a request: the overseer's view of the record with ask
@@ -180,12 +218,29 @@ func (h *Harness) prepareAsk(ask string, maxTokens int) overseerCall {
 // send sends the request. It reads nothing of the harness that changes, so
 // it may run beside the run's own requests.
 func (h *Harness) sendAsk(ctx context.Context, c overseerCall) (*answered, error) {
-	return h.streamTo(ctx, h.over, false, llm.Request{System: c.system, Messages: c.msgs, MaxTokens: c.maxTokens}, func(llm.Delta) {})
+	reply, err := h.streamTo(ctx, h.over, false, llm.Request{System: c.system, Messages: c.msgs, MaxTokens: c.maxTokens}, func(llm.Delta) {})
+	if err != nil || reply.Finish != llm.FinishLength || c.retryTokens <= c.maxTokens {
+		return reply, err
+	}
+	// The reply ran to the limit, which a model's reasoning counts toward:
+	// one more request with more room, and no more. The first one cost its
+	// tokens and is counted with it.
+	again, err := h.streamTo(ctx, h.over, false, llm.Request{System: c.system, Messages: c.msgs, MaxTokens: c.retryTokens}, func(llm.Delta) {})
+	if err != nil {
+		return nil, err
+	}
+	again.earlier = append([]*answered{reply}, again.earlier...)
+	return again, nil
 }
 
 // finishAsk records an answered request's count and returns its text. With
 // keep the text is recorded as the overseer's reply under occasion.
 func (h *Harness) finishAsk(reply *answered, c overseerCall, occasion string, keep bool) (string, error) {
+	for _, e := range reply.earlier {
+		if err := h.overseerUsage(e, occasion, c.estimate); err != nil {
+			return "", err
+		}
+	}
 	if err := h.overseerUsage(reply, occasion, c.estimate); err != nil {
 		return "", err
 	}
@@ -216,8 +271,7 @@ func (h *Harness) finishAsk(reply *answered, c overseerCall, occasion string, ke
 // ask sends the overseer one request: its view of the record with ask last.
 // It records the reply's count and, when keep, the reply itself under
 // occasion. It returns the reply's text.
-func (h *Harness) ask(ctx context.Context, occasion, ask string, maxTokens int, keep bool) (string, error) {
-	c := h.prepareAsk(ask, maxTokens)
+func (h *Harness) ask(ctx context.Context, occasion string, c overseerCall, keep bool) (string, error) {
 	reply, err := h.sendAsk(ctx, c)
 	if err != nil {
 		return "", err
@@ -308,7 +362,7 @@ func (h *Harness) overseerFitView(ctx context.Context, ask string) error {
 		return nil
 	}
 	budget := h.overseerBudget()
-	text, err := h.ask(ctx, proto.OccasionOwn, overseerOwnAsk+fmt.Sprintf(summaryLength, summaryWords(budget)), budget, false)
+	text, err := h.ask(ctx, proto.OccasionOwn, h.prepareAsk(overseerOwnAsk+fmt.Sprintf(summaryLength, summaryWords(budget)), budget), false)
 	if err != nil {
 		return err
 	}
@@ -336,7 +390,7 @@ func (h *Harness) overseerSummary(ctx context.Context, reason string) (summary s
 	err := h.overseerFitView(ctx, ask)
 	if err == nil {
 		var text string
-		if text, err = h.ask(ctx, proto.OccasionSummary, ask, budget, false); err == nil {
+		if text, err = h.ask(ctx, proto.OccasionSummary, h.prepareAsk(ask, budget), false); err == nil {
 			var ledger string
 			summary, ledger = splitAt(text, ledgerMarker)
 			if summary == "" {
