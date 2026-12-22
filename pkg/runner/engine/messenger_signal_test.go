@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
@@ -204,7 +205,15 @@ func TestSignalAccountRunsUnderThePolicysRuntime(t *testing.T) {
 	}
 	defer l.Close(context.Background())
 	for _, suffix := range []string{"-messenger-relay", "-signal-cli", "-messenger"} {
-		r, ok := specNamed(f, suffix)
+		// The daemon is started on a goroutine of its own, so its run may
+		// not be recorded yet when the messenger has started.
+		var r dockerx.RunSpec
+		var ok bool
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if r, ok = specNamed(f, suffix); ok {
+				break
+			}
+		}
 		if !ok || r.Runtime != "runsc" {
 			t.Errorf("%s runs under %q, want runsc", suffix, r.Runtime)
 		}
