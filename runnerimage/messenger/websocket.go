@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // RFC 6455's handshake names SHA-1; it proves nothing secret
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -67,6 +68,13 @@ func (e *wsCloseError) Error() string {
 // dialWebSocket opens rawURL (wss://, or ws:// for a test's server) through
 // proxy, an http:// CONNECT proxy or "" for none.
 func dialWebSocket(ctx context.Context, rawURL, proxy string) (*wsConn, error) {
+	return dialWebSocketRoots(ctx, rawURL, proxy, nil)
+}
+
+// dialWebSocketRoots is dialWebSocket verifying the server's certificate
+// against roots, or the system's when roots is nil. The certificate is
+// always verified, against the name in the address.
+func dialWebSocketRoots(ctx context.Context, rawURL, proxy string, roots *x509.CertPool) (*wsConn, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" || (u.Scheme != "wss" && u.Scheme != "ws") {
 		return nil, errors.New("the WebSocket's address is not wss://")
@@ -95,7 +103,7 @@ func dialWebSocket(ctx context.Context, rawURL, proxy string) (*wsConn, error) {
 		_ = conn.SetDeadline(d)
 	}
 	if u.Scheme == "wss" {
-		tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+		tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), RootCAs: roots, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
 		if err := tc.HandshakeContext(ctx); err != nil {
 			return nil, fmt.Errorf("the WebSocket's TLS handshake: %w", err)
 		}

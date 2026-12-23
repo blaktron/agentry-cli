@@ -34,9 +34,14 @@ type fakeRole struct {
 	frames chan messenger.FromRole
 	got    []messenger.ToRole
 	once   sync.Once
+	// account is the account the role reports, Telegram's when empty.
+	account string
 }
 
 func (f *fakeRole) Ready() messenger.Ready {
+	if f.account != "" {
+		return messenger.Ready{Account: f.account, Name: "device"}
+	}
 	return messenger.Ready{Account: telegramBot, Name: "@helper_bot"}
 }
 func (f *fakeRole) Frames() <-chan messenger.FromRole { return f.frames }
@@ -81,12 +86,14 @@ type roles struct {
 	mu     sync.Mutex
 	starts []MessengerStart
 	all    []*fakeRole
+	// account is what the roles report as their account, when set.
+	account string
 }
 
 func (r *roles) start(_ context.Context, st MessengerStart) (MessengerConn, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	f := &fakeRole{frames: make(chan messenger.FromRole, 64)}
+	f := &fakeRole{frames: make(chan messenger.FromRole, 64), account: r.account}
 	r.starts, r.all = append(r.starts, st), append(r.all, f)
 	return f, nil
 }
@@ -135,7 +142,7 @@ func withTelegram(t *testing.T, home string, paired bool) fakeSecrets {
 	return fakeSecrets{MessengerKeychainAccount(a.Name, messenger.KindTelegram): botToken}
 }
 
-func startWithMessengers(t *testing.T, home string, st *starter, rs *roles, keys fakeSecrets, pol *policy.Policy) *Supervisor {
+func startWithMessengers(t *testing.T, home string, st *starter, rs *roles, keys Secrets, pol *policy.Policy) *Supervisor {
 	t.Helper()
 	if pol == nil {
 		pol = policy.Default()

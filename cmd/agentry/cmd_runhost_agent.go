@@ -517,8 +517,8 @@ func runhostAgentValue(cmd *cobra.Command, runhostName, sub string, args, fwd []
 		if k.Sidecar {
 			return "", fwd, engine.Classify(engine.ExitUsage, fmt.Errorf("%s links a device on the computer that runs the agent's container engine, which scans a code from this terminal: run it without --on", k.Title))
 		}
-		if k.Name == messenger.KindGoogleChatPubSub {
-			return "", fwd, engine.Classify(engine.ExitUsage, fmt.Errorf("%s is not offered with --on yet: its credential is a key file and a subscription, which this command does not forward", k.Title))
+		if k.Name == messenger.KindGoogleChatPubSub || k.Relay {
+			return "", fwd, engine.Classify(engine.ExitUsage, fmt.Errorf("%s is not offered with --on yet: its credential is a key file, a subscription or a pairing document, and its pairing is made at the terminal of the computer that runs the agent", k.Title))
 		}
 		user, rest := messengerUser(sub, fwd)
 		server := flagValue(rest, "homeserver")

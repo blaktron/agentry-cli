@@ -79,6 +79,10 @@ github.com/aymanbagabas/go-udiff v0.4.1 h1:OEIrQ8maEeDBXQDoGCbbTTXYJMYRCRO1fnodZ
 github.com/aymanbagabas/go-udiff v0.4.1/go.mod h1:0L9PGwj20lrtmEMeyw4WKJ/TMyDtvAoK9bf2u/mNo3w=
 github.com/blaktron/agentry v0.7.17-dev.2.0.20261205165645-5136b09c962a h1:1I9aXRHZIXdDfqYo93PgQlrJQprnXpakdwJLKAL68d0=
 github.com/blaktron/agentry v0.7.17-dev.2.0.20261205165645-5136b09c962a/go.mod h1:tu5SMxgqjoSZ8dn2RbxqCoBffH/DNxq1isev1bGrxoQ=
+github.com/blaktron/agentry v0.7.18-dev.1.0.20261223031124-81633b9d7456 h1:MddGGWx2U/S4mvDJotauVmUk5PDw/5V+FOu5q5hLy90=
+github.com/blaktron/agentry v0.7.18-dev.1.0.20261223031124-81633b9d7456/go.mod h1:KMAmRXzF+IkbuC6iSIY53Z4P+90QJLUERC1Hma55tjU=
+github.com/blaktron/agentry v0.7.18-dev.1.0.20261223032547-14d05f6df8fa h1:r07kfsNjrr6VS3FwSkdf4RR1UOHuJ9gkh4r9Jhmsg2U=
+github.com/blaktron/agentry v0.7.18-dev.1.0.20261223032547-14d05f6df8fa/go.mod h1:KMAmRXzF+IkbuC6iSIY53Z4P+90QJLUERC1Hma55tjU=
 github.com/bmatcuk/doublestar v1.1.1/go.mod h1:UD6OnuiIn0yFxxA2le/rnRU1G4RaI4UvFv1sNto9p6w=
 github.com/boombuler/barcode v1.2.0 h1:tR9VecMgZeB1WXViNr9Xz4VTEcteFY0kZ6cbTfNx6nU=
 github.com/boombuler/barcode v1.2.0/go.mod h1:paBWMcWSl3LHKBqUq+rly7CNSldXjb2rDl3JlRe0mD8=

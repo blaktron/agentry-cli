@@ -70,6 +70,9 @@ type Command struct {
 	// Answer answers a question the agent's runner put to the person
 	// (ask.go), by its id.
 	Answer *protocol.Answer `json:"answer,omitempty"`
+	// PairOffer asks the messenger of a relay kind for the pairing code its
+	// relay makes.
+	PairOffer *PairOfferRequest `json:"pair_offer,omitempty"`
 	// Hold lends the agent to this connection for a set-up (hold.go), and
 	// Resume ends it; the connection closing ends it too.
 	Hold   *HoldFor    `json:"hold,omitempty"`
@@ -92,8 +95,10 @@ type Reply struct {
 	Consent []RosterEntry `json:"consent,omitempty"`
 	// Held answers a hold once the segment has ended, and Resumed a resume
 	// once the next has started.
-	Held    *struct{} `json:"held,omitempty"`
-	Resumed *struct{} `json:"resumed,omitempty"`
+	// PairOffer answers a pair_offer.
+	PairOffer *PairOffer `json:"pair_offer,omitempty"`
+	Held      *struct{}  `json:"held,omitempty"`
+	Resumed   *struct{}  `json:"resumed,omitempty"`
 }
 
 // Stopped is the answer to a stop: where the segment's envelope is and how
@@ -327,6 +332,17 @@ func (s *Supervisor) serveConn(nc net.Conn) {
 					c.reply(Reply{Interrupted: &Interrupted{Stopped: true}})
 				}
 			}()
+		case cmd.PairOffer != nil:
+			kind := cmd.PairOffer.Kind
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), offerWait+5*time.Second)
+				defer cancel()
+				o, err := s.PairOffer(ctx, kind)
+				if err != nil {
+					o = PairOffer{Error: err.Error()}
+				}
+				c.reply(Reply{PairOffer: &o})
+			}()
 		case cmd.Answer != nil:
 			if err := s.answer(cmd.Answer.ID, cmd.Answer.Yes); err != nil {
 				c.refuse(RefusedAnswer, err.Error())
@@ -375,7 +391,7 @@ func (s *Supervisor) serveConn(nc net.Conn) {
 // commandsSet is how many commands one line names.
 func commandsSet(c Command) int {
 	n := 0
-	for _, set := range []bool{c.Attach != nil, c.Send != nil, c.Steer != nil, c.Status != nil, c.Roster != nil, c.Change != nil, c.Stop != nil, c.Tasks != nil, c.TaskChange != nil, c.Compact != nil, c.Interrupt != nil, c.Answer != nil, c.Hold != nil, c.Resume != nil} {
+	for _, set := range []bool{c.Attach != nil, c.Send != nil, c.Steer != nil, c.Status != nil, c.Roster != nil, c.Change != nil, c.Stop != nil, c.Tasks != nil, c.TaskChange != nil, c.Compact != nil, c.Interrupt != nil, c.PairOffer != nil, c.Answer != nil, c.Hold != nil, c.Resume != nil} {
 		if set {
 			n++
 		}
@@ -559,6 +575,23 @@ func RequestInterrupt(ctx context.Context, home, name string) (stopped bool, err
 		return false
 	})
 	return stopped, err
+}
+
+// RequestPairOffer asks the running agent's messenger of a relay kind for
+// the pairing code its relay makes.
+func RequestPairOffer(ctx context.Context, home, name, kind string) (PairOffer, error) {
+	var o PairOffer
+	err := request(ctx, home, name, Command{PairOffer: &PairOfferRequest{Kind: kind}}, func(r Reply) bool {
+		if r.PairOffer != nil {
+			o = *r.PairOffer
+			return true
+		}
+		return false
+	})
+	if err == nil && o.Error != "" {
+		err = errors.New(o.Error)
+	}
+	return o, err
 }
 
 // RequestStop asks the running agent's supervisor to stop it, and returns

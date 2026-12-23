@@ -146,6 +146,8 @@ func newClient(kind, base, token, proxy, socket string) (client, error) {
 		return newSignal(socket, token)
 	case KindGoogleChatPubSub:
 		return newPubSubChat(base, token, proxy)
+	case KindTeams, KindGoogleChat, KindSMS:
+		return newRelayClient(kind, base, token, proxy)
 	}
 	return nil, fmt.Errorf("this role does not carry %q", kind)
 }
@@ -180,13 +182,22 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, logw io.Writer, cfg
 		if _, err := ServerHost(start.Server); err != nil {
 			return err
 		}
-		if base == "" {
+		if k.Relay {
+			// The relay is dialled at the address in its pairing document,
+			// which the account's server must be.
+			if p, err := ParseRelayCredential(start.Token); err != nil || strings.TrimRight(p.RelayURL, "/") != strings.TrimRight(start.Server, "/") {
+				return errors.New("the account's relay is not the pairing document's")
+			}
+		} else if base == "" {
 			base = start.Server
 		}
 	}
 	c, err := newClient(k.Name, base, start.Token, cfg.Proxy, cfg.Socket)
 	if err != nil {
 		return err
+	}
+	if rc, ok := c.(*relayClient); ok {
+		rc.setBinding(start.Binding)
 	}
 	r := &role{kind: k, c: c, w: NewWriter(out), log: logw, peer: start.Peer, started: time.Now(), wait: minBackoff}
 	ctx, cancel := context.WithCancel(ctx)
@@ -363,7 +374,9 @@ func (r *role) pass(m message) {
 		_ = r.w.Write(FromRole{Inbound: &Inbound{ID: m.id, Chat: m.chat, Sender: m.sender, Text: text, Cut: cut, Files: files}})
 		return
 	}
-	if m.text == "" {
+	if m.text == "" || r.kind.Relay {
+		// A relay makes the pairing code and judges it itself: no code
+		// from a sender reaches the supervisor.
 		r.drop(DroppedUnpaired)
 		return
 	}
@@ -407,6 +420,16 @@ func (r *role) pairingAllowed() bool {
 func (r *role) handle(ctx context.Context, f ToRole) {
 	peer := r.currentPeer()
 	switch {
+	case f.Offer != nil:
+		rc, ok := r.c.(*relayClient)
+		if !ok {
+			_ = r.w.Write(FromRole{Offer: &OfferMade{Error: "this messenger pairs by a code Agentry shows"}})
+			return
+		}
+		go func() {
+			made := rc.offer(ctx, f.Offer.Seconds, f.Offer.Agent)
+			_ = r.w.Write(FromRole{Offer: &made})
+		}()
 	case f.Paired != nil:
 		r.mu.Lock()
 		r.peer = f.Paired.Peer

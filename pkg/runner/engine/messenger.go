@@ -50,6 +50,9 @@ type MessengerParams struct {
 	// Server is the account's own server, for a kind whose accounts name
 	// one (a Matrix homeserver): the one host its relay reaches.
 	Server string
+	// Binding is the token a relay gave the person's pairing, for a kind
+	// that pairs through a relay.
+	Binding *messenger.Binding
 	// Image is the runner image.
 	Image  string
 	Policy *policy.Policy
@@ -235,7 +238,7 @@ func StartMessenger(ctx context.Context, d dockerx.Client, p MessengerParams) (_
 		}()
 	}
 	w := messenger.NewWriter(inW)
-	if err := w.Write(messenger.ToRole{Start: &messenger.Start{Kind: p.Kind.Name, Token: token, Server: p.Server, Peer: p.Peer}}); err != nil {
+	if err := w.Write(messenger.ToRole{Start: &messenger.Start{Kind: p.Kind.Name, Token: token, Server: p.Server, Peer: p.Peer, Binding: p.Binding}}); err != nil {
 		return nil, fmt.Errorf("the messenger role did not take its start: %w", err)
 	}
 	l := &MessengerLink{frames: make(chan messenger.FromRole, 64), w: w}

@@ -131,6 +131,7 @@ PURPOSES = {
     "runnerimage/harness/proto": "The contract between the runner and its own harness: the configuration, read strictly, and the events",
     "runnerimage/hostlink": "The runner's host link: the MCP server through which an agent works a target host, a machine the person",
     "runnerimage/ical": "Reads an iCalendar (RFC 5545) feed, the ICS document a calendar service publishes at a subscription",
+    "runnerimage/messenger/relayproto": "The relay protocol's copy the messenger role carries: it stays the byte-for-byte file of the relay module the CLI is built against",
     "runnerimage/messenger": "The messenger role of the runner image: the one container that holds a messenger account's credential and",
     "runnerimage/minimize": "The runner image's `minimize` role: run once by `docker build`, it turns the shared runner image into a",
     "runnerimage/netaddr": "The runner's one rule for a public address: the ranges web_read, the input-source proxy and the browse",
