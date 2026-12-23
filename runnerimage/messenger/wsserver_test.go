@@ -101,6 +101,19 @@ func (p *wsPeer) frame(op byte, b []byte) {
 	_, _ = p.c.Write(append(h, b...))
 }
 
+// rawFrame writes a frame whose final bit is fin.
+func (p *wsPeer) rawFrame(op byte, b []byte, fin bool) {
+	h := []byte{op}
+	if fin {
+		h[0] |= 0x80
+	}
+	h = append(h, 127)
+	h = binary.BigEndian.AppendUint64(h, uint64(len(b)))
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	_, _ = p.c.Write(append(h, b...))
+}
+
 func (p *wsPeer) text(b []byte) { p.frame(wsText, b) }
 
 // closeWith closes with code.

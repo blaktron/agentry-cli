@@ -34,9 +34,14 @@ type fakeRole struct {
 	frames chan messenger.FromRole
 	got    []messenger.ToRole
 	once   sync.Once
+	// account is the account the role reports, Telegram's when empty.
+	account string
 }
 
 func (f *fakeRole) Ready() messenger.Ready {
+	if f.account != "" {
+		return messenger.Ready{Account: f.account, Name: "device"}
+	}
 	return messenger.Ready{Account: telegramBot, Name: "@helper_bot"}
 }
 func (f *fakeRole) Frames() <-chan messenger.FromRole { return f.frames }
@@ -81,12 +86,14 @@ type roles struct {
 	mu     sync.Mutex
 	starts []MessengerStart
 	all    []*fakeRole
+	// account is what the roles report as their account, when set.
+	account string
 }
 
 func (r *roles) start(_ context.Context, st MessengerStart) (MessengerConn, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	f := &fakeRole{frames: make(chan messenger.FromRole, 64)}
+	f := &fakeRole{frames: make(chan messenger.FromRole, 64), account: r.account}
 	r.starts, r.all = append(r.starts, st), append(r.all, f)
 	return f, nil
 }
@@ -135,7 +142,7 @@ func withTelegram(t *testing.T, home string, paired bool) fakeSecrets {
 	return fakeSecrets{MessengerKeychainAccount(a.Name, messenger.KindTelegram): botToken}
 }
 
-func startWithMessengers(t *testing.T, home string, st *starter, rs *roles, keys fakeSecrets, pol *policy.Policy) *Supervisor {
+func startWithMessengers(t *testing.T, home string, st *starter, rs *roles, keys Secrets, pol *policy.Policy) *Supervisor {
 	t.Helper()
 	if pol == nil {
 		pol = policy.Default()
@@ -721,5 +728,55 @@ func TestAMatrixMessengerNamesItsHomeserverAndNeedsOne(t *testing.T) {
 	}
 	if got, _ := MessengerOf(c, messenger.KindTelegram); got.Server != "" {
 		t.Fatalf("a Telegram account kept a server: %+v", got)
+	}
+}
+
+// A service may deliver its messages out of order: a message is a turn
+// unless this very message was passed on already, whatever its id compares to
+// the last.
+func TestAMessageOlderThanTheLastIsStillATurn(t *testing.T) {
+	home := shortHome(t)
+	keys := withTelegram(t, home, true)
+	st, rs := &starter{}, &roles{}
+	sv := startWithMessengers(t, home, st, rs, keys, nil)
+	role := rs.last(t)
+	role.frames <- messenger.FromRole{Inbound: &messenger.Inbound{ID: 2000, Chat: you, Sender: you, Text: "second"}}
+	role.frames <- messenger.FromRole{Inbound: &messenger.Inbound{ID: 1000, Chat: you, Sender: you, Text: "first"}}
+	role.frames <- messenger.FromRole{Inbound: &messenger.Inbound{ID: 2000, Chat: you, Sender: you, Text: "second"}}
+	eventually(t, "the repeat dropped", func() bool { return hasOutcome(t, sv, msgDropped+":seen") })
+	n := 0
+	for _, o := range outcomes(t, sv) {
+		if strings.HasPrefix(o, msgDropped+":seen") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d messages dropped as seen, want only the one passed on twice: %v", n, outcomes(t, sv))
+	}
+}
+
+func TestTheRoleLogIsBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "role.log")
+	l, err := openBoundedLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Repeat("x", 1000) + "\n"
+	for range 5000 {
+		if _, err := l.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = l.Close()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > 2*roleLogMax {
+		t.Fatalf("the log is %d bytes after 5 MB of writes, want it bounded near %d", fi.Size(), roleLogMax)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.HasSuffix(string(b), line) {
+		t.Fatal("the newest line was lost")
 	}
 }

@@ -863,6 +863,41 @@
           "dependencyHints": []
         },
         {
+          "path": "cmd/agentry/cmd_agent_messenger_pubsub_test.go",
+          "tests": [
+            "TestAgentMessengerAddGoogleChatPubSub"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
+          "path": "cmd/agentry/cmd_agent_messenger_relay_remove_test.go",
+          "tests": [
+            "TestAgentMessengerRemoveRelayDeletesWhatItKeepsAndSaysWhenTheRelayWasNotTold",
+            "TestSafeTerminalTextStripsWhatReordersOrHides"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "cmd/agentry/cmd_agent_messenger_relay_test.go",
+          "tests": [
+            "TestAgentMessengerAddRelayKindsTakeAPairingDocumentAlone",
+            "TestAgentMessengerHelpNamesTheRelayAndPromisesNoHostedOne",
+            "TestAgentMessengerPairRelayKindNeedsARunningAgent"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "cmd/agentry/cmd_agent_messenger_signal_test.go",
           "tests": [
             "TestAgentMessengerAddSignalLinksADevice",
@@ -10534,6 +10569,37 @@
           ]
         },
         {
+          "path": "pkg/runner/persistent/messenger_pubsub_test.go",
+          "tests": [
+            "TestGoogleChatPubSubConsentNamesThePath"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
+          "path": "pkg/runner/persistent/messenger_relay_test.go",
+          "tests": [
+            "TestRelayRoleStartsWithTheKeptBinding",
+            "TestRelayPairingShowsTheRelaysCodeAndKeepsTheTokenFirst",
+            "TestRelayPairingWhoseTokenCannotBeKeptPairsNobody",
+            "TestRelayRenewalReplacesTheTokenOfTheSameBindingAtomically",
+            "TestRelayUnboundDeletesTheTokenAndThePairing",
+            "TestRelayPairingWithoutItsTokenIsEnded",
+            "TestRelayConsentNamesThePathAndTheHost",
+            "TestRelayConsentSaysWhoCanWriteAsYou",
+            "TestRelayUnboundReasonIsCleanedBeforeItIsShown",
+            "TestRelayCodeFromTheRoleIsCheckedAgain"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
           "path": "pkg/runner/persistent/messenger_signal_test.go",
           "tests": [
             "TestSignalConsentSaysWhereTheKeysAre",
@@ -10571,7 +10637,9 @@
             "TestWrongCodesCloseThePairing",
             "TestAMessagePassedOnTwiceIsOneTurn",
             "TestSwitchingAMessengerOffDropsItsWaitingMessages",
-            "TestAMatrixMessengerNamesItsHomeserverAndNeedsOne"
+            "TestAMatrixMessengerNamesItsHomeserverAndNeedsOne",
+            "TestAMessageOlderThanTheLastIsStillATurn",
+            "TestTheRoleLogIsBounded"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13459,6 +13527,26 @@
       ]
     },
     {
+      "owner": "runnerimage/messenger/relayproto",
+      "behavior": "The relay protocol's copy the messenger role carries: it stays the byte-for-byte file of the relay module the CLI is built against",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "runnerimage/messenger/relayproto/copy_test.go",
+          "tests": [
+            "TestMatchesTheRelaysOwn"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "child process",
+            "source/file contract"
+          ]
+        }
+      ]
+    },
+    {
       "owner": "runnerimage/messenger",
       "behavior": "The messenger role of the runner image: the one container that holds a messenger account's credential and",
       "disposition": "retain",
@@ -13543,6 +13631,31 @@
           "dependencyHints": []
         },
         {
+          "path": "runnerimage/messenger/googlechat_pubsub_test.go",
+          "tests": [
+            "TestPubSubSignsInAtGoogleAndNamesTheAccount",
+            "TestPubSubPassesThePairedPersonAndAcknowledgesEveryMessage",
+            "TestPubSubUnpairedSenderNeverReachesTheAgent",
+            "TestPubSubSendsToThePairedSpaceAlone",
+            "TestPubSubRefusedKeyEndsTheRoleWithoutRepeatingIt",
+            "TestPubSubMissingSubscriptionIsARefusal",
+            "TestPubSubCredentialShape",
+            "TestPubSubHostsAreGooglesAlone",
+            "TestPubSubIsSetUpFromATerminalAlone",
+            "TestPubSubReadsBothAppTypesEvents",
+            "TestPubSubNamesAMessageByItsName",
+            "TestPubSubDropsABotNamedByTheEventsUser",
+            "TestPubSubAnAnswerTooLongIsNotRedeliveredForever"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "real-time wait"
+          ]
+        },
+        {
           "path": "runnerimage/messenger/httpapi_test.go",
           "tests": [
             "TestADirectCallDialsPublicAddressesAlone"
@@ -13571,6 +13684,84 @@
           "dependencyHints": [
             "HTTP transport",
             "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/relay_e2e_test.go",
+          "tests": [
+            "TestRealRelayAgainstTheClient",
+            "TestRealRelayIsRefusedWhenItsKeyIsNotThePairedOne"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "child process",
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/relay_review_test.go",
+          "tests": [
+            "TestRelayCodeIsCheckedBeforeItIsShown",
+            "TestRelayOfferEndsWithinTheTimeAsked",
+            "TestRelayReasonsAreBoundedAndCleaned",
+            "TestRelayKeyIDIsAPlainName",
+            "TestRelayAddressMustBeAPublicName",
+            "TestRelayDialRefusesANonPublicAddress",
+            "TestRelayHandshakeIsBoundedAsAWhole",
+            "TestRelayThatAcceptsAndDropsIsBackedOffFrom",
+            "TestRelayCheckedWelcomeNamesThisDevice",
+            "TestRelayServerMustBeThePairingsOwnAddress",
+            "TestRelayBoundOfAnotherKindIsIgnored",
+            "TestRelayMessageFromAnotherSenderIsNeverACode",
+            "TestRelayUnbindTellsTheRelayAndIsNotHeldUpByIt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/relay_test.go",
+          "tests": [
+            "TestRelaySignsInAndNamesTheDevice",
+            "TestRelayAudienceIsThePairingsAddress",
+            "TestRelayWithAnotherKeyIsSentNoCredential",
+            "TestRelayNonceIsFreshPerConnection",
+            "TestRelayRefusesFramesOutOfOrder",
+            "TestRelayRefusesAnUnknownVersionBeforeSendingAnything",
+            "TestRelayThatTakesAnAccountAloneIsSentNothing",
+            "TestRelayCredentialIsAPairingDocumentAlone",
+            "TestRelayCertificateIsAlwaysVerified",
+            "TestRelayPairingShowsTheRelaysCode",
+            "TestRelayOnlyThePairedBindingBecomesATurn",
+            "TestRelayAKindOtherThanSMSPassesStopAsText",
+            "TestRelayRenewUnbindAndRejection",
+            "TestRelayRejectedTokenIsReported",
+            "TestRelaySendsToThePairedBindingAlone",
+            "TestRelayKindsDeclareTheRelaysHostAlone",
+            "TestRelayDoesNotLogTheCredential"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/relay_vendors_test.go",
+          "tests": [],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
           ]
         },
         {
@@ -13649,7 +13840,8 @@
           "path": "runnerimage/messenger/websocket_test.go",
           "tests": [
             "TestTheWebSocketRefusesWhatRFC6455Forbids",
-            "TestTheWebSocketAnswersAPingAndAPongKeepsItOpen"
+            "TestTheWebSocketAnswersAPingAndAPongKeepsItOpen",
+            "TestWebSocketMessageCapHolds"
           ],
           "fuzz": [],
           "benchmarks": [],

@@ -65,7 +65,10 @@ const (
 	maxPairingsPerMinute = 3
 	staleAfter           = time.Hour
 	minBackoff           = time.Second
-	maxBackoff           = time.Minute
+	// stableAfter is how long a connection must hold for the wait before the
+	// next attempt to start over.
+	stableAfter = 30 * time.Second
+	maxBackoff  = time.Minute
 )
 
 // DroppedStale is a message older than the role passes on, and
@@ -73,6 +76,8 @@ const (
 const (
 	DroppedStale     = "stale"
 	DroppedEncrypted = "encrypted"
+	// DroppedTooLarge is a message too long for the role to read.
+	DroppedTooLarge = "too-large"
 )
 
 // errNoStart refuses a link whose first line is not its start.
@@ -144,6 +149,10 @@ func newClient(kind, base, token, proxy, socket string) (client, error) {
 		return newMatrix(base, token, proxy)
 	case KindSignal:
 		return newSignal(socket, token)
+	case KindGoogleChatPubSub:
+		return newPubSubChat(base, token, proxy)
+	case KindTeams, KindGoogleChat, KindSMS:
+		return newRelayClient(kind, base, token, proxy)
 	}
 	return nil, fmt.Errorf("this role does not carry %q", kind)
 }
@@ -178,13 +187,22 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, logw io.Writer, cfg
 		if _, err := ServerHost(start.Server); err != nil {
 			return err
 		}
-		if base == "" {
+		if k.Relay {
+			// The relay is dialled at the address in its pairing document,
+			// which the account's server must be.
+			if p, err := ParseRelayCredential(start.Token); err != nil || strings.TrimRight(p.RelayURL, "/") != strings.TrimRight(start.Server, "/") {
+				return errors.New("the account's relay is not the pairing document's")
+			}
+		} else if base == "" {
 			base = start.Server
 		}
 	}
 	c, err := newClient(k.Name, base, start.Token, cfg.Proxy, cfg.Socket)
 	if err != nil {
 		return err
+	}
+	if rc, ok := c.(*relayClient); ok {
+		rc.setBinding(start.Binding)
 	}
 	r := &role{kind: k, c: c, w: NewWriter(out), log: logw, peer: start.Peer, started: time.Now(), wait: minBackoff}
 	ctx, cancel := context.WithCancel(ctx)
@@ -231,6 +249,7 @@ type role struct {
 	pairings  []time.Time
 	connected *bool
 	wait      time.Duration
+	upAt      time.Time
 	files     uint64
 	assembly  fileAssembly
 }
@@ -253,11 +272,15 @@ func (r *role) state(connected bool, why string) {
 	_ = r.w.Write(FromRole{State: &State{Connected: connected, Error: why}})
 }
 
-// up says the connection holds: connected, and the next failure waits the
-// least again.
+// up says the connection holds. The wait before the next attempt is not
+// shortened yet: a service that accepts a connection and drops it at once is
+// backed off from like one that refuses it, and the wait starts over only
+// once a connection has held for stableAfter (see run).
 func (r *role) up() {
 	r.mu.Lock()
-	r.wait = minBackoff
+	if r.upAt.IsZero() {
+		r.upAt = time.Now()
+	}
 	r.mu.Unlock()
 	r.state(true, "")
 }
@@ -299,6 +322,12 @@ func (r *role) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		r.mu.Lock()
+		if !r.upAt.IsZero() && time.Since(r.upAt) >= stableAfter {
+			r.wait = minBackoff
+		}
+		r.upAt = time.Time{}
+		r.mu.Unlock()
 		if errors.Is(err, errTokenRefused) {
 			// Revoked while it ran: nothing will connect until it is set
 			// again.
@@ -361,7 +390,9 @@ func (r *role) pass(m message) {
 		_ = r.w.Write(FromRole{Inbound: &Inbound{ID: m.id, Chat: m.chat, Sender: m.sender, Text: text, Cut: cut, Files: files}})
 		return
 	}
-	if m.text == "" {
+	if m.text == "" || r.kind.Relay {
+		// A relay makes the pairing code and judges it itself: no code
+		// from a sender reaches the supervisor.
 		r.drop(DroppedUnpaired)
 		return
 	}
@@ -405,6 +436,16 @@ func (r *role) pairingAllowed() bool {
 func (r *role) handle(ctx context.Context, f ToRole) {
 	peer := r.currentPeer()
 	switch {
+	case f.Offer != nil:
+		rc, ok := r.c.(*relayClient)
+		if !ok {
+			_ = r.w.Write(FromRole{Offer: &OfferMade{Error: "this messenger pairs by a code Agentry shows"}})
+			return
+		}
+		go func() {
+			made := rc.offer(ctx, f.Offer.Seconds, f.Offer.Agent)
+			_ = r.w.Write(FromRole{Offer: &made})
+		}()
 	case f.Paired != nil:
 		r.mu.Lock()
 		r.peer = f.Paired.Peer

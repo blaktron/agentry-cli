@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/blaktron/agentry-cli/runnerimage/messenger/relayproto"
 )
 
 // What a client on the person's own computer does with an account before
@@ -66,6 +68,12 @@ func CheckCredentialShape(kind, token string) error {
 			return err
 		}
 		return nil
+	case KindGoogleChatPubSub:
+		_, _, err := parsePubSubCredential(token)
+		return err
+	case KindTeams, KindGoogleChat, KindSMS:
+		_, err := ParseRelayCredential(token)
+		return err
 	}
 	return fmt.Errorf("%q is not a messenger this build knows", kind)
 }
@@ -81,6 +89,16 @@ func CredentialParts(kind, token string) []string {
 			return []string{store}
 		}
 		return nil
+	}
+	if kind == KindGoogleChatPubSub {
+		return pubsubParts(token)
+	}
+	if k, ok := Lookup(kind); ok && k.Relay {
+		parts := []string{token}
+		if p, err := ParseRelayCredential(token); err == nil {
+			parts = append(parts, p.PrivateKey)
+		}
+		return parts
 	}
 	if kind == KindSlack {
 		if app, bot, err := SlackTokens(token); err == nil {
@@ -123,6 +141,9 @@ func Check(ctx context.Context, c Credential, api string) (Ready, error) {
 	if err != nil {
 		return Ready{}, err
 	}
+	if rc, ok := cl.(*relayClient); ok {
+		defer rc.closeAll()
+	}
 	return cl.connect(ctx)
 }
 
@@ -133,6 +154,9 @@ func SendTest(ctx context.Context, c Credential, api, chat, text string) error {
 		return err
 	}
 	k, _ := Lookup(c.Kind)
+	if k.Relay {
+		return errors.New("a relay holds the pairing for the running agent, so a test message is not sent from here")
+	}
 	if _, err := cl.connect(ctx); err != nil {
 		return err
 	}
@@ -166,4 +190,50 @@ func SignalCredentialParts(cred string) (account, store string, err error) {
 		return "", "", errors.New("that is not a Signal device: it is made by linking one (agentry agent messenger add <name> signal)")
 	}
 	return account, store, nil
+}
+
+// Unbind tells the relay that the pairing b is over: the device signs in with
+// the pairing's token, which the relay then forgets. A relay that cannot be
+// reached, or does not answer, is an error; the caller drops the token it
+// keeps either way. A relay that does not hold the token has nothing to end.
+func Unbind(ctx context.Context, c Credential, b Binding, api string) error {
+	k, ok := Lookup(c.Kind)
+	if !ok || !k.Relay {
+		return errors.New("only a messenger that pairs through a relay has a pairing to end")
+	}
+	rc, err := newRelayClient(c.Kind, api, c.Token, "")
+	if err != nil {
+		return err
+	}
+	defer rc.closeAll()
+	rc.setBinding(&b)
+	ws, wf, err := rc.handshake(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ws.c.Close() }()
+	held := false
+	for _, a := range wf.Accepted {
+		held = held || a.ID == b.ID
+	}
+	if !held {
+		return nil
+	}
+	if err := rc.write(ws, &relayproto.Frame{Type: relayproto.TypeUnbind, ID: "u1", Binding: &relayproto.Binding{ID: b.ID, Kind: c.Kind}}); err != nil {
+		return err
+	}
+	for {
+		f, err := rc.frame(ws, relayStep)
+		if err != nil {
+			return fmt.Errorf("the relay's answer: %s", rc.scrub(err.Error()))
+		}
+		switch {
+		case f.Type == relayproto.TypeAck && f.Ref == "u1":
+			return nil
+		case f.Type == relayproto.TypeError && f.Ref == "u1":
+			return fmt.Errorf("the relay refused to end the pairing: %s", cleanRelayText(f.Code, 40))
+		case f.Type == relayproto.TypeUnbound && f.Binding != nil && f.Binding.ID == b.ID:
+			return nil
+		}
+	}
 }

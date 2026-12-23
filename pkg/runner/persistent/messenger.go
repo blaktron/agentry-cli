@@ -236,15 +236,30 @@ func messengerLine(k messenger.Kind, m MessengerAccount) string {
 		carrier, reader = "your homeserver, "+strings.Join(hostNames(hosts), ", ")+",", "it"
 	}
 	carried := carrier + " carries them and does not encrypt them end to end, so " + reader + " can read what you and the agent write there"
-	if k.EndToEnd {
+	if k.Carriage != "" {
+		carried = strings.ReplaceAll(k.Carriage, "%s", strings.Join(hostNames(relayHosts(k, hosts)), ", "))
+	} else if k.EndToEnd {
 		carried = carrier + " carries them, encrypted end to end"
+	}
+	files := "Files go both ways: a file you send there is checked for malware and put in the agent's share folder, if it has one, and the agent may send you a file of that folder. "
+	if k.TextOnly {
+		files = "Text only: files are not carried on this route. "
 	}
 	return "Takes your messages on " + k.Title + ", through " + account + ", as turns of its conversation, and answers you there: " + carried +
 		". Only your own " + k.Title + " account reaches it, once you pair it with a code Agentry shows; anyone else who writes to it is ignored, never answered. " +
 		"The agent may also write to you first there, to deliver what a task of its found or when you asked it to message you, a few messages an hour at most, and it can write to no one else. " +
-		"Files go both ways: a file you send there is checked for malware and put in the agent's share folder, if it has one, and the agent may send you a file of that folder. " +
+		files +
 		"Nothing is approved from " + k.Title + ": what the agent asks your agreement to waits for you in Agentry. " +
 		"The " + k.Account + "'s credential stays in " + KeptIn + ", and Agentry hands it to one container alone, of its own, which reaches " + strings.Join(hostNames(hosts), ", ") + " and nothing else; the agent is never given it"
+}
+
+// relayHosts are the hosts that name a relay: those of a kind whose account
+// names its own server, none for the others.
+func relayHosts(k messenger.Kind, hosts []string) []string {
+	if k.NamesServer {
+		return hosts
+	}
+	return nil
 }
 
 // hostNames are host:port pairs without their ports.

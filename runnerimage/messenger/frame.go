@@ -43,6 +43,25 @@ type Start struct {
 	Token  string `json:"token"`
 	Server string `json:"server,omitempty"`
 	Peer   *Peer  `json:"peer,omitempty"`
+	// Binding is the token a relay gave when it paired the person, for a
+	// kind that pairs through a relay: the role presents it each time it
+	// connects.
+	Binding *Binding `json:"binding,omitempty"`
+}
+
+// Binding is a relay's pairing of the person's account with the agent: its
+// id on the relay and the token that proves it.
+type Binding struct {
+	ID    string `json:"id"`
+	Token string `json:"token"`
+}
+
+// OfferRequest asks a role whose relay makes the pairing code to open an
+// offer for Seconds.
+type OfferRequest struct {
+	Seconds int `json:"seconds"`
+	// Agent names the agent the pairing is for, as the relay lists it.
+	Agent string `json:"agent"`
 }
 
 // Reply is an answer for the paired person's chat. ID names its Sent report.
@@ -69,6 +88,8 @@ type ToRole struct {
 	Typing *Typing  `json:"typing,omitempty"`
 	Paired *Paired  `json:"paired,omitempty"`
 	File   *FileOut `json:"file,omitempty"`
+	// Offer asks the role to open a pairing with its relay.
+	Offer *OfferRequest `json:"offer,omitempty"`
 }
 
 // Ready is the role's first line, once the service took the credential:
@@ -196,6 +217,33 @@ type State struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// OfferMade answers an OfferRequest: the code the relay made, in the form to
+// show the person, and when it ends, or why there is none.
+type OfferMade struct {
+	Code  string `json:"code,omitempty"`
+	Until int64  `json:"until,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// Bound says the relay paired the person's account: the binding, the name
+// the service gave the account, and the token to keep.
+type Bound struct {
+	Binding
+	Display string `json:"display,omitempty"`
+}
+
+// Renewed is a fresh token for the binding the role holds.
+type Renewed struct {
+	Binding
+}
+
+// Unbound says the relay ended the binding the role holds, or did not take
+// its token: Reason is the relay's, in words.
+type Unbound struct {
+	ID     string `json:"id"`
+	Reason string `json:"reason,omitempty"`
+}
+
 // FromRole is one line the role writes.
 type FromRole struct {
 	Ready   *Ready   `json:"ready,omitempty"`
@@ -205,6 +253,12 @@ type FromRole struct {
 	Sent    *Sent    `json:"sent,omitempty"`
 	State   *State   `json:"state,omitempty"`
 	File    *FileIn  `json:"file,omitempty"`
+	// Offer, Bound, Renewed and Unbound are a relay's pairing, as it
+	// happens.
+	Offer   *OfferMade `json:"offer,omitempty"`
+	Bound   *Bound     `json:"bound,omitempty"`
+	Renewed *Renewed   `json:"renewed,omitempty"`
+	Unbound *Unbound   `json:"unbound,omitempty"`
 }
 
 // errFrame refuses a line that is not exactly one frame.
@@ -216,7 +270,7 @@ func ReadToRole(line []byte) (ToRole, error) {
 	if err := strictDecode(line, &f); err != nil {
 		return ToRole{}, err
 	}
-	if count(f.Start != nil, f.Reply != nil, f.Typing != nil, f.Paired != nil, f.File != nil) != 1 {
+	if count(f.Start != nil, f.Reply != nil, f.Typing != nil, f.Paired != nil, f.File != nil, f.Offer != nil) != 1 {
 		return ToRole{}, errFrame
 	}
 	return f, nil
@@ -228,7 +282,7 @@ func ReadFromRole(line []byte) (FromRole, error) {
 	if err := strictDecode(line, &f); err != nil {
 		return FromRole{}, err
 	}
-	if count(f.Ready != nil, f.Inbound != nil, f.Pairing != nil, f.Dropped != nil, f.Sent != nil, f.State != nil, f.File != nil) != 1 {
+	if count(f.Ready != nil, f.Inbound != nil, f.Pairing != nil, f.Dropped != nil, f.Sent != nil, f.State != nil, f.File != nil, f.Offer != nil, f.Bound != nil, f.Renewed != nil, f.Unbound != nil) != 1 {
 		return FromRole{}, errFrame
 	}
 	return f, nil

@@ -4,7 +4,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,6 +58,37 @@ const agentMessengerLong = "A messenger lets you talk to a persistent agent from
 	"     encrypted chat, and your homeserver can read this one. The\n" +
 	"     homeserver must be on a public address: the messenger's container\n" +
 	"     reaches public addresses alone.\n\n" +
+	"Google Chat, through a Chat app of your own, with no relay in between\n" +
+	"(it needs a Google Workspace account):\n" +
+	"  1. In a Google Cloud project of yours, make a Pub/Sub topic and a pull\n" +
+	"     subscription of it, a service account with the Pub/Sub Subscriber\n" +
+	"     role on that subscription, and a JSON key for the account.\n" +
+	"  2. Configure a Chat app (Google Chat API, Configuration): turn on\n" +
+	"     interactive features, make it available in direct messages, choose\n" +
+	"     Cloud Pub/Sub as the connection and give it the topic. Allow\n" +
+	"     chat-api-push@system.gserviceaccount.com to publish to the topic.\n" +
+	"  3. agentry agent messenger add assistant googlechat-pubsub\n" +
+	"     --subscription projects/<project>/subscriptions/<name> < key.json\n" +
+	"  The role reaches pubsub.googleapis.com, chat.googleapis.com and\n" +
+	"  oauth2.googleapis.com, and nothing of SecureAgentry's is on the path.\n\n" +
+	"Teams, Google Chat and SMS, through a relay you run: these services deliver\n" +
+	"by calling a public address, which this computer has not, so the messages\n" +
+	"come through the messenger relay program (docs.secureagentry.net,\n" +
+	"messenger-relay), which you run on an address of your own, with your own\n" +
+	"Azure Bot, Chat app or Twilio number. Agentry runs no relay for you.\n" +
+	"  1. Run the relay and make a pairing document for this computer:\n" +
+	"     messenger-relay device new --config relay.yaml --id laptop > pairing.json\n" +
+	"  2. agentry agent messenger add assistant teams < pairing.json\n" +
+	"     (or googlechat, or sms). The pairing holds the relay's address and\n" +
+	"     public key, which Agentry checks before it sends the relay anything,\n" +
+	"     and the device's key. No account credential of any kind is sent to a\n" +
+	"     relay.\n" +
+	"  3. agentry agent start assistant, then agentry agent messenger pair\n" +
+	"     assistant teams: the relay makes the code, and it is shown here.\n" +
+	"  The messages pass your relay's server, which reads them in transit and\n" +
+	"  keeps none; text only, direct messages only. The relay must be on a public\n" +
+	"  https address. SMS costs what your Twilio plan charges for each message,\n" +
+	"  and a person who sends STOP to the number is opted out by Twilio.\n\n" +
 	"Signal, through a device linked to a Signal account of its own:\n" +
 	"  1. Make a Signal account for the agent, on a spare number: Signal has no\n" +
 	"     chat with oneself that a linked device reads, so the agent's account\n" +
@@ -156,7 +190,7 @@ func checkHomeserver(server string) (string, error) {
 // gives it: a Slack app's two tokens, a Matrix account's access token or,
 // with user, its password, which signs in once on server and is never kept;
 // any other kind's one token.
-func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user string) (string, error) {
+func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user, subscription string) (string, error) {
 	switch {
 	case k.Name == messenger.KindSlack:
 		in := cmd.InOrStdin()
@@ -181,6 +215,25 @@ func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user 
 			return "", err
 		}
 		return app + " " + bot, nil
+	case k.Relay:
+		b, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), persistent.MaxSecretBytes+3))
+		if err != nil {
+			return "", fmt.Errorf("read the pairing document from stdin: %w", err)
+		}
+		var out bytes.Buffer
+		if err := json.Compact(&out, bytes.TrimSpace(b)); err != nil {
+			return "", errors.New("that is not a pairing document: it is the JSON the relay's `device new` command prints")
+		}
+		return out.String(), nil
+	case k.Name == messenger.KindGoogleChatPubSub:
+		if subscription == "" {
+			return "", errors.New("--subscription names the Pub/Sub subscription, as projects/<project>/subscriptions/<name>")
+		}
+		b, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), persistent.MaxSecretBytes+3))
+		if err != nil {
+			return "", fmt.Errorf("read the key file from stdin: %w", err)
+		}
+		return messenger.NewPubSubCredential(string(b), subscription)
 	case k.Name == messenger.KindMatrix && user != "":
 		password, err := readSecretValue(cmd, "Password of "+user, "the password")
 		if err != nil {
@@ -199,7 +252,7 @@ func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user 
 
 func newAgentMessengerAddCmd() *cobra.Command {
 	var yes, link bool
-	var server, user, deviceName string
+	var server, user, deviceName, subscription string
 	cmd := &cobra.Command{
 		Use:   "add <name> <messenger>",
 		Short: "Add a messenger account to a persistent agent, or set its credential again",
@@ -228,19 +281,28 @@ func newAgentMessengerAddCmd() *cobra.Command {
 			if link || cmd.Flags().Changed("device-name") {
 				return engine.Classify(engine.ExitUsage, fmt.Errorf("--link and --device-name are for Signal, which links a device, not %s", k.Title))
 			}
-			if k.NamesServer {
+			if k.Relay {
+				if server != "" || user != "" || subscription != "" {
+					return engine.Classify(engine.ExitUsage, fmt.Errorf("--homeserver, --user and --subscription are not for %s: it takes the pairing document of your relay on stdin", k.Title))
+				}
+			} else if k.NamesServer {
 				if server, err = checkHomeserver(server); err != nil {
 					return engine.Classify(engine.ExitUsage, err)
 				}
 			} else if server != "" || user != "" {
 				return engine.Classify(engine.ExitUsage, fmt.Errorf("--homeserver and --user are for a Matrix account, not %s", k.Title))
 			}
-			token, err := readMessengerCredential(cmd, k, server, user)
+			token, err := readMessengerCredential(cmd, k, server, user, subscription)
 			if err != nil {
 				return engine.Classify(engine.ExitUsage, err)
 			}
 			if err := messenger.CheckCredentialShape(k.Name, token); err != nil {
 				return engine.Classify(engine.ExitUsage, err)
+			}
+			if k.Relay {
+				if server, err = messenger.RelayServer(token); err != nil {
+					return engine.Classify(engine.ExitUsage, err)
+				}
 			}
 			if err := persistent.CheckSecretValue(token); err != nil {
 				return engine.Classify(engine.ExitUsage, err)
@@ -269,6 +331,15 @@ func newAgentMessengerAddCmd() *cobra.Command {
 				}
 				return err
 			}
+			if k.Relay {
+				// A pairing that no longer belongs to the account's device is
+				// not kept: its token would only be refused.
+				if c, err := persistent.LoadConfig(home, a.Name); err == nil {
+					if acct, ok := persistent.MessengerOf(c, k.Name); ok && acct.Peer == nil {
+						_ = agentSecrets.Delete(persistent.MessengerBindingAccount(a.Name, k.Name))
+					}
+				}
+			}
 			if flags.jsonOut {
 				return emitJSON(cmd.OutOrStdout(), struct {
 					Agent   string                      `json:"agent"`
@@ -286,6 +357,7 @@ func newAgentMessengerAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&server, "homeserver", "", "a Matrix account's homeserver, as https://matrix.example.org")
 	cmd.Flags().BoolVar(&link, "link", false, "Signal: link a device to your Signal account by scanning a code in the Signal app")
 	cmd.Flags().StringVar(&deviceName, "device-name", defaultSignalDeviceName, "Signal: the name the linked device has in the app's list of linked devices")
+	cmd.Flags().StringVar(&subscription, "subscription", "", "Google Chat over Pub/Sub: the subscription's name, projects/<project>/subscriptions/<name>; the service account's key file is read from stdin")
 	cmd.Flags().StringVar(&user, "user", "", "a Matrix account's user id, to sign in with its password instead of pasting an access token")
 	return cmd
 }
@@ -300,6 +372,14 @@ func pairHint(k messenger.Kind, acct persistent.MessengerAccount) string {
 		return "In Slack, open " + name + " under Apps, and in its Messages tab send"
 	case messenger.KindMatrix:
 		return "From your own Matrix account, start a direct chat with " + name + ", with encryption off, and send"
+	case messenger.KindGoogleChatPubSub:
+		return "In Google Chat, open a direct message with your Chat app (" + name + ") and send"
+	case messenger.KindTeams:
+		return "In Teams, open a chat with the bot of your Azure Bot app (the relay it calls is " + name + ") and send"
+	case messenger.KindGoogleChat:
+		return "In Google Chat, open a direct message with your Chat app (the relay it calls is " + name + ") and send"
+	case messenger.KindSMS:
+		return "From your own phone, send a text message to your Twilio number (the relay it calls is " + name + ") that says"
 	case messenger.KindSignal:
 		return "From your own Signal account, which must not be the one " + name + " is linked to (Signal has no chat with oneself that a linked device reads: use a number of its own for the agent), open a chat with " + name + " and send"
 	}
@@ -307,6 +387,41 @@ func pairHint(k messenger.Kind, acct persistent.MessengerAccount) string {
 }
 
 // removeHint says how the account itself is deleted on its service.
+// relayToldFlag is whether the relay was told, for a relay kind; nil for the
+// others.
+func relayToldFlag(k messenger.Kind, note string) *bool {
+	if !k.Relay {
+		return nil
+	}
+	v := note == ""
+	return &v
+}
+
+// unbindAtRelay tells the relay that this device's pairing is over, with the
+// token the keychain holds. It returns why the relay was not told, or "" when
+// it was told or there was no pairing to end. The caller deletes what is kept
+// whatever it returns.
+func unbindAtRelay(cmd *cobra.Command, agent string, k messenger.Kind) string {
+	doc, err := agentSecrets.Get(persistent.MessengerKeychainAccount(agent, k.Name))
+	if err != nil || doc == "" {
+		return ""
+	}
+	b := persistent.LoadMessengerBinding(agentSecrets, agent, k.Name)
+	if b == nil {
+		return ""
+	}
+	p, err := messenger.ParseRelayCredential(doc)
+	if err != nil {
+		return "the pairing document is not readable"
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+	defer cancel()
+	if err := messenger.Unbind(ctx, messenger.Credential{Kind: k.Name, Token: doc, Server: p.RelayURL}, messenger.Binding{ID: b.ID, Token: b.Token}, messengerAPI); err != nil {
+		return safeTerminalText(err.Error(), 200)
+	}
+	return ""
+}
+
 func removeHint(k messenger.Kind) string {
 	switch k.Name {
 	case messenger.KindTelegram:
@@ -317,6 +432,10 @@ func removeHint(k messenger.Kind) string {
 		return " (the app, at api.slack.com/apps)"
 	case messenger.KindMatrix:
 		return " (its session too, in your Matrix client's sessions)"
+	case messenger.KindGoogleChatPubSub:
+		return " (the Chat app's configuration and the service account's key, in your Google Cloud project)"
+	case messenger.KindTeams, messenger.KindGoogleChat, messenger.KindSMS:
+		return " (and the device in your relay's `devices:` list, then a reload of the relay)"
 	case messenger.KindSignal:
 		return " (Settings, Linked devices, in the Signal app)"
 	}
@@ -377,13 +496,31 @@ func newAgentMessengerPairCmd() *cobra.Command {
 				return engine.Classify(engine.ExitUsage, fmt.Errorf("the %s agent has no %s messenger: agentry agent messenger add %s %s%s", a.Name, k.Title, a.Name, k.Name, onThisRunhost()))
 			}
 			since := time.Now().UTC()
-			code, p, err := persistent.NewPairingCode(since)
-			if err != nil {
-				return engine.Classify(engine.ExitCLI, err)
-			}
-			_, running, err := configureAgent(cmd, home, a, persistent.PairingChangeFor(k.Name, p), false)
-			if err != nil {
-				return err
+			var code string
+			var p persistent.MessengerPairing
+			running := true
+			if k.Relay {
+				// The relay makes the code; the agent's messenger asks for it.
+				ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
+				offer, err := persistent.RequestPairOffer(ctx, home, a.Name, k.Name)
+				cancel()
+				if err != nil {
+					return engine.Classify(engine.ExitUsage, fmt.Errorf("the %s agent's %s messenger gave no code: %w (it must be running and connected to its relay: agentry agent start %s)", a.Name, k.Title, err, a.Name))
+				}
+				code, p.Until = offer.Code, time.Unix(offer.Until, 0).UTC()
+				if offer.Until == 0 {
+					p.Until = since.Add(persistent.PairingValidFor)
+				}
+			} else {
+				var err error
+				code, p, err = persistent.NewPairingCode(since)
+				if err != nil {
+					return engine.Classify(engine.ExitCLI, err)
+				}
+				_, running, err = configureAgent(cmd, home, a, persistent.PairingChangeFor(k.Name, p), false)
+				if err != nil {
+					return err
+				}
 			}
 			if flags.jsonOut {
 				return emitJSON(cmd.OutOrStdout(), struct {
@@ -396,7 +533,7 @@ func newAgentMessengerPairCmd() *cobra.Command {
 			}
 			w := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(w, "%s this code before %s:\n\n    %s\n\n",
-				pairHint(k, acct), p.Until.Local().Format("15:04"), persistent.FormatPairingCode(code))
+				pairHint(k, acct), p.Until.Local().Format("15:04"), shownCode(k, code))
 			if !running {
 				_, _ = fmt.Fprintf(w, "The %s agent is not running, and takes the code only while it runs: start it now (agentry agent start %s%s).\n", a.Name, a.Name, onThisRunhost())
 			}
@@ -522,6 +659,9 @@ func newAgentMessengerTestCmd() *cobra.Command {
 			if k.Sidecar {
 				return testSignal(cmd, a, k, home, acct, token)
 			}
+			if k.Relay {
+				return testRelay(cmd, a, k, acct, token)
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
 			defer cancel()
 			cred := messenger.Credential{Kind: k.Name, Token: token, Server: acct.Server}
@@ -562,12 +702,24 @@ func newAgentMessengerRemoveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// A relay is told the pairing is over while the token that proves it
+			// is still held; what is kept here is deleted whether it was told
+			// or not.
+			relayNote := ""
+			if k.Relay {
+				relayNote = unbindAtRelay(cmd, a.Name, k)
+			}
 			r, running, err := configureAgent(cmd, home, a, persistent.Change{RemoveMessenger: k.Name}, false)
 			if err != nil {
 				return err
 			}
 			if err := agentSecrets.Delete(persistent.MessengerKeychainAccount(a.Name, k.Name)); err != nil {
 				return engine.Classify(engine.ExitCLI, err)
+			}
+			if k.Relay {
+				if err := agentSecrets.Delete(persistent.MessengerBindingAccount(a.Name, k.Name)); err != nil {
+					return engine.Classify(engine.ExitCLI, err)
+				}
 			}
 			var kept error
 			if k.Sidecar {
@@ -578,14 +730,47 @@ func newAgentMessengerRemoveCmd() *cobra.Command {
 			}
 			if flags.jsonOut {
 				return emitJSON(cmd.OutOrStdout(), struct {
-					Agent   string `json:"agent"`
-					Removed string `json:"removed"`
-				}{a.Name, k.Name})
+					Agent      string `json:"agent"`
+					Removed    string `json:"removed"`
+					RelayTold  *bool  `json:"relay_told,omitempty"`
+					RelayError string `json:"relay_error,omitempty"`
+				}{a.Name, k.Name, relayToldFlag(k, relayNote), relayNote})
 			}
 			w := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(w, "Removed %s from the %s agent and its credential from %s. The %s itself is still yours on %s: delete it there%s if you no longer want it.\n", k.Title, a.Name, persistent.KeptIn, k.Account, k.Title, removeHint(k))
+			if relayNote != "" {
+				_, _ = fmt.Fprintf(w, "The relay could not be told the pairing is over (%s): the pairing stays there until it expires, or until you take this device out of its devices list.\n", relayNote)
+			}
 			printChangedMessenger(w, a, r, running)
 			return nil
 		},
 	}
+}
+
+// shownCode is a pairing code as the person is shown it: a relay's own, as it
+// made it, or Agentry's in two groups.
+func shownCode(k messenger.Kind, code string) string {
+	if k.Relay {
+		return code
+	}
+	return persistent.FormatPairingCode(code)
+}
+
+// testRelay signs the device in to its relay, which checks the relay's key
+// and the device's own, and sends nothing: a second connection that held the
+// pairing's token would take the pairing from the running agent.
+func testRelay(cmd *cobra.Command, a persistent.Agent, k messenger.Kind, acct persistent.MessengerAccount, token string) error {
+	ctx, cancel := context.WithTimeout(cmd.Context(), time.Minute)
+	defer cancel()
+	ready, err := messenger.Check(ctx, messenger.Credential{Kind: k.Name, Token: token, Server: acct.Server}, messengerAPI)
+	if err != nil {
+		return engine.Classify(engine.ExitUsage, fmt.Errorf("the relay did not take the device: %w", err))
+	}
+	w := cmd.OutOrStdout()
+	if ready.Account != acct.Account {
+		return engine.Classify(engine.ExitUsage, fmt.Errorf("the pairing document kept in %s is another device's: add it again", persistent.KeptIn))
+	}
+	_, _ = fmt.Fprintf(w, "The relay proved itself with the key you paired and took %s.\n", safeTerminalText(ready.Name, 80))
+	_, _ = fmt.Fprintf(w, "No test message is sent: the relay holds the pairing for the running agent, and a second connection would take it. Write to the agent from %s to try it.\n", k.Title)
+	return nil
 }

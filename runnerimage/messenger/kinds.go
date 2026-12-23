@@ -14,10 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/blaktron/agentry-cli/runnerimage/netaddr"
 )
 
 // Kind is one messaging service a persistent agent can be reached on: what
@@ -58,6 +61,22 @@ type Kind struct {
 	// container reaches, through a relay, and the account's keys stay on its
 	// volume.
 	Sidecar bool
+	// TextOnly says the route carries no files: the consent says so instead
+	// of offering them.
+	TextOnly bool
+	// Carriage is the consent's account of who carries the messages and who
+	// can read them, where the kind's route is not the service's own alone:
+	// a "%s" in it is the relay's host.
+	Carriage string
+	// Relay says the service delivers by calling a public address, so the
+	// messages come through a relay the person runs: the account is a
+	// pairing document, its Hosts are that relay's address alone, and the
+	// relay, not Agentry, makes the pairing code.
+	Relay bool
+	// TerminalOnly says the account is set up from a terminal alone (agentry
+	// agent messenger add), with a key file or a pairing document that a
+	// window's form does not take: a client with a form offers the others.
+	TerminalOnly bool
 }
 
 // The kinds: Telegram, through a bot the person makes with BotFather;
@@ -72,6 +91,14 @@ const (
 	KindSlack    = "slack"
 	KindMatrix   = "matrix"
 	KindSignal   = "signal"
+	// KindGoogleChatPubSub is Google Chat through the person's own Chat app
+	// and Pub/Sub subscription, with no relay.
+	KindGoogleChatPubSub = "googlechat-pubsub"
+	// KindTeams, KindGoogleChat and KindSMS are the kinds that reach the
+	// agent through a relay the person runs.
+	KindTeams      = "teams"
+	KindGoogleChat = "googlechat"
+	KindSMS        = "sms"
 )
 
 // kinds are the messengers this build knows, in the order a person is shown
@@ -153,6 +180,37 @@ var kinds = []Kind{
 		// Signal's attachments are far larger; the role holds a file whole.
 		MaxFileIn: MaxFileBytes, MaxFileOut: MaxFileBytes,
 	},
+	{
+		Name: KindGoogleChatPubSub, Title: "Google Chat (own app, Pub/Sub)",
+		// Pub/Sub for the app's events, the Chat API for its answers, and
+		// Google's token address for the service account's sign-in.
+		Hosts: []string{"pubsub.googleapis.com:443", "chat.googleapis.com:443", "oauth2.googleapis.com:443"},
+		// The Chat API takes 32,000 bytes a message; an answer is cut well
+		// below it.
+		MaxMessage:   4000,
+		Account:      "Chat app",
+		Format:       FormatPlain,
+		TerminalOnly: true, TextOnly: true,
+		Carriage: "Google carries them, from your own Chat app through a Pub/Sub subscription of your own Google Cloud project, and no server of SecureAgentry's is on the path; Google does not encrypt them end to end, so it can read what you and the agent write there, and anyone who may publish to the Pub/Sub topic can also send the agent messages as if they were you, which it treats as yours",
+	},
+	{
+		Name: KindTeams, Title: "Microsoft Teams", NamesServer: true, Relay: true,
+		// The relay's text limit is far below Teams' own.
+		MaxMessage: 4000, Account: "relay device", Format: FormatPlain, TerminalOnly: true, TextOnly: true,
+		Carriage: "Microsoft carries them to the relay you run, %s, which passes them to the agent: Microsoft and that relay's server can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, whoever runs that relay, or holds its key, can also send the agent messages as if they were you, which it treats as yours, and no server of SecureAgentry's is on the path",
+	},
+	{
+		Name: KindGoogleChat, Title: "Google Chat (through your relay)", NamesServer: true, Relay: true,
+		MaxMessage: 4000, Account: "relay device", Format: FormatPlain, TerminalOnly: true, TextOnly: true,
+		Carriage: "Google carries them to the relay you run, %s, which passes them to the agent: Google and that relay's server can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, whoever runs that relay, or holds its key, can also send the agent messages as if they were you, which it treats as yours, and no server of SecureAgentry's is on the path",
+	},
+	{
+		Name: KindSMS, Title: "SMS", NamesServer: true, Relay: true,
+		// Twilio takes 1,600 characters a message and sends a longer one as
+		// several segments, each billed.
+		MaxMessage: 1600, Account: "relay device", Format: FormatPlain, TerminalOnly: true, TextOnly: true,
+		Carriage: "Twilio and your phone's carrier carry them as text messages to the relay you run, %s, which passes them to the agent: they, and that relay's server, can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, whoever runs that relay, or holds its key, can also send the agent messages as if they were you, which it treats as yours, your carrier or plan may charge for each message, and no server of SecureAgentry's is on the path",
+	},
 }
 
 // hostName is a DNS name: labels of letters, digits and hyphens, joined by
@@ -200,7 +258,7 @@ func ServerHost(server string) (string, error) {
 		if port == "" {
 			port = "443"
 		}
-		if ip := net.ParseIP(host); ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
+		if ip := net.ParseIP(host); ip != nil && !publicIP(ip) {
 			return "", fmt.Errorf("%q is not a public address: the messenger's container reaches public addresses alone, so a homeserver on your own network is not reached", server)
 		}
 	case "http":
@@ -241,3 +299,11 @@ const MaxParts = 5
 
 // RestInAgentry ends the last part of an answer cut at MaxParts.
 const RestInAgentry = "… The rest of this answer is in Agentry."
+
+// publicIP says whether ip is an address of the public internet: not private,
+// loopback, link-local, shared (carrier-grade NAT), documentation or
+// unspecified.
+func publicIP(ip net.IP) bool {
+	a, ok := netip.AddrFromSlice(ip)
+	return ok && netaddr.Public(a.Unmap())
+}

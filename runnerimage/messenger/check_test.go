@@ -7,12 +7,16 @@ import (
 )
 
 func TestCheckCredentialShapeKnowsEveryKind(t *testing.T) {
+	_, pubsubCred := newFakeGoogle(t)
+	_, relayCred := newRelayFixture(t)
 	good := map[string]string{
-		KindTelegram: "123456:" + strings.Repeat("A", 35),
-		KindDiscord:  discordTestToken,
-		KindSlack:    slackTestCred,
-		KindMatrix:   matrixTestToken,
-		KindSignal:   "+15550100 " + strings.Repeat("ab", 16),
+		KindTeams: relayCred, KindGoogleChat: relayCred, KindSMS: relayCred,
+		KindGoogleChatPubSub: pubsubCred,
+		KindTelegram:         "123456:" + strings.Repeat("A", 35),
+		KindDiscord:          discordTestToken,
+		KindSlack:            slackTestCred,
+		KindMatrix:           matrixTestToken,
+		KindSignal:           "+15550100 " + strings.Repeat("ab", 16),
 	}
 	for _, k := range Names() {
 		v, ok := good[k]

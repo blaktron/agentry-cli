@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // RFC 6455's handshake names SHA-1; it proves nothing secret
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -13,10 +14,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/blaktron/agentry-cli/runnerimage/netaddr"
 )
 
 // A WebSocket client (RFC 6455), the client side alone: the opening
@@ -67,6 +72,22 @@ func (e *wsCloseError) Error() string {
 // dialWebSocket opens rawURL (wss://, or ws:// for a test's server) through
 // proxy, an http:// CONNECT proxy or "" for none.
 func dialWebSocket(ctx context.Context, rawURL, proxy string) (*wsConn, error) {
+	return dialWebSocketRoots(ctx, rawURL, proxy, nil)
+}
+
+// dialWebSocketRoots is dialWebSocket verifying the server's certificate
+// against roots, or the system's when roots is nil. The certificate is
+// always verified, against the name in the address.
+func dialWebSocketRoots(ctx context.Context, rawURL, proxy string, roots *x509.CertPool) (*wsConn, error) {
+	return dialWebSocketOpts(ctx, rawURL, proxy, roots, true)
+}
+
+// dialWebSocketOpts is dialWebSocketRoots, where local says whether a
+// connection without a proxy may reach this computer's own addresses. Without
+// a proxy the connection is made from where the CLI runs, so it reaches
+// public addresses alone (and this computer's, when local): never a private,
+// link-local or metadata address, whatever a name resolves to.
+func dialWebSocketOpts(ctx context.Context, rawURL, proxy string, roots *x509.CertPool, local bool) (*wsConn, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Host == "" || (u.Scheme != "wss" && u.Scheme != "ws") {
 		return nil, errors.New("the WebSocket's address is not wss://")
@@ -81,7 +102,7 @@ func dialWebSocket(ctx context.Context, rawURL, proxy string) (*wsConn, error) {
 	addr := net.JoinHostPort(u.Hostname(), port)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	conn, err := dialThrough(ctx, addr, proxy)
+	conn, err := dialThrough(ctx, addr, proxy, local)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +116,7 @@ func dialWebSocket(ctx context.Context, rawURL, proxy string) (*wsConn, error) {
 		_ = conn.SetDeadline(d)
 	}
 	if u.Scheme == "wss" {
-		tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+		tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), RootCAs: roots, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
 		if err := tc.HandshakeContext(ctx); err != nil {
 			return nil, fmt.Errorf("the WebSocket's TLS handshake: %w", err)
 		}
@@ -143,9 +164,19 @@ func dialWebSocket(ctx context.Context, rawURL, proxy string) (*wsConn, error) {
 
 // dialThrough opens a TCP connection to addr, through proxy's CONNECT when
 // there is one.
-func dialThrough(ctx context.Context, addr, proxy string) (net.Conn, error) {
+func dialThrough(ctx context.Context, addr, proxy string, local bool) (net.Conn, error) {
 	var d net.Dialer
 	if proxy == "" {
+		d.Control = func(_, address string, _ syscall.RawConn) error {
+			ap, err := netip.ParseAddrPort(address)
+			if err != nil {
+				return err
+			}
+			if a := ap.Addr().Unmap(); (!local || !a.IsLoopback()) && !netaddr.Public(a) {
+				return fmt.Errorf("%s is not a public address, and a messenger's service is reached on public addresses alone", a)
+			}
+			return nil
+		}
 		return d.DialContext(ctx, "tcp", addr)
 	}
 	pu, err := url.Parse(proxy)
