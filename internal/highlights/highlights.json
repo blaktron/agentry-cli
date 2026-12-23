@@ -1,6 +1,14 @@
 {
   "versions": [
     {
+      "version": "0.7.76",
+      "highlights": [
+        "Reach your agent on Teams, Google Chat or SMS through a relay you run yourself.",
+        "Reach your agent on Google Chat over your own Pub/Sub subscription, with no relay at all.",
+        "There is no hosted relay: you run it, and your device checks its proof before it trusts it."
+      ]
+    },
+    {
       "version": "0.7.75",
       "highlights": [
         "The overseer on a reasoning model no longer loses its checks to the output limit.",
