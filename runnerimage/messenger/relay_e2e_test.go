@@ -44,8 +44,8 @@ const (
 )
 
 // e2eRelay is a running relay program with its fake vendors. It can be
-// stopped and started again on the same address and files, as the person running it does
-// restarts it.
+// stopped and started again on the same address and files, as a restart of
+// the relay is.
 type e2eRelay struct {
 	t       *testing.T
 	addr    string
