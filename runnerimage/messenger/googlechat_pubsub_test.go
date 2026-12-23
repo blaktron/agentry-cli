@@ -1,6 +1,7 @@
 package messenger
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -430,5 +431,128 @@ func TestPubSubAnAnswerTooLongIsNotRedeliveredForever(t *testing.T) {
 	acked := strings.Join(f.acked, " ")
 	if !strings.Contains(acked, "ack-huge") || strings.Contains(acked, "ack-huge-b") {
 		t.Fatalf("acknowledged %q: the one message read alone is, the unread one is not", acked)
+	}
+}
+
+// fullKeyFile is a key file as Google downloads it, with every field it
+// carries, built around a fresh RSA key of the given size.
+func fullKeyFile(t *testing.T, bits int, project, account string) (string, *rsa.PrivateKey) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, bits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	email := account + "@" + project + ".iam.gserviceaccount.com"
+	b, _ := json.MarshalIndent(map[string]string{
+		"type":                        "service_account",
+		"project_id":                  project,
+		"private_key_id":              strings.Repeat("a1b2c3d4e5", 4),
+		"private_key":                 string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+		"client_email":                email,
+		"client_id":                   "123456789012345678901",
+		"auth_uri":                    "https://accounts.google.com/o/oauth2/auth",
+		"token_uri":                   "https://oauth2.googleapis.com/token",
+		"auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+		"client_x509_cert_url":        "https://www.googleapis.com/robot/v1/metadata/x509/" + strings.ReplaceAll(email, "@", "%40"),
+		"universe_domain":             "googleapis.com",
+	}, "", "  ")
+	return string(b), key
+}
+
+func TestPubSubCredentialKeepsOnlyTheFieldsTheRoleReads(t *testing.T) {
+	file, _ := fullKeyFile(t, 2048, "home-project", "chat-app")
+	cred, err := NewPubSubCredential(file, pubsubSub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Subscription string            `json:"subscription"`
+		Key          map[string]string `json:"key"`
+	}
+	if err := json.Unmarshal([]byte(cred), &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Subscription != pubsubSub {
+		t.Fatalf("subscription = %q", c.Subscription)
+	}
+	for _, field := range []string{"type", "client_email", "private_key", "private_key_id"} {
+		if c.Key[field] == "" {
+			t.Errorf("the field %s was dropped", field)
+		}
+	}
+	if len(c.Key) != 4 {
+		t.Errorf("the key keeps %d fields, want the four the role reads", len(c.Key))
+	}
+	if err := CheckCredentialShape(KindGoogleChatPubSub, cred); err != nil {
+		t.Fatal(err)
+	}
+	old := mustJSON(map[string]any{"subscription": pubsubSub, "key": json.RawMessage(file)})
+	t.Logf("typical, 2048-bit key: key file %d bytes, old credential %d, credential now %d", len(file), len(old), len(cred))
+	if len(cred) >= len(file) {
+		t.Errorf("the credential (%d bytes) is not smaller than the key file (%d)", len(cred), len(file))
+	}
+}
+
+// A credential stored before the key was trimmed holds the whole key file.
+func TestPubSubCredentialStoredInTheFullFormStillWorks(t *testing.T) {
+	f, _ := newFakeGoogle(t)
+	file, key := fullKeyFile(t, 2048, "home-project", "chat-app")
+	f.pub = &key.PublicKey
+	old := mustJSON(map[string]any{"subscription": pubsubSub, "key": json.RawMessage(file)})
+	if err := CheckCredentialShape(KindGoogleChatPubSub, old); err != nil {
+		t.Fatalf("the full form was refused: %v", err)
+	}
+	if parts := CredentialParts(KindGoogleChatPubSub, old); len(parts) < 3 {
+		t.Fatalf("parts = %d, want the private key and its id masked as well", len(parts))
+	}
+	g, err := newPubSubChat(f.srv.URL, old, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := g.accessToken(context.Background())
+	if err != nil || tok != "tok-1" {
+		t.Fatalf("accessToken = %q, %v: the signed assertion was not accepted", tok, err)
+	}
+}
+
+// Google's longest names: a project id and a service account id of 30
+// characters, a subscription id of 255.
+func TestPubSubCredentialLongestNamesFitTheKeychain(t *testing.T) {
+	project := "p" + strings.Repeat("r0-", 9) + "xyz"[:2]
+	account := "a" + strings.Repeat("c1-", 9) + "xy"[:2]
+	if len(project) != 30 || len(account) != 30 {
+		t.Fatalf("project %d, account %d, want 30 each", len(project), len(account))
+	}
+	sub := "projects/" + project + "/subscriptions/s" + strings.Repeat("u", 254)
+	file, _ := fullKeyFile(t, 2048, project, account)
+	cred, err := NewPubSubCredential(file, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := mustJSON(map[string]any{"subscription": sub, "key": json.RawMessage(file)})
+	t.Logf("worst case, 2048-bit key: key file %d bytes, old credential %d, credential now %d (limit %d)", len(file), len(old), len(cred), keychainSecretLimit)
+	if len(old) <= keychainSecretLimit {
+		t.Errorf("the old form (%d bytes) fits: the worst case does not show the fault", len(old))
+	}
+	if len(cred) > keychainSecretLimit {
+		t.Fatalf("the credential is %d bytes, over the %d the keychain holds", len(cred), keychainSecretLimit)
+	}
+}
+
+func TestPubSubCredentialTooLargeForTheKeychainIsRefusedPlainly(t *testing.T) {
+	file, key := fullKeyFile(t, 4096, "home-project", "chat-app")
+	_, err := NewPubSubCredential(file, pubsubSub)
+	if err == nil {
+		t.Fatal("a 4096-bit key was taken though it cannot be kept")
+	}
+	if !strings.Contains(err.Error(), "too large for this computer's keychain") {
+		t.Errorf("error = %q, want it to say the key is too large for the keychain", err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	for _, leak := range []string{"PRIVATE KEY", base64.StdEncoding.EncodeToString(der)[:40], "a1b2c3d4e5"} {
+		if strings.Contains(err.Error(), leak) {
+			t.Errorf("the error repeats key material (%q)", leak)
+		}
 	}
 }

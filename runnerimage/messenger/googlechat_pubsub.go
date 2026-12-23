@@ -27,8 +27,8 @@ import (
 // project: the app publishes its events to a Pub/Sub topic, the role reads
 // a pull subscription of that topic and answers through the Chat API, both
 // with the app's service account. No address of the person's own is needed.
-// The credential is the account's key and the subscription's name, one JSON
-// document (PubSubCredential).
+// The credential is the account's key, cut down to the fields the role reads,
+// and the subscription's name, one JSON document (PubSubCredential).
 
 // The three addresses the role reaches, and the one scope each API takes.
 const (
@@ -52,19 +52,29 @@ var (
 )
 
 // PubSubCredential is a Google Chat Pub/Sub messenger's credential as the
-// keychain keeps it: the service account's key file and the subscription's
-// full name.
+// keychain keeps it: the service account's key, cut down to the fields the role
+// reads (serviceAccountKey), and the subscription's full name. A credential
+// kept with the whole key file reads the same: the other fields are ignored.
 type PubSubCredential struct {
 	Subscription string          `json:"subscription"`
 	Key          json.RawMessage `json:"key"`
 }
 
+// serviceAccountKey is what the role reads of a key file: the account's
+// address and private key to sign the assertion, and the key's id for its
+// header. Everything else in the file (the project, the client id, the
+// certificate and sign-in addresses) is never used, since the token address
+// is Google's alone.
 type serviceAccountKey struct {
 	Type        string `json:"type"`
 	ClientEmail string `json:"client_email"`
 	PrivateKey  string `json:"private_key"`
-	PrivateID   string `json:"private_key_id"`
+	PrivateID   string `json:"private_key_id,omitempty"`
 }
+
+// keychainSecretLimit is the most a credential may hold: Windows Credential
+// Manager keeps 2560 bytes at most, and a secret is never split over entries.
+const keychainSecretLimit = 2560
 
 // NewPubSubCredential joins a service account's key file and a subscription
 // into the credential, refusing either when it is not one.
@@ -73,15 +83,19 @@ func NewPubSubCredential(keyFile, subscription string) (string, error) {
 	if !subscriptionName.MatchString(subscription) {
 		return "", errors.New("the subscription is named as projects/<project>/subscriptions/<name>")
 	}
-	var buf json.RawMessage
-	if err := json.Unmarshal([]byte(keyFile), &buf); err != nil {
+	var full serviceAccountKey
+	if err := json.Unmarshal([]byte(keyFile), &full); err != nil {
 		return "", errors.New("that is not a service account's key file: it is the JSON file Google Cloud downloads")
 	}
-	cred := PubSubCredential{Subscription: subscription, Key: buf}
+	cred := PubSubCredential{Subscription: subscription, Key: json.RawMessage(mustJSON(full))}
 	if _, _, err := parsePubSubCredential(mustJSON(cred)); err != nil {
 		return "", err
 	}
-	return mustJSON(cred), nil
+	out := mustJSON(cred)
+	if len(out) > keychainSecretLimit {
+		return "", fmt.Errorf("the service account's key is too large for this computer's keychain: the credential is %d bytes and the keychain holds %d at most", len(out), keychainSecretLimit)
+	}
+	return out, nil
 }
 
 func mustJSON(v any) string {
