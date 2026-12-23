@@ -3,6 +3,7 @@ package persistent
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,11 +19,32 @@ const (
 
 // failingSecrets refuses every write while fail is set.
 type failingSecrets struct {
+	mu sync.Mutex
 	fakeSecrets
 	fail bool
 }
 
+func (f *failingSecrets) refuse(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = on
+}
+
+func (f *failingSecrets) Get(account string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fakeSecrets.Get(account)
+}
+
+func (f *failingSecrets) Delete(account string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fakeSecrets.Delete(account)
+}
+
 func (f *failingSecrets) Set(account, value string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.fail {
 		return errors.New("the keychain is locked")
 	}
@@ -148,7 +170,7 @@ func TestRelayPairingWhoseTokenCannotBeKeptPairsNobody(t *testing.T) {
 	eventually(t, "the offer asked", func() bool { role.mu.Lock(); defer role.mu.Unlock(); return len(role.got) > 0 })
 	role.frames <- messenger.FromRole{Offer: &messenger.OfferMade{Code: "ABCD-EFGH-JKM", Until: time.Now().Add(time.Minute).Unix()}}
 	time.Sleep(100 * time.Millisecond)
-	keys.fail = true
+	keys.refuse(true)
 	role.frames <- messenger.FromRole{Bound: &messenger.Bound{Binding: messenger.Binding{ID: "b7", Token: "tok-b7"}}}
 	eventually(t, "the pairing refused", func() bool { return hasOutcome(t, sv, msgPairingRefused) })
 	if c, _ := LoadConfig(home, "assistant"); c.Messengers[0].Peer != nil {
@@ -167,7 +189,7 @@ func TestRelayRenewalReplacesTheTokenOfTheSameBindingAtomically(t *testing.T) {
 	role.frames <- messenger.FromRole{Renewed: &messenger.Renewed{Binding: messenger.Binding{ID: "other", Token: "tok-other"}}}
 	role.frames <- messenger.FromRole{Renewed: &messenger.Renewed{Binding: messenger.Binding{ID: "b1", Token: "tok-b1-new"}}}
 	eventually(t, "the renewal kept", func() bool { return relayToken(keys) == "b1/tok-b1-new" })
-	keys.fail = true
+	keys.refuse(true)
 	role.frames <- messenger.FromRole{Renewed: &messenger.Renewed{Binding: messenger.Binding{ID: "b1", Token: "tok-b1-newer"}}}
 	time.Sleep(200 * time.Millisecond)
 	if got := relayToken(keys); got != "b1/tok-b1-new" {
