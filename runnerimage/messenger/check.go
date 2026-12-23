@@ -66,6 +66,9 @@ func CheckCredentialShape(kind, token string) error {
 			return err
 		}
 		return nil
+	case KindGoogleChatPubSub:
+		_, _, err := parsePubSubCredential(token)
+		return err
 	}
 	return fmt.Errorf("%q is not a messenger this build knows", kind)
 }
@@ -81,6 +84,9 @@ func CredentialParts(kind, token string) []string {
 			return []string{store}
 		}
 		return nil
+	}
+	if kind == KindGoogleChatPubSub {
+		return pubsubParts(token)
 	}
 	if kind == KindSlack {
 		if app, bot, err := SlackTokens(token); err == nil {
