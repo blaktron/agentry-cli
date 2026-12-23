@@ -13625,7 +13625,8 @@
             "TestPubSubMissingSubscriptionIsARefusal",
             "TestPubSubCredentialShape",
             "TestPubSubHostsAreGooglesAlone",
-            "TestPubSubIsSetUpFromATerminalAlone"
+            "TestPubSubIsSetUpFromATerminalAlone",
+            "TestPubSubReadsBothAppTypesEvents"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13669,14 +13670,13 @@
         {
           "path": "runnerimage/messenger/relay_e2e_test.go",
           "tests": [
-            "TestRealRelayAgainstTheClientOverSMS",
+            "TestRealRelayAgainstTheClient",
             "TestRealRelayIsRefusedWhenItsKeyIsNotThePairedOne"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "HTTP transport",
             "child process",
             "source/file contract",
             "real-time wait"
@@ -13709,6 +13709,16 @@
           "dependencyHints": [
             "HTTP transport",
             "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/relay_vendors_test.go",
+          "tests": [],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
           ]
         },
         {

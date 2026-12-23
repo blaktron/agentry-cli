@@ -299,62 +299,73 @@ func (g *pubsubChat) connect(ctx context.Context) (Ready, error) {
 	return Ready{Account: g.sub, Name: g.email}, nil
 }
 
-// pubsubEvent is the Chat event a message of the topic carries.
-type pubsubEvent struct {
-	Type      string `json:"type"`
-	EventType string `json:"eventType"`
-	User      struct {
-		Name string `json:"name"`
-		Type string `json:"type"`
-	} `json:"user"`
-	Message struct {
-		Name         string `json:"name"`
-		Text         string `json:"text"`
-		ArgumentText string `json:"argumentText"`
-		CreateTime   string `json:"createTime"`
-		Sender       struct {
-			Name string `json:"name"`
-			Type string `json:"type"`
-		} `json:"sender"`
-		Space struct {
-			Name string `json:"name"`
-		} `json:"space"`
-	} `json:"message"`
-	Space struct {
-		Name            string `json:"name"`
-		Type            string `json:"type"`
-		SpaceType       string `json:"spaceType"`
-		SingleUserBotDm bool   `json:"singleUserBotDm"`
-	} `json:"space"`
+// chatUser, chatMsg and chatSpace are the parts of Google's Chat resources the
+// role reads.
+type chatUser struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
 }
 
-// message is an event as the role judges it: only a message written by a
-// person in a direct message with the app is a conversation.
+type chatMsg struct {
+	Name         string   `json:"name"`
+	Text         string   `json:"text"`
+	ArgumentText string   `json:"argumentText"`
+	CreateTime   string   `json:"createTime"`
+	Sender       chatUser `json:"sender"`
+}
+
+type chatSpace struct {
+	Name string `json:"name"`
+	// Type is the field Google has deprecated for SpaceType; it still
+	// carries DM for a direct message with an app.
+	Type            string `json:"type"`
+	SpaceType       string `json:"spaceType"`
+	SingleUserBotDm bool   `json:"singleUserBotDm"`
+}
+
+// pubsubEvent is the Chat event a message of the topic carries. An app that
+// is not a Workspace add-on gets the Event object itself (a type of MESSAGE,
+// the space, the message and the user at the top). An app that is an add-on
+// gets the same facts inside "chat", under messagePayload.
+type pubsubEvent struct {
+	Type    string    `json:"type"`
+	User    chatUser  `json:"user"`
+	Message chatMsg   `json:"message"`
+	Space   chatSpace `json:"space"`
+	Chat    *struct {
+		User           chatUser `json:"user"`
+		MessagePayload *struct {
+			Space   chatSpace `json:"space"`
+			Message chatMsg   `json:"message"`
+		} `json:"messagePayload"`
+	} `json:"chat"`
+}
+
 func (e pubsubEvent) message() (message, bool) {
-	typ := e.Type
-	if typ == "" {
-		typ = e.EventType
+	typ, user, sp, msg := e.Type, e.User, e.Space, e.Message
+	if e.Chat != nil {
+		if e.Chat.MessagePayload == nil {
+			return message{}, false
+		}
+		typ, user = "MESSAGE", e.Chat.User
+		sp, msg = e.Chat.MessagePayload.Space, e.Chat.MessagePayload.Message
 	}
 	if typ != "MESSAGE" {
 		return message{}, false
 	}
-	sender, stype := e.Message.Sender.Name, e.Message.Sender.Type
+	sender, stype := msg.Sender.Name, msg.Sender.Type
 	if sender == "" {
-		sender, stype = e.User.Name, e.User.Type
+		sender, stype = user.Name, user.Type
 	}
-	space := e.Space.Name
-	if space == "" {
-		space = e.Message.Space.Name
-	}
-	m := message{chat: space, sender: sender, bot: stype == "BOT"}
-	m.direct = chatSpaceName.MatchString(space) && (e.Space.Type == "DM" || e.Space.SpaceType == "DIRECT_MESSAGE" || e.Space.SingleUserBotDm)
+	m := message{chat: sp.Name, sender: sender, bot: stype == "BOT"}
+	m.direct = chatSpaceName.MatchString(sp.Name) && (sp.Type == "DM" || sp.SpaceType == "DIRECT_MESSAGE" || sp.SingleUserBotDm)
 	// A message's text names the app when it was mentioned; the argument
 	// text is what follows.
-	m.text = strings.TrimSpace(e.Message.ArgumentText)
+	m.text = strings.TrimSpace(msg.ArgumentText)
 	if m.text == "" {
-		m.text = strings.TrimSpace(e.Message.Text)
+		m.text = strings.TrimSpace(msg.Text)
 	}
-	if t, err := time.Parse(time.RFC3339Nano, e.Message.CreateTime); err == nil {
+	if t, err := time.Parse(time.RFC3339Nano, msg.CreateTime); err == nil {
 		m.at, m.id = t, t.UnixMicro()
 	}
 	return m, true
