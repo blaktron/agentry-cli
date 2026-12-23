@@ -13645,7 +13645,11 @@
             "TestPubSubReadsBothAppTypesEvents",
             "TestPubSubNamesAMessageByItsName",
             "TestPubSubDropsABotNamedByTheEventsUser",
-            "TestPubSubAnAnswerTooLongIsNotRedeliveredForever"
+            "TestPubSubAnAnswerTooLongIsNotRedeliveredForever",
+            "TestPubSubCredentialKeepsOnlyTheFieldsTheRoleReads",
+            "TestPubSubCredentialStoredInTheFullFormStillWorks",
+            "TestPubSubCredentialLongestNamesFitTheKeychain",
+            "TestPubSubCredentialTooLargeForTheKeychainIsRefusedPlainly"
           ],
           "fuzz": [],
           "benchmarks": [],
