@@ -1,6 +1,12 @@
 {
   "versions": [
     {
+      "version": "0.7.77",
+      "highlights": [
+        "Google Chat over Pub/Sub now fits the Windows keychain, because only the key fields it uses are stored."
+      ]
+    },
+    {
       "version": "0.7.76",
       "highlights": [
         "Reach your agent on Teams, Google Chat or SMS through a relay you run yourself.",
