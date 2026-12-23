@@ -144,6 +144,8 @@ func newClient(kind, base, token, proxy, socket string) (client, error) {
 		return newMatrix(base, token, proxy)
 	case KindSignal:
 		return newSignal(socket, token)
+	case KindGoogleChatPubSub:
+		return newPubSubChat(base, token, proxy)
 	}
 	return nil, fmt.Errorf("this role does not carry %q", kind)
 }

@@ -863,6 +863,18 @@
           "dependencyHints": []
         },
         {
+          "path": "cmd/agentry/cmd_agent_messenger_pubsub_test.go",
+          "tests": [
+            "TestAgentMessengerAddGoogleChatPubSub"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport"
+          ]
+        },
+        {
           "path": "cmd/agentry/cmd_agent_messenger_signal_test.go",
           "tests": [
             "TestAgentMessengerAddSignalLinksADevice",
@@ -10534,6 +10546,16 @@
           ]
         },
         {
+          "path": "pkg/runner/persistent/messenger_pubsub_test.go",
+          "tests": [
+            "TestGoogleChatPubSubConsentNamesThePath"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/persistent/messenger_signal_test.go",
           "tests": [
             "TestSignalConsentSaysWhereTheKeysAre",
@@ -13541,6 +13563,27 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "runnerimage/messenger/googlechat_pubsub_test.go",
+          "tests": [
+            "TestPubSubSignsInAtGoogleAndNamesTheAccount",
+            "TestPubSubPassesThePairedPersonAndAcknowledgesEveryMessage",
+            "TestPubSubUnpairedSenderNeverReachesTheAgent",
+            "TestPubSubSendsToThePairedSpaceAlone",
+            "TestPubSubRefusedKeyEndsTheRoleWithoutRepeatingIt",
+            "TestPubSubMissingSubscriptionIsARefusal",
+            "TestPubSubCredentialShape",
+            "TestPubSubHostsAreGooglesAlone",
+            "TestPubSubIsSetUpFromATerminalAlone"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "real-time wait"
+          ]
         },
         {
           "path": "runnerimage/messenger/httpapi_test.go",

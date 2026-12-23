@@ -58,6 +58,14 @@ type Kind struct {
 	// container reaches, through a relay, and the account's keys stay on its
 	// volume.
 	Sidecar bool
+	// Carriage is the consent's account of who carries the messages and who
+	// can read them, where the kind's route is not the service's own alone:
+	// a "%s" in it is the relay's host.
+	Carriage string
+	// TerminalOnly says the account is set up from a terminal alone (agentry
+	// agent messenger add), with a key file or a pairing document that a
+	// window's form does not take: a client with a form offers the others.
+	TerminalOnly bool
 }
 
 // The kinds: Telegram, through a bot the person makes with BotFather;
@@ -72,6 +80,9 @@ const (
 	KindSlack    = "slack"
 	KindMatrix   = "matrix"
 	KindSignal   = "signal"
+	// KindGoogleChatPubSub is Google Chat through the person's own Chat app
+	// and Pub/Sub subscription, with no relay.
+	KindGoogleChatPubSub = "googlechat-pubsub"
 )
 
 // kinds are the messengers this build knows, in the order a person is shown
@@ -152,6 +163,19 @@ var kinds = []Kind{
 		Typing:     true,
 		// Signal's attachments are far larger; the role holds a file whole.
 		MaxFileIn: MaxFileBytes, MaxFileOut: MaxFileBytes,
+	},
+	{
+		Name: KindGoogleChatPubSub, Title: "Google Chat (own app, Pub/Sub)",
+		// Pub/Sub for the app's events, the Chat API for its answers, and
+		// Google's token address for the service account's sign-in.
+		Hosts: []string{"pubsub.googleapis.com:443", "chat.googleapis.com:443", "oauth2.googleapis.com:443"},
+		// The Chat API takes 32,000 bytes a message; an answer is cut well
+		// below it.
+		MaxMessage:   4000,
+		Account:      "Chat app",
+		Format:       FormatPlain,
+		TerminalOnly: true,
+		Carriage:     "Google carries them, from your own Chat app through a Pub/Sub subscription of your own Google Cloud project, and no server of SecureAgentry's is on the path; Google does not encrypt them end to end, so it can read what you and the agent write there",
 	},
 }
 

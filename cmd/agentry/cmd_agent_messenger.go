@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -55,6 +56,19 @@ const agentMessengerLong = "A messenger lets you talk to a persistent agent from
 	"     encrypted chat, and your homeserver can read this one. The\n" +
 	"     homeserver must be on a public address: the messenger's container\n" +
 	"     reaches public addresses alone.\n\n" +
+	"Google Chat, through a Chat app of your own, with no relay in between\n" +
+	"(it needs a Google Workspace account):\n" +
+	"  1. In a Google Cloud project of yours, make a Pub/Sub topic and a pull\n" +
+	"     subscription of it, a service account with the Pub/Sub Subscriber\n" +
+	"     role on that subscription, and a JSON key for the account.\n" +
+	"  2. Configure a Chat app (Google Chat API, Configuration): turn on\n" +
+	"     interactive features, make it available in direct messages, choose\n" +
+	"     Cloud Pub/Sub as the connection and give it the topic. Allow\n" +
+	"     chat-api-push@system.gserviceaccount.com to publish to the topic.\n" +
+	"  3. agentry agent messenger add assistant googlechat-pubsub\n" +
+	"     --subscription projects/<project>/subscriptions/<name> < key.json\n" +
+	"  The role reaches pubsub.googleapis.com, chat.googleapis.com and\n" +
+	"  oauth2.googleapis.com, and nothing of SecureAgentry's is on the path.\n\n" +
 	"Signal, through a device linked to a Signal account of its own:\n" +
 	"  1. Make a Signal account for the agent, on a spare number: Signal has no\n" +
 	"     chat with oneself that a linked device reads, so the agent's account\n" +
@@ -156,7 +170,7 @@ func checkHomeserver(server string) (string, error) {
 // gives it: a Slack app's two tokens, a Matrix account's access token or,
 // with user, its password, which signs in once on server and is never kept;
 // any other kind's one token.
-func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user string) (string, error) {
+func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user, subscription string) (string, error) {
 	switch {
 	case k.Name == messenger.KindSlack:
 		in := cmd.InOrStdin()
@@ -181,6 +195,15 @@ func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user 
 			return "", err
 		}
 		return app + " " + bot, nil
+	case k.Name == messenger.KindGoogleChatPubSub:
+		if subscription == "" {
+			return "", errors.New("--subscription names the Pub/Sub subscription, as projects/<project>/subscriptions/<name>")
+		}
+		b, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), persistent.MaxSecretBytes+3))
+		if err != nil {
+			return "", fmt.Errorf("read the key file from stdin: %w", err)
+		}
+		return messenger.NewPubSubCredential(string(b), subscription)
 	case k.Name == messenger.KindMatrix && user != "":
 		password, err := readSecretValue(cmd, "Password of "+user, "the password")
 		if err != nil {
@@ -199,7 +222,7 @@ func readMessengerCredential(cmd *cobra.Command, k messenger.Kind, server, user 
 
 func newAgentMessengerAddCmd() *cobra.Command {
 	var yes, link bool
-	var server, user, deviceName string
+	var server, user, deviceName, subscription string
 	cmd := &cobra.Command{
 		Use:   "add <name> <messenger>",
 		Short: "Add a messenger account to a persistent agent, or set its credential again",
@@ -235,7 +258,7 @@ func newAgentMessengerAddCmd() *cobra.Command {
 			} else if server != "" || user != "" {
 				return engine.Classify(engine.ExitUsage, fmt.Errorf("--homeserver and --user are for a Matrix account, not %s", k.Title))
 			}
-			token, err := readMessengerCredential(cmd, k, server, user)
+			token, err := readMessengerCredential(cmd, k, server, user, subscription)
 			if err != nil {
 				return engine.Classify(engine.ExitUsage, err)
 			}
@@ -286,6 +309,7 @@ func newAgentMessengerAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&server, "homeserver", "", "a Matrix account's homeserver, as https://matrix.example.org")
 	cmd.Flags().BoolVar(&link, "link", false, "Signal: link a device to your Signal account by scanning a code in the Signal app")
 	cmd.Flags().StringVar(&deviceName, "device-name", defaultSignalDeviceName, "Signal: the name the linked device has in the app's list of linked devices")
+	cmd.Flags().StringVar(&subscription, "subscription", "", "Google Chat over Pub/Sub: the subscription's name, projects/<project>/subscriptions/<name>; the service account's key file is read from stdin")
 	cmd.Flags().StringVar(&user, "user", "", "a Matrix account's user id, to sign in with its password instead of pasting an access token")
 	return cmd
 }
@@ -300,6 +324,8 @@ func pairHint(k messenger.Kind, acct persistent.MessengerAccount) string {
 		return "In Slack, open " + name + " under Apps, and in its Messages tab send"
 	case messenger.KindMatrix:
 		return "From your own Matrix account, start a direct chat with " + name + ", with encryption off, and send"
+	case messenger.KindGoogleChatPubSub:
+		return "In Google Chat, open a direct message with your Chat app (" + name + ") and send"
 	case messenger.KindSignal:
 		return "From your own Signal account, which must not be the one " + name + " is linked to (Signal has no chat with oneself that a linked device reads: use a number of its own for the agent), open a chat with " + name + " and send"
 	}
@@ -317,6 +343,8 @@ func removeHint(k messenger.Kind) string {
 		return " (the app, at api.slack.com/apps)"
 	case messenger.KindMatrix:
 		return " (its session too, in your Matrix client's sessions)"
+	case messenger.KindGoogleChatPubSub:
+		return " (the Chat app's configuration and the service account's key, in your Google Cloud project)"
 	case messenger.KindSignal:
 		return " (Settings, Linked devices, in the Signal app)"
 	}
