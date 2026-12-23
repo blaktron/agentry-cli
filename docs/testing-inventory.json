@@ -875,6 +875,18 @@
           ]
         },
         {
+          "path": "cmd/agentry/cmd_agent_messenger_relay_test.go",
+          "tests": [
+            "TestAgentMessengerAddRelayKindsTakeAPairingDocumentAlone",
+            "TestAgentMessengerHelpNamesTheRelayAndPromisesNoHostedOne",
+            "TestAgentMessengerPairRelayKindNeedsARunningAgent"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "cmd/agentry/cmd_agent_messenger_signal_test.go",
           "tests": [
             "TestAgentMessengerAddSignalLinksADevice",
@@ -10556,6 +10568,24 @@
           "dependencyHints": []
         },
         {
+          "path": "pkg/runner/persistent/messenger_relay_test.go",
+          "tests": [
+            "TestRelayRoleStartsWithTheKeptBinding",
+            "TestRelayPairingShowsTheRelaysCodeAndKeepsTheTokenFirst",
+            "TestRelayPairingWhoseTokenCannotBeKeptPairsNobody",
+            "TestRelayRenewalReplacesTheTokenOfTheSameBindingAtomically",
+            "TestRelayUnboundDeletesTheTokenAndThePairing",
+            "TestRelayPairingWithoutItsTokenIsEnded",
+            "TestRelayConsentNamesThePathAndTheHost"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "real-time wait"
+          ]
+        },
+        {
           "path": "pkg/runner/persistent/messenger_signal_test.go",
           "tests": [
             "TestSignalConsentSaysWhereTheKeysAre",
@@ -13481,6 +13511,26 @@
       ]
     },
     {
+      "owner": "runnerimage/messenger/relayproto",
+      "behavior": "The relay protocol's copy the messenger role carries: it stays the byte-for-byte file of the relay module the CLI is built against",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "runnerimage/messenger/relayproto/copy_test.go",
+          "tests": [
+            "TestMatchesTheRelaysOwn"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "child process",
+            "source/file contract"
+          ]
+        }
+      ]
+    },
+    {
       "owner": "runnerimage/messenger",
       "behavior": "The messenger role of the runner image: the one container that holds a messenger account's credential and",
       "disposition": "retain",
@@ -13607,6 +13657,51 @@
             "TestMatrixStartNeedsTheAccountsServer",
             "TestMatrixSendsNothingToAPairedRoomSomeoneElseJoined",
             "TestMatrixBoundsTheRoomsAStrangerBringsItInto"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/relay_e2e_test.go",
+          "tests": [
+            "TestRealRelayAgainstTheClientOverSMS",
+            "TestRealRelayIsRefusedWhenItsKeyIsNotThePairedOne"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "HTTP transport",
+            "child process",
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/relay_test.go",
+          "tests": [
+            "TestRelaySignsInAndNamesTheDevice",
+            "TestRelayAudienceIsThePairingsAddress",
+            "TestRelayWithAnotherKeyIsSentNoCredential",
+            "TestRelayNonceIsFreshPerConnection",
+            "TestRelayRefusesFramesOutOfOrder",
+            "TestRelayRefusesAnUnknownVersionBeforeSendingAnything",
+            "TestRelayThatTakesAnAccountAloneIsSentNothing",
+            "TestRelayCredentialIsAPairingDocumentAlone",
+            "TestRelayCertificateIsAlwaysVerified",
+            "TestRelayPairingShowsTheRelaysCode",
+            "TestRelayOnlyThePairedBindingBecomesATurn",
+            "TestRelayAKindOtherThanSMSPassesStopAsText",
+            "TestRelayRenewUnbindAndRejection",
+            "TestRelayRejectedTokenIsReported",
+            "TestRelaySendsToThePairedBindingAlone",
+            "TestRelayKindsDeclareTheRelaysHostAlone",
+            "TestRelayDoesNotLogTheCredential"
           ],
           "fuzz": [],
           "benchmarks": [],

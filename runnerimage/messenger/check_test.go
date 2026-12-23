@@ -8,7 +8,9 @@ import (
 
 func TestCheckCredentialShapeKnowsEveryKind(t *testing.T) {
 	_, pubsubCred := newFakeGoogle(t)
+	_, relayCred := newRelayFixture(t)
 	good := map[string]string{
+		KindTeams: relayCred, KindGoogleChat: relayCred, KindSMS: relayCred,
 		KindGoogleChatPubSub: pubsubCred,
 		KindTelegram:         "123456:" + strings.Repeat("A", 35),
 		KindDiscord:          discordTestToken,

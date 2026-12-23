@@ -69,6 +69,9 @@ func CheckCredentialShape(kind, token string) error {
 	case KindGoogleChatPubSub:
 		_, _, err := parsePubSubCredential(token)
 		return err
+	case KindTeams, KindGoogleChat, KindSMS:
+		_, err := ParseRelayCredential(token)
+		return err
 	}
 	return fmt.Errorf("%q is not a messenger this build knows", kind)
 }
@@ -87,6 +90,13 @@ func CredentialParts(kind, token string) []string {
 	}
 	if kind == KindGoogleChatPubSub {
 		return pubsubParts(token)
+	}
+	if k, ok := Lookup(kind); ok && k.Relay {
+		parts := []string{token}
+		if p, err := ParseRelayCredential(token); err == nil {
+			parts = append(parts, p.PrivateKey)
+		}
+		return parts
 	}
 	if kind == KindSlack {
 		if app, bot, err := SlackTokens(token); err == nil {
@@ -129,6 +139,9 @@ func Check(ctx context.Context, c Credential, api string) (Ready, error) {
 	if err != nil {
 		return Ready{}, err
 	}
+	if rc, ok := cl.(*relayClient); ok {
+		defer rc.closeAll()
+	}
 	return cl.connect(ctx)
 }
 
@@ -139,6 +152,9 @@ func SendTest(ctx context.Context, c Credential, api, chat, text string) error {
 		return err
 	}
 	k, _ := Lookup(c.Kind)
+	if k.Relay {
+		return errors.New("a relay holds the pairing for the running agent, so a test message is not sent from here")
+	}
 	if _, err := cl.connect(ctx); err != nil {
 		return err
 	}

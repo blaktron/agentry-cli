@@ -37,6 +37,9 @@ type MessengerStart struct {
 	// Server is the account's own server, where its kind has one.
 	Server string
 	Peer   *messenger.Peer
+	// Binding is the token a relay gave the person's pairing, for a kind
+	// that pairs through a relay.
+	Binding *messenger.Binding
 	// Dir is a folder of the account's own; Log gets the role's errors.
 	Dir string
 	Log io.Writer
@@ -133,6 +136,11 @@ type messengerRole struct {
 	outcomes   map[int64]*messageFiles
 	takenFiles []time.Time
 	sentFiles  []time.Time
+
+	// offerCh waits for the relay's answer to a pairing offer, and
+	// offerUntil is when the offer open now ends.
+	offerCh    chan messenger.OfferMade
+	offerUntil time.Time
 }
 
 // pendingReply is a reply the role was given and has not reported on.
@@ -341,12 +349,29 @@ func (s *Supervisor) runMessengerRole(ctx context.Context, hub *messengerHub, r 
 		r.mu.Lock()
 		peer := r.peer
 		r.mu.Unlock()
-		conn, err := s.startMessengerConn(ctx, MessengerStart{Kind: r.kind, Token: token, Server: m.Server, Peer: peer, Dir: dir, Log: logf})
+		var binding *messenger.Binding
+		if r.kind.Relay {
+			binding = LoadMessengerBinding(keys, a.Name, r.kind.Name)
+			if binding == nil && peer != nil {
+				// A pairing whose token is gone cannot be answered by the
+				// relay: the person pairs again.
+				s.relayUnbound(r, messenger.Unbound{ID: peer.Sender, Reason: "its token is no longer kept"})
+				peer = nil
+			}
+			if binding != nil && peer == nil {
+				binding = nil
+			}
+		}
+		conn, err := s.startMessengerConn(ctx, MessengerStart{Kind: r.kind, Token: token, Server: m.Server, Peer: peer, Binding: binding, Dir: dir, Log: logf})
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			why := maskValues(err.Error(), messenger.CredentialParts(r.kind.Name, token))
+			masks := messenger.CredentialParts(r.kind.Name, token)
+			if binding != nil {
+				masks = append(masks, binding.Token)
+			}
+			why := maskValues(err.Error(), masks)
 			r.setState(why)
 			if strings.Contains(why, messenger.TokenRefused) {
 				return
@@ -400,7 +425,7 @@ func (s *Supervisor) startMessengerConn(ctx context.Context, st MessengerStart) 
 		return nil, errors.New("this client starts no messenger")
 	}
 	p := engine.MessengerParams{
-		Kind: st.Kind, Token: st.Token, Server: st.Server, Peer: st.Peer, Dir: st.Dir, Log: st.Log,
+		Kind: st.Kind, Token: st.Token, Server: st.Server, Peer: st.Peer, Binding: st.Binding, Dir: st.Dir, Log: st.Log,
 		Image: pol.RunnerImageTag(runnerimage.ContentVersion()), Policy: pol,
 	}
 	if st.Kind.Sidecar {
@@ -457,7 +482,17 @@ func (s *Supervisor) messengerFrame(ctx context.Context, hub *messengerHub, r *m
 	case f.File != nil:
 		s.messengerFileChunk(r, *f.File)
 	case f.Pairing != nil:
-		s.messengerPairing(r, *f.Pairing)
+		if !r.kind.Relay {
+			s.messengerPairing(r, *f.Pairing)
+		}
+	case f.Offer != nil:
+		s.relayOffer(r, *f.Offer)
+	case f.Bound != nil:
+		s.relayBound(r, *f.Bound)
+	case f.Renewed != nil:
+		s.relayRenewed(r, *f.Renewed)
+	case f.Unbound != nil:
+		s.relayUnbound(r, *f.Unbound)
 	case f.Inbound != nil:
 		s.messengerInbound(ctx, hub, r, *f.Inbound)
 	}

@@ -62,6 +62,11 @@ type Kind struct {
 	// can read them, where the kind's route is not the service's own alone:
 	// a "%s" in it is the relay's host.
 	Carriage string
+	// Relay says the service delivers by calling a public address, so the
+	// messages come through a relay the person runs: the account is a
+	// pairing document, its Hosts are that relay's address alone, and the
+	// relay, not Agentry, makes the pairing code.
+	Relay bool
 	// TerminalOnly says the account is set up from a terminal alone (agentry
 	// agent messenger add), with a key file or a pairing document that a
 	// window's form does not take: a client with a form offers the others.
@@ -83,6 +88,11 @@ const (
 	// KindGoogleChatPubSub is Google Chat through the person's own Chat app
 	// and Pub/Sub subscription, with no relay.
 	KindGoogleChatPubSub = "googlechat-pubsub"
+	// KindTeams, KindGoogleChat and KindSMS are the kinds that reach the
+	// agent through a relay the person runs.
+	KindTeams      = "teams"
+	KindGoogleChat = "googlechat"
+	KindSMS        = "sms"
 )
 
 // kinds are the messengers this build knows, in the order a person is shown
@@ -176,6 +186,24 @@ var kinds = []Kind{
 		Format:       FormatPlain,
 		TerminalOnly: true,
 		Carriage:     "Google carries them, from your own Chat app through a Pub/Sub subscription of your own Google Cloud project, and no server of SecureAgentry's is on the path; Google does not encrypt them end to end, so it can read what you and the agent write there",
+	},
+	{
+		Name: KindTeams, Title: "Microsoft Teams", NamesServer: true, Relay: true,
+		// The relay's text limit is far below Teams' own.
+		MaxMessage: 4000, Account: "relay device", Format: FormatPlain, TerminalOnly: true,
+		Carriage: "Microsoft carries them to the relay you run, %s, which passes them to the agent: Microsoft and that relay's server can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, and no server of SecureAgentry's is on the path",
+	},
+	{
+		Name: KindGoogleChat, Title: "Google Chat (through your relay)", NamesServer: true, Relay: true,
+		MaxMessage: 4000, Account: "relay device", Format: FormatPlain, TerminalOnly: true,
+		Carriage: "Google carries them to the relay you run, %s, which passes them to the agent: Google and that relay's server can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, and no server of SecureAgentry's is on the path",
+	},
+	{
+		Name: KindSMS, Title: "SMS", NamesServer: true, Relay: true,
+		// Twilio takes 1,600 characters a message and sends a longer one as
+		// several segments, each billed.
+		MaxMessage: 1600, Account: "relay device", Format: FormatPlain, TerminalOnly: true,
+		Carriage: "Twilio and your phone's carrier carry them as text messages to the relay you run, %s, which passes them to the agent: they, and that relay's server, can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, your carrier or plan may charge for each message, and no server of SecureAgentry's is on the path",
 	},
 }
 
