@@ -14,10 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/blaktron/agentry-cli/runnerimage/netaddr"
 )
 
 // Kind is one messaging service a persistent agent can be reached on: what
@@ -58,6 +61,9 @@ type Kind struct {
 	// container reaches, through a relay, and the account's keys stay on its
 	// volume.
 	Sidecar bool
+	// TextOnly says the route carries no files: the consent says so instead
+	// of offering them.
+	TextOnly bool
 	// Carriage is the consent's account of who carries the messages and who
 	// can read them, where the kind's route is not the service's own alone:
 	// a "%s" in it is the relay's host.
@@ -184,26 +190,26 @@ var kinds = []Kind{
 		MaxMessage:   4000,
 		Account:      "Chat app",
 		Format:       FormatPlain,
-		TerminalOnly: true,
-		Carriage:     "Google carries them, from your own Chat app through a Pub/Sub subscription of your own Google Cloud project, and no server of SecureAgentry's is on the path; Google does not encrypt them end to end, so it can read what you and the agent write there",
+		TerminalOnly: true, TextOnly: true,
+		Carriage: "Google carries them, from your own Chat app through a Pub/Sub subscription of your own Google Cloud project, and no server of SecureAgentry's is on the path; Google does not encrypt them end to end, so it can read what you and the agent write there, and anyone who may publish to the Pub/Sub topic can also send the agent messages as if they were you, which it treats as yours",
 	},
 	{
 		Name: KindTeams, Title: "Microsoft Teams", NamesServer: true, Relay: true,
 		// The relay's text limit is far below Teams' own.
-		MaxMessage: 4000, Account: "relay device", Format: FormatPlain, TerminalOnly: true,
-		Carriage: "Microsoft carries them to the relay you run, %s, which passes them to the agent: Microsoft and that relay's server can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, and no server of SecureAgentry's is on the path",
+		MaxMessage: 4000, Account: "relay device", Format: FormatPlain, TerminalOnly: true, TextOnly: true,
+		Carriage: "Microsoft carries them to the relay you run, %s, which passes them to the agent: Microsoft and that relay's server can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, whoever runs that relay, or holds its key, can also send the agent messages as if they were you, which it treats as yours, and no server of SecureAgentry's is on the path",
 	},
 	{
 		Name: KindGoogleChat, Title: "Google Chat (through your relay)", NamesServer: true, Relay: true,
-		MaxMessage: 4000, Account: "relay device", Format: FormatPlain, TerminalOnly: true,
-		Carriage: "Google carries them to the relay you run, %s, which passes them to the agent: Google and that relay's server can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, and no server of SecureAgentry's is on the path",
+		MaxMessage: 4000, Account: "relay device", Format: FormatPlain, TerminalOnly: true, TextOnly: true,
+		Carriage: "Google carries them to the relay you run, %s, which passes them to the agent: Google and that relay's server can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, whoever runs that relay, or holds its key, can also send the agent messages as if they were you, which it treats as yours, and no server of SecureAgentry's is on the path",
 	},
 	{
 		Name: KindSMS, Title: "SMS", NamesServer: true, Relay: true,
 		// Twilio takes 1,600 characters a message and sends a longer one as
 		// several segments, each billed.
-		MaxMessage: 1600, Account: "relay device", Format: FormatPlain, TerminalOnly: true,
-		Carriage: "Twilio and your phone's carrier carry them as text messages to the relay you run, %s, which passes them to the agent: they, and that relay's server, can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, your carrier or plan may charge for each message, and no server of SecureAgentry's is on the path",
+		MaxMessage: 1600, Account: "relay device", Format: FormatPlain, TerminalOnly: true, TextOnly: true,
+		Carriage: "Twilio and your phone's carrier carry them as text messages to the relay you run, %s, which passes them to the agent: they, and that relay's server, can read what you and the agent write there (the relay keeps none), none of it is encrypted end to end, whoever runs that relay, or holds its key, can also send the agent messages as if they were you, which it treats as yours, your carrier or plan may charge for each message, and no server of SecureAgentry's is on the path",
 	},
 }
 
@@ -252,7 +258,7 @@ func ServerHost(server string) (string, error) {
 		if port == "" {
 			port = "443"
 		}
-		if ip := net.ParseIP(host); ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
+		if ip := net.ParseIP(host); ip != nil && !publicIP(ip) {
 			return "", fmt.Errorf("%q is not a public address: the messenger's container reaches public addresses alone, so a homeserver on your own network is not reached", server)
 		}
 	case "http":
@@ -293,3 +299,11 @@ const MaxParts = 5
 
 // RestInAgentry ends the last part of an answer cut at MaxParts.
 const RestInAgentry = "… The rest of this answer is in Agentry."
+
+// publicIP says whether ip is an address of the public internet: not private,
+// loopback, link-local, shared (carrier-grade NAT), documentation or
+// unspecified.
+func publicIP(ip net.IP) bool {
+	a, ok := netip.AddrFromSlice(ip)
+	return ok && netaddr.Public(a.Unmap())
+}

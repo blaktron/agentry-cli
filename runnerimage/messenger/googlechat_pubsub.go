@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"net/url"
@@ -144,6 +145,8 @@ type pubsubChat struct {
 	mu     sync.Mutex
 	token  string
 	expiry time.Time
+	// pull is how many messages one pull asks for, 0 for the most.
+	pull int
 }
 
 func newPubSubChat(base, credential, proxy string) (*pubsubChat, error) {
@@ -249,6 +252,8 @@ func (g *pubsubChat) call(ctx context.Context, method, address, what string, bod
 		return err
 	}
 	switch {
+	case a.status/100 == 2 && a.cut && out != nil:
+		return &answerTooLarge{prefix: a.body}
 	case a.status/100 == 2:
 		if out != nil && len(a.body) > 0 {
 			if err := json.Unmarshal(a.body, out); err != nil {
@@ -264,6 +269,15 @@ func (g *pubsubChat) call(ctx context.Context, method, address, what string, bod
 	}
 	return &ServiceError{Service: "Google", Method: what, Code: a.status, Description: g.reason(a.body), After: max(retryAfterHeader(a.header), backoffFor(a.status))}
 }
+
+// answerTooLarge is a successful answer that was longer than the role reads;
+// prefix is the part it read.
+type answerTooLarge struct{ prefix []byte }
+
+func (e *answerTooLarge) Error() string { return "Google's answer was longer than the role reads" }
+
+// ackIDPattern finds the complete ackIds in the start of a pull's answer.
+var ackIDPattern = regexp.MustCompile(`"ackId"\s*:\s*"([^"\\]{1,1000})"`)
 
 func backoffFor(status int) time.Duration {
 	if status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable {
@@ -368,6 +382,13 @@ func (e pubsubEvent) message() (message, bool) {
 	if t, err := time.Parse(time.RFC3339Nano, msg.CreateTime); err == nil {
 		m.at, m.id = t, t.UnixMicro()
 	}
+	// Pub/Sub delivers in no order and may deliver twice, so a message is
+	// known by its name, which is the same each time, and never by its time.
+	if msg.Name != "" {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(msg.Name))
+		m.id = int64(h.Sum64()>>1) | 1
+	}
 	return m, true
 }
 
@@ -381,7 +402,27 @@ func (g *pubsubChat) listen(ctx context.Context, r *role) error {
 				} `json:"message"`
 			} `json:"receivedMessages"`
 		}
-		err := g.call(ctx, http.MethodPost, g.pubsubURL(g.sub+":pull"), "pulling the subscription", map[string]any{"maxMessages": pubsubMaxMessages}, &res, pubsubPollWait)
+		err := g.call(ctx, http.MethodPost, g.pubsubURL(g.sub+":pull"), "pulling the subscription", map[string]any{"maxMessages": g.pullSize()}, &res, pubsubPollWait)
+		var big *answerTooLarge
+		if errors.As(err, &big) {
+			// The pull's answer is longer than the role reads. It is not
+			// acknowledged, so Google sends it again: ask for one message
+			// at a time, and a message that is too long alone is
+			// acknowledged and dropped, so the subscription moves on.
+			if g.pullSize() > 1 {
+				g.setPullSize(1)
+				continue
+			}
+			if m := ackIDPattern.FindSubmatch(big.prefix); m != nil {
+				if err := g.call(ctx, http.MethodPost, g.pubsubURL(g.sub+":acknowledge"), "acknowledging", map[string]any{"ackIds": []string{string(m[1])}}, nil, callTimeout); err != nil {
+					return err
+				}
+				r.drop(DroppedTooLarge)
+				r.up()
+				continue
+			}
+			return errors.New("the answer from Google was longer than the role reads, and names no message to acknowledge")
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -418,6 +459,21 @@ func (g *pubsubChat) listen(ctx context.Context, r *role) error {
 		}
 	}
 	return ctx.Err()
+}
+
+func (g *pubsubChat) pullSize() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.pull == 0 {
+		return pubsubMaxMessages
+	}
+	return g.pull
+}
+
+func (g *pubsubChat) setPullSize(n int) {
+	g.mu.Lock()
+	g.pull = n
+	g.mu.Unlock()
 }
 
 func (g *pubsubChat) send(ctx context.Context, chat string, p Part) error {

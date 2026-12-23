@@ -122,8 +122,12 @@ type messengerRole struct {
 	peer  *messenger.Peer
 	state string
 	sent  []time.Time
-	// lastID is the newest message id the paired person's chat passed on.
-	lastID int64
+	// recent holds the ids of the latest messages the paired person's chat
+	// passed on, newest last, at most recentIDs of them. A service may
+	// deliver in any order, so a message is told from one passed on before by
+	// its id alone, never by whether it is newer.
+	recent    []int64
+	recentSet map[int64]struct{}
 	// pending are the replies handed to the role whose delivery report has
 	// not come, by id: each holds a place of a whole answer in the hour's
 	// bound until it does.
@@ -331,7 +335,7 @@ func (s *Supervisor) runMessengerRole(ctx context.Context, hub *messengerHub, r 
 		r.setState(err.Error())
 		return
 	}
-	logf, err := os.OpenFile(filepath.Join(dir, "role.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // the agent's own folder
+	logf, err := openBoundedLog(filepath.Join(dir, "role.log"))
 	if err != nil {
 		r.setState(err.Error())
 		return
@@ -569,9 +573,17 @@ func (s *Supervisor) messengerInbound(ctx context.Context, hub *messengerHub, r 
 	// A role started again may be given a message it passed on already.
 	if in.ID > 0 {
 		r.mu.Lock()
-		seen := in.ID <= r.lastID
+		_, seen := r.recentSet[in.ID]
 		if !seen {
-			r.lastID = in.ID
+			if r.recentSet == nil {
+				r.recentSet = map[int64]struct{}{}
+			}
+			r.recentSet[in.ID] = struct{}{}
+			r.recent = append(r.recent, in.ID)
+			if len(r.recent) > recentIDs {
+				delete(r.recentSet, r.recent[0])
+				r.recent = r.recent[1:]
+			}
 		}
 		r.mu.Unlock()
 		if seen {
@@ -1037,4 +1049,54 @@ func (s *Supervisor) hub() *messengerHub {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.msgs
+}
+
+// recentIDs is how many message ids a role remembers having passed on.
+const recentIDs = 1024
+
+// roleLogMax is the size at which a role's log starts over.
+const roleLogMax = 1 << 20
+
+// boundedLog is a role's log file that starts over when it passes roleLogMax,
+// keeping the file near that size however long the role runs.
+type boundedLog struct {
+	mu   sync.Mutex
+	path string
+	f    *os.File
+	n    int64
+}
+
+func openBoundedLog(path string) (*boundedLog, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // the agent's own folder
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &boundedLog{path: path, f: f, n: fi.Size()}, nil
+}
+
+func (l *boundedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.n+int64(len(p)) > roleLogMax {
+		if err := l.f.Truncate(0); err != nil {
+			return 0, err
+		}
+		l.n = 0
+		m, _ := l.f.Write([]byte("(the log started over here)\n"))
+		l.n += int64(m)
+	}
+	n, err := l.f.Write(p)
+	l.n += int64(n)
+	return n, err
+}
+
+func (l *boundedLog) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.f.Close()
 }

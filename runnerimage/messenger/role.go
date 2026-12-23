@@ -65,7 +65,10 @@ const (
 	maxPairingsPerMinute = 3
 	staleAfter           = time.Hour
 	minBackoff           = time.Second
-	maxBackoff           = time.Minute
+	// stableAfter is how long a connection must hold for the wait before the
+	// next attempt to start over.
+	stableAfter = 30 * time.Second
+	maxBackoff  = time.Minute
 )
 
 // DroppedStale is a message older than the role passes on, and
@@ -73,6 +76,8 @@ const (
 const (
 	DroppedStale     = "stale"
 	DroppedEncrypted = "encrypted"
+	// DroppedTooLarge is a message too long for the role to read.
+	DroppedTooLarge = "too-large"
 )
 
 // errNoStart refuses a link whose first line is not its start.
@@ -244,6 +249,7 @@ type role struct {
 	pairings  []time.Time
 	connected *bool
 	wait      time.Duration
+	upAt      time.Time
 	files     uint64
 	assembly  fileAssembly
 }
@@ -266,11 +272,15 @@ func (r *role) state(connected bool, why string) {
 	_ = r.w.Write(FromRole{State: &State{Connected: connected, Error: why}})
 }
 
-// up says the connection holds: connected, and the next failure waits the
-// least again.
+// up says the connection holds. The wait before the next attempt is not
+// shortened yet: a service that accepts a connection and drops it at once is
+// backed off from like one that refuses it, and the wait starts over only
+// once a connection has held for stableAfter (see run).
 func (r *role) up() {
 	r.mu.Lock()
-	r.wait = minBackoff
+	if r.upAt.IsZero() {
+		r.upAt = time.Now()
+	}
 	r.mu.Unlock()
 	r.state(true, "")
 }
@@ -312,6 +322,12 @@ func (r *role) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		r.mu.Lock()
+		if !r.upAt.IsZero() && time.Since(r.upAt) >= stableAfter {
+			r.wait = minBackoff
+		}
+		r.upAt = time.Time{}
+		r.mu.Unlock()
 		if errors.Is(err, errTokenRefused) {
 			// Revoked while it ran: nothing will connect until it is set
 			// again.

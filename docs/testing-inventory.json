@@ -875,6 +875,17 @@
           ]
         },
         {
+          "path": "cmd/agentry/cmd_agent_messenger_relay_remove_test.go",
+          "tests": [
+            "TestAgentMessengerRemoveRelayDeletesWhatItKeepsAndSaysWhenTheRelayWasNotTold",
+            "TestSafeTerminalTextStripsWhatReordersOrHides"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "cmd/agentry/cmd_agent_messenger_relay_test.go",
           "tests": [
             "TestAgentMessengerAddRelayKindsTakeAPairingDocumentAlone",
@@ -10576,7 +10587,10 @@
             "TestRelayRenewalReplacesTheTokenOfTheSameBindingAtomically",
             "TestRelayUnboundDeletesTheTokenAndThePairing",
             "TestRelayPairingWithoutItsTokenIsEnded",
-            "TestRelayConsentNamesThePathAndTheHost"
+            "TestRelayConsentNamesThePathAndTheHost",
+            "TestRelayConsentSaysWhoCanWriteAsYou",
+            "TestRelayUnboundReasonIsCleanedBeforeItIsShown",
+            "TestRelayCodeFromTheRoleIsCheckedAgain"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -10623,7 +10637,9 @@
             "TestWrongCodesCloseThePairing",
             "TestAMessagePassedOnTwiceIsOneTurn",
             "TestSwitchingAMessengerOffDropsItsWaitingMessages",
-            "TestAMatrixMessengerNamesItsHomeserverAndNeedsOne"
+            "TestAMatrixMessengerNamesItsHomeserverAndNeedsOne",
+            "TestAMessageOlderThanTheLastIsStillATurn",
+            "TestTheRoleLogIsBounded"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13626,7 +13642,10 @@
             "TestPubSubCredentialShape",
             "TestPubSubHostsAreGooglesAlone",
             "TestPubSubIsSetUpFromATerminalAlone",
-            "TestPubSubReadsBothAppTypesEvents"
+            "TestPubSubReadsBothAppTypesEvents",
+            "TestPubSubNamesAMessageByItsName",
+            "TestPubSubDropsABotNamedByTheEventsUser",
+            "TestPubSubAnAnswerTooLongIsNotRedeliveredForever"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -13679,6 +13698,30 @@
           "dependencyHints": [
             "child process",
             "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "runnerimage/messenger/relay_review_test.go",
+          "tests": [
+            "TestRelayCodeIsCheckedBeforeItIsShown",
+            "TestRelayOfferEndsWithinTheTimeAsked",
+            "TestRelayReasonsAreBoundedAndCleaned",
+            "TestRelayKeyIDIsAPlainName",
+            "TestRelayAddressMustBeAPublicName",
+            "TestRelayDialRefusesANonPublicAddress",
+            "TestRelayHandshakeIsBoundedAsAWhole",
+            "TestRelayThatAcceptsAndDropsIsBackedOffFrom",
+            "TestRelayCheckedWelcomeNamesThisDevice",
+            "TestRelayServerMustBeThePairingsOwnAddress",
+            "TestRelayBoundOfAnotherKindIsIgnored",
+            "TestRelayMessageFromAnotherSenderIsNeverACode",
+            "TestRelayUnbindTellsTheRelayAndIsNotHeldUpByIt"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
             "real-time wait"
           ]
         },
@@ -13797,7 +13840,8 @@
           "path": "runnerimage/messenger/websocket_test.go",
           "tests": [
             "TestTheWebSocketRefusesWhatRFC6455Forbids",
-            "TestTheWebSocketAnswersAPingAndAPongKeepsItOpen"
+            "TestTheWebSocketAnswersAPingAndAPongKeepsItOpen",
+            "TestWebSocketMessageCapHolds"
           ],
           "fuzz": [],
           "benchmarks": [],

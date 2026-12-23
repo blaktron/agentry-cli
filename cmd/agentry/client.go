@@ -186,10 +186,11 @@ func refusedAccount(status int, body []byte) string {
 
 // safeTerminalText bounds a server-supplied string and drops the control
 // characters an escape sequence needs, so nothing a registry answers can
-// rewrite the terminal it is printed to.
+// rewrite the terminal it is printed to. Format characters (a bidi override,
+// a zero-width space) go too: they reorder or hide what is shown.
 func safeTerminalText(s string, max int) string {
 	clean := strings.Map(func(r rune) rune {
-		if r == '\t' || (unicode.IsControl(r) && r != ' ') {
+		if r == '\t' || (unicode.IsControl(r) && r != ' ') || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
 			return -1
 		}
 		return r

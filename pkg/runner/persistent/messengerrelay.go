@@ -14,8 +14,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/blaktron/agentry-cli/pkg/termtext"
 	"github.com/blaktron/agentry-cli/runnerimage/messenger"
 )
 
@@ -111,13 +113,21 @@ func (s *Supervisor) PairOffer(ctx context.Context, kind string) (PairOffer, err
 		if m.Error != "" || m.Code == "" {
 			return PairOffer{}, errors.New(m.Error)
 		}
-		r.mu.Lock()
-		r.offerUntil = time.Unix(m.Until, 0)
-		if m.Until == 0 {
-			r.offerUntil = s.now().Add(PairingValidFor)
+		// The role checked the code and the time; they are checked again
+		// here, since they reach the person's terminal.
+		code, ok := messenger.CleanRelayCode(m.Code)
+		if !ok {
+			return PairOffer{}, errors.New("the relay's answer carried a code that is not a pairing code, so it is not shown")
 		}
+		now := s.now()
+		until := time.Unix(m.Until, 0)
+		if m.Until == 0 || until.Before(now) || until.After(now.Add(PairingValidFor+time.Minute)) {
+			until = now.Add(PairingValidFor)
+		}
+		r.mu.Lock()
+		r.offerUntil = until
 		r.mu.Unlock()
-		return PairOffer{Code: m.Code, Until: m.Until}, nil
+		return PairOffer{Code: code, Until: until.Unix()}, nil
 	case <-time.After(offerWait):
 		return PairOffer{}, errors.New("the relay did not answer the offer")
 	case <-ctx.Done():
@@ -217,7 +227,18 @@ func (s *Supervisor) relayUnbound(r *messengerRole, u messenger.Unbound) {
 	s.logMessenger(messengerRecord{Messenger: kind, Direction: dirNone, Outcome: msgStopped, Reason: "the pairing ended"})
 	why := ""
 	if u.Reason != "" {
-		why = " (" + u.Reason + ")"
+		why = " (" + cleanNoticeText(u.Reason, 200) + ")"
 	}
 	s.notice("Your " + r.kind.Title + " pairing ended" + why + ": pair it again (agentry agent messenger pair " + s.opts.Agent.Name + " " + kind + ")")
+}
+
+// cleanNoticeText is text a service wrote, fit for a notice shown on a
+// terminal: no control or format character and no line break, cut at max
+// characters.
+func cleanNoticeText(s string, max int) string {
+	s = strings.ReplaceAll(termtext.Safe(strings.ToValidUTF8(s, "?")), "\n", " ")
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max]) + "…"
+	}
+	return s
 }

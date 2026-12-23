@@ -730,3 +730,53 @@ func TestAMatrixMessengerNamesItsHomeserverAndNeedsOne(t *testing.T) {
 		t.Fatalf("a Telegram account kept a server: %+v", got)
 	}
 }
+
+// A service may deliver its messages out of order: a message is a turn
+// unless this very message was passed on already, whatever its id compares to
+// the last.
+func TestAMessageOlderThanTheLastIsStillATurn(t *testing.T) {
+	home := shortHome(t)
+	keys := withTelegram(t, home, true)
+	st, rs := &starter{}, &roles{}
+	sv := startWithMessengers(t, home, st, rs, keys, nil)
+	role := rs.last(t)
+	role.frames <- messenger.FromRole{Inbound: &messenger.Inbound{ID: 2000, Chat: you, Sender: you, Text: "second"}}
+	role.frames <- messenger.FromRole{Inbound: &messenger.Inbound{ID: 1000, Chat: you, Sender: you, Text: "first"}}
+	role.frames <- messenger.FromRole{Inbound: &messenger.Inbound{ID: 2000, Chat: you, Sender: you, Text: "second"}}
+	eventually(t, "the repeat dropped", func() bool { return hasOutcome(t, sv, msgDropped+":seen") })
+	n := 0
+	for _, o := range outcomes(t, sv) {
+		if strings.HasPrefix(o, msgDropped+":seen") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d messages dropped as seen, want only the one passed on twice: %v", n, outcomes(t, sv))
+	}
+}
+
+func TestTheRoleLogIsBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "role.log")
+	l, err := openBoundedLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Repeat("x", 1000) + "\n"
+	for range 5000 {
+		if _, err := l.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = l.Close()
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > 2*roleLogMax {
+		t.Fatalf("the log is %d bytes after 5 MB of writes, want it bounded near %d", fi.Size(), roleLogMax)
+	}
+	b, _ := os.ReadFile(path)
+	if !strings.HasSuffix(string(b), line) {
+		t.Fatal("the newest line was lost")
+	}
+}

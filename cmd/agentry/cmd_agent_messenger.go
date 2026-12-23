@@ -387,6 +387,41 @@ func pairHint(k messenger.Kind, acct persistent.MessengerAccount) string {
 }
 
 // removeHint says how the account itself is deleted on its service.
+// relayToldFlag is whether the relay was told, for a relay kind; nil for the
+// others.
+func relayToldFlag(k messenger.Kind, note string) *bool {
+	if !k.Relay {
+		return nil
+	}
+	v := note == ""
+	return &v
+}
+
+// unbindAtRelay tells the relay that this device's pairing is over, with the
+// token the keychain holds. It returns why the relay was not told, or "" when
+// it was told or there was no pairing to end. The caller deletes what is kept
+// whatever it returns.
+func unbindAtRelay(cmd *cobra.Command, agent string, k messenger.Kind) string {
+	doc, err := agentSecrets.Get(persistent.MessengerKeychainAccount(agent, k.Name))
+	if err != nil || doc == "" {
+		return ""
+	}
+	b := persistent.LoadMessengerBinding(agentSecrets, agent, k.Name)
+	if b == nil {
+		return ""
+	}
+	p, err := messenger.ParseRelayCredential(doc)
+	if err != nil {
+		return "the pairing document is not readable"
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+	defer cancel()
+	if err := messenger.Unbind(ctx, messenger.Credential{Kind: k.Name, Token: doc, Server: p.RelayURL}, messenger.Binding{ID: b.ID, Token: b.Token}, messengerAPI); err != nil {
+		return safeTerminalText(err.Error(), 200)
+	}
+	return ""
+}
+
 func removeHint(k messenger.Kind) string {
 	switch k.Name {
 	case messenger.KindTelegram:
@@ -667,6 +702,13 @@ func newAgentMessengerRemoveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// A relay is told the pairing is over while the token that proves it
+			// is still held; what is kept here is deleted whether it was told
+			// or not.
+			relayNote := ""
+			if k.Relay {
+				relayNote = unbindAtRelay(cmd, a.Name, k)
+			}
 			r, running, err := configureAgent(cmd, home, a, persistent.Change{RemoveMessenger: k.Name}, false)
 			if err != nil {
 				return err
@@ -688,12 +730,17 @@ func newAgentMessengerRemoveCmd() *cobra.Command {
 			}
 			if flags.jsonOut {
 				return emitJSON(cmd.OutOrStdout(), struct {
-					Agent   string `json:"agent"`
-					Removed string `json:"removed"`
-				}{a.Name, k.Name})
+					Agent      string `json:"agent"`
+					Removed    string `json:"removed"`
+					RelayTold  *bool  `json:"relay_told,omitempty"`
+					RelayError string `json:"relay_error,omitempty"`
+				}{a.Name, k.Name, relayToldFlag(k, relayNote), relayNote})
 			}
 			w := cmd.OutOrStdout()
 			_, _ = fmt.Fprintf(w, "Removed %s from the %s agent and its credential from %s. The %s itself is still yours on %s: delete it there%s if you no longer want it.\n", k.Title, a.Name, persistent.KeptIn, k.Account, k.Title, removeHint(k))
+			if relayNote != "" {
+				_, _ = fmt.Fprintf(w, "The relay could not be told the pairing is over (%s): the pairing stays there until it expires, or until you take this device out of its devices list.\n", relayNote)
+			}
 			printChangedMessenger(w, a, r, running)
 			return nil
 		},
