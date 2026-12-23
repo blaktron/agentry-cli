@@ -289,3 +289,34 @@ func TestPubSubIsSetUpFromATerminalAlone(t *testing.T) {
 		t.Fatal("a kind whose credential is a key file and a subscription is offered by a client that has a token field only")
 	}
 }
+
+// An app that is a Workspace add-on gets its event inside "chat", under
+// messagePayload; an app that is not gets the Event object itself. Both reach
+// the paired person's turn, and neither makes a room one.
+func TestPubSubReadsBothAppTypesEvents(t *testing.T) {
+	f, cred := newFakeGoogle(t)
+	r := startPubSubRole(t, f, cred, pubsubPaired)
+	r.next(t)
+	addon := func(space map[string]any, text string) map[string]any {
+		return map[string]any{"chat": map[string]any{
+			"user": map[string]any{"name": "users/42", "type": "HUMAN"},
+			"messagePayload": map[string]any{
+				"space":   space,
+				"message": map[string]any{"name": "spaces/AAA/messages/m2", "text": text, "createTime": time.Now().UTC().Format(time.RFC3339Nano)},
+			}}}
+	}
+	f.events <- addon(map[string]any{"name": "spaces/AAA", "spaceType": "DIRECT_MESSAGE", "singleUserBotDm": true}, "from an add-on app")
+	if fr := r.next(t); fr.Inbound == nil || fr.Inbound.Text != "from an add-on app" || fr.Inbound.Chat != "spaces/AAA" || fr.Inbound.Sender != "users/42" {
+		t.Fatalf("an add-on app's event = %+v", fr)
+	}
+	f.events <- addon(map[string]any{"name": "spaces/ROOM", "spaceType": "SPACE"}, "in a room")
+	if fr := r.next(t); fr.Dropped == nil || fr.Dropped.Reason != DroppedNotDirect {
+		t.Fatalf("an add-on app's room message = %+v, want dropped as not direct", fr)
+	}
+	// The other things an add-on app is sent are no turn.
+	f.events <- map[string]any{"chat": map[string]any{"addedToSpacePayload": map[string]any{"space": map[string]any{"name": "spaces/AAA"}}}}
+	f.events <- chatDM("users/42", "spaces/AAA", "from an app that is not an add-on")
+	if fr := r.next(t); fr.Inbound == nil || fr.Inbound.Text != "from an app that is not an add-on" {
+		t.Fatalf("an Event object = %+v", fr)
+	}
+}
