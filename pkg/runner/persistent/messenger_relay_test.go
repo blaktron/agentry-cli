@@ -245,3 +245,78 @@ func TestRelayConsentNamesThePathAndTheHost(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayConsentSaysWhoCanWriteAsYou(t *testing.T) {
+	for _, kind := range []string{messenger.KindTeams, messenger.KindGoogleChat, messenger.KindSMS} {
+		k, _ := messenger.Lookup(kind)
+		line := messengerLine(k, MessengerAccount{Kind: kind, Name: "device laptop", Server: relayServer})
+		for _, want := range []string{"can also send the agent messages as if they were you", "holds its key", "Text only"} {
+			if !strings.Contains(line, want) {
+				t.Errorf("%s: the sentence lacks %q:\n%s", kind, want, line)
+			}
+		}
+		if strings.Contains(line, "Files go both ways") {
+			t.Errorf("%s: the sentence promises files, which the relay does not carry", kind)
+		}
+	}
+	k, _ := messenger.Lookup(messenger.KindGoogleChatPubSub)
+	line := messengerLine(k, MessengerAccount{Kind: k.Name, Name: "chat-app@x"})
+	for _, want := range []string{"may publish to the Pub/Sub topic", "as if they were you", "Text only"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("pubsub: the sentence lacks %q:\n%s", want, line)
+		}
+	}
+}
+
+// What the relay writes about a pairing's end reaches the terminal as a
+// notice, so the supervisor cleans it again whatever the role sent.
+func TestRelayUnboundReasonIsCleanedBeforeItIsShown(t *testing.T) {
+	home := shortHome(t)
+	keys := withRelay(t, home, true)
+	st, rs := &starter{}, &roles{account: relayAccount}
+	sv := startWithMessengers(t, home, st, rs, keys, nil)
+	role := rs.last(t)
+	ch, cancel := sv.Subscribe()
+	defer cancel()
+	role.frames <- messenger.FromRole{Unbound: &messenger.Unbound{ID: "b1", Reason: "bad\x1b[31m\u202e reason" + strings.Repeat("y", 3000)}}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-ch:
+			if strings.Contains(ev.Text, "pairing ended") {
+				if strings.ContainsAny(ev.Text, "\x1b\u202e") || len(ev.Text) > 600 {
+					t.Fatalf("the notice carries the relay's text uncleaned or unbounded: %q", ev.Text)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("no notice that the pairing ended")
+		}
+	}
+}
+
+func TestRelayCodeFromTheRoleIsCheckedAgain(t *testing.T) {
+	home := shortHome(t)
+	keys := withRelay(t, home, false)
+	st, rs := &starter{}, &roles{account: relayAccount}
+	sv := startWithMessengers(t, home, st, rs, keys, nil)
+	role := rs.last(t)
+	got := make(chan PairOffer, 1)
+	go func() {
+		o, err := sv.PairOffer(t.Context(), messenger.KindSMS)
+		if err != nil {
+			o.Error = err.Error()
+		}
+		got <- o
+	}()
+	eventually(t, "the role asked for an offer", func() bool { role.mu.Lock(); defer role.mu.Unlock(); return len(role.got) > 0 })
+	role.frames <- messenger.FromRole{Offer: &messenger.OfferMade{Code: "\x1b[2JABCD", Until: time.Now().Add(1000 * time.Hour).Unix()}}
+	select {
+	case o := <-got:
+		if o.Code != "" || o.Error == "" || strings.Contains(o.Error, "\x1b") {
+			t.Fatalf("offer = %+v, want a code that is not the protocol's refused", o)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no answer")
+	}
+}

@@ -70,3 +70,38 @@ func TestTheWebSocketAnswersAPingAndAPongKeepsItOpen(t *testing.T) {
 		t.Fatal("the ping was not answered with a pong")
 	}
 }
+
+// A message longer than the role reads is refused, whether it arrives in one
+// frame or in fragments that add up to it.
+func TestWebSocketMessageCapHolds(t *testing.T) {
+	big := make([]byte, maxWSMessage+1)
+	for name, send := range map[string]func(p *wsPeer){
+		"one frame": func(p *wsPeer) { p.frame(wsText, big) },
+		"fragments": func(p *wsPeer) {
+			half := len(big) / 2
+			p.rawFrame(wsText, big[:half], false)
+			p.rawFrame(wsContinuation, big[half:], true)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			url := wsServer(t, func(p *wsPeer) { send(p); time.Sleep(time.Second) })
+			ws, err := dialWebSocket(t.Context(), url, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ws.close()
+			if _, err := ws.read(5 * time.Second); err == nil || !strings.Contains(err.Error(), "longer than") {
+				t.Fatalf("read = %v, want the message refused as too long", err)
+			}
+		})
+	}
+	url := wsServer(t, func(p *wsPeer) { p.frame(wsText, make([]byte, maxWSMessage)); time.Sleep(time.Second) })
+	ws, err := dialWebSocket(t.Context(), url, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.close()
+	if b, err := ws.read(10 * time.Second); err != nil || len(b) != maxWSMessage {
+		t.Fatalf("a message of exactly the cap: %d bytes, %v", len(b), err)
+	}
+}

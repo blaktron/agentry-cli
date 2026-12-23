@@ -40,6 +40,10 @@ type fakeRelay struct {
 	methods   []string
 	version   int
 	rejectAll bool
+	// welcomeDevice, when set, is the device id the welcome names; rejectReason
+	// is the reason a rejected token carries.
+	welcomeDevice string
+	rejectReason  string
 }
 
 func newRelayFixture(t *testing.T) (*fakeRelay, string) {
@@ -111,10 +115,17 @@ func (f *fakeRelay) serve(w http.ResponseWriter, r *http.Request) {
 	f.auths = append(f.auths, auth)
 	f.mu.Unlock()
 	wel := &relayproto.Frame{Type: relayproto.TypeWelcome, DeviceID: "key:" + f.keyID}
+	if f.welcomeDevice != "" {
+		wel.DeviceID = f.welcomeDevice
+	}
 	for i, tok := range auth.Bindings {
 		id := strings.TrimPrefix(tok, "tok-")
 		if f.rejectAll {
-			wel.Rejected = append(wel.Rejected, relayproto.Rejected{Index: i, Reason: "expired"})
+			reason := "expired"
+			if f.rejectReason != "" {
+				reason = f.rejectReason
+			}
+			wel.Rejected = append(wel.Rejected, relayproto.Rejected{Index: i, Reason: reason})
 			continue
 		}
 		wel.Accepted = append(wel.Accepted, relayproto.Binding{ID: id, Kind: relayproto.KindSMS})

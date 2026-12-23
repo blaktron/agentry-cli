@@ -71,6 +71,9 @@ type answer struct {
 	status int
 	header http.Header
 	body   []byte
+	// cut says the answer was longer than the role reads: body holds its
+	// first maxAnswer bytes.
+	cut bool
 }
 
 // doJSON sends method to address with body as JSON (none when nil) and the
@@ -103,11 +106,15 @@ func doJSON(ctx context.Context, c *http.Client, method, address, auth string, b
 		return answer{}, fmt.Errorf("%s: %s", what, scrub(transportError(err)))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return answer{}, fmt.Errorf("%s: reading the answer: %s", what, scrub(err.Error()))
 	}
-	return answer{status: resp.StatusCode, header: resp.Header, body: b}, nil
+	cut := len(b) > maxAnswer
+	if cut {
+		b = b[:maxAnswer]
+	}
+	return answer{status: resp.StatusCode, header: resp.Header, body: b, cut: cut}, nil
 }
 
 // retryAfterHeader is an answer's Retry-After in seconds, or 0.

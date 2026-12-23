@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/blaktron/agentry-cli/runnerimage/messenger/relayproto"
 )
@@ -45,6 +47,10 @@ const (
 	relayNonceLen  = 32
 )
 
+// relayHandshake bounds the whole sign-in, from the dial to the welcome: a
+// relay that pings, or sends a byte at a time, cannot hold it open.
+var relayHandshake = 45 * time.Second
+
 // ErrRelayMethod says what a pairing document must be, when it is not one.
 var errNotPairing = errors.New("that is not a pairing document of a relay you run: the relay's `device new` command prints one. Agentry signs in to a relay with that paired key alone, and sends no account credential to any relay")
 
@@ -56,10 +62,64 @@ func ParseRelayCredential(token string) (*relayproto.Pairing, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w (%v)", errNotPairing, err)
 	}
+	if !plainName(p.KeyID, relayproto.MaxIDBytes) {
+		return nil, errors.New("the pairing document's key_id is not a plain name of letters, digits and . _ - : the relay's `device new` command makes one")
+	}
 	if _, err := ServerHost(p.RelayURL); err != nil || !strings.HasPrefix(p.RelayURL, "https://") {
-		return nil, fmt.Errorf("the relay's address %q must be a public https:// address: %v", p.RelayURL, errOrHTTPS(err))
+		return nil, fmt.Errorf("the relay's address %q must be a public https:// address: %v", cleanRelayText(p.RelayURL, 200), errOrHTTPS(err))
+	}
+	u, _ := url.Parse(p.RelayURL)
+	if h := strings.ToLower(u.Hostname()); h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") || !strings.Contains(h, ".") && net.ParseIP(h) == nil {
+		return nil, fmt.Errorf("the relay's address %q must be a public https:// address: a name on this computer or its network is not reached", cleanRelayText(p.RelayURL, 200))
 	}
 	return p, nil
+}
+
+// plainName is a name of letters, digits and . _ - : no longer than max.
+func plainName(s string, max int) bool {
+	if s == "" || len(s) > max {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '.' && r != '_' && r != '-' && r != ':' {
+			return false
+		}
+	}
+	return true
+}
+
+// cleanRelayText is text a relay wrote, fit for a terminal and a log: invalid
+// UTF-8, control characters, line breaks and format characters (a bidi
+// override, a zero-width space) become "?", and it is cut at max characters.
+func cleanRelayText(s string, max int) string {
+	s = strings.ToValidUTF8(s, "?")
+	out := make([]rune, 0, min(len(s), max+1))
+	for _, r := range s {
+		if len(out) >= max {
+			out = append(out, '…')
+			break
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			r = '?'
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
+// CleanRelayCode is a pairing code as the relay made it, checked against the
+// protocol's alphabet and length and set in the form to show, or false.
+func CleanRelayCode(code string) (string, bool) {
+	n := relayproto.NormalizeCode(code)
+	if len(n) != relayproto.CodeLen {
+		return "", false
+	}
+	for _, r := range n {
+		if !strings.ContainsRune(relayproto.CodeAlphabet, r) {
+			return "", false
+		}
+	}
+	return relayproto.FormatCode(n), true
 }
 
 func errOrHTTPS(err error) error {
@@ -86,8 +146,11 @@ type relayClient struct {
 	relay   ed25519.PublicKey
 	dialURL string
 	host    string
-	proxy   string
-	raw     string
+	// local says the address is a test's own server on this computer, which
+	// the dial may reach.
+	local bool
+	proxy string
+	raw   string
 
 	mu      sync.Mutex
 	ws      *wsConn
@@ -112,6 +175,7 @@ func newRelayClient(kind, base, token, proxy string) (*relayClient, error) {
 	c := &relayClient{kind: kind, pairing: p, priv: priv, relay: pub, proxy: proxy, raw: token, waits: map[string]chan *relayproto.Frame{}}
 	if strings.HasPrefix(base, "ws://") || strings.HasPrefix(base, "wss://") {
 		c.dialURL = strings.TrimRight(base, "/") + relayproto.Path
+		c.local = true
 		u, _ := url.Parse(base)
 		c.host = u.Host
 		return c, nil
@@ -180,11 +244,19 @@ func relayRefusal(f *relayproto.Frame) error {
 // handshake dials the relay and signs in: the relay proves itself first, and
 // nothing of the device's is sent before the proof verifies.
 func (c *relayClient) handshake(ctx context.Context) (*wsConn, *relayproto.Frame, error) {
-	ws, err := dialWebSocketRoots(ctx, c.dialURL, c.proxy, relayRoots)
+	ctx, cancel := context.WithTimeout(ctx, relayHandshake)
+	defer cancel()
+	ws, err := dialWebSocketOpts(ctx, c.dialURL, c.proxy, relayRoots, c.local)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the relay: %s", c.scrub(err.Error()))
 	}
+	// Every wait below ends with the sign-in's own time: the connection is
+	// closed when it is up, whatever the relay sends meanwhile.
+	timer := time.AfterFunc(relayHandshake, func() { _ = ws.c.Close() })
+	stop := context.AfterFunc(ctx, func() { _ = ws.c.Close() })
 	abort := func(err error) (*wsConn, *relayproto.Frame, error) {
+		timer.Stop()
+		stop()
 		_ = ws.c.Close()
 		return nil, nil, err
 	}
@@ -249,6 +321,10 @@ func (c *relayClient) handshake(ctx context.Context) (*wsConn, *relayproto.Frame
 	}
 	if wf.DeviceID != "key:"+c.pairing.KeyID {
 		return abort(errors.New("the relay named another device than this one"))
+	}
+	timer.Stop()
+	if !stop() {
+		return abort(errors.New("the sign-in did not end in time"))
 	}
 	return ws, wf, nil
 }
@@ -358,7 +434,7 @@ func (c *relayClient) afterWelcome(r *role, wf *relayproto.Frame) {
 	}
 	reason := "the relay does not hold the pairing"
 	if len(wf.Rejected) > 0 {
-		reason = "the relay did not take the pairing's token (" + wf.Rejected[0].Reason + ")"
+		reason = "the relay did not take the pairing's token (" + relayReason(wf.Rejected[0].Reason) + ")"
 	}
 	c.mu.Lock()
 	c.binding = nil
@@ -447,14 +523,9 @@ func (c *relayClient) take(r *role, f *relayproto.Frame) error {
 	return nil
 }
 
-// relayReason is the relay's word for why a pairing ended, bounded.
-func relayReason(s string) string {
-	s = strings.ToValidUTF8(s, "")
-	if len(s) > 80 {
-		s = s[:80]
-	}
-	return s
-}
+// relayReason is the relay's word for why a pairing ended, cleaned and
+// bounded.
+func relayReason(s string) string { return cleanRelayText(s, 80) }
 
 // ask sends a frame that the relay answers with an ack or an error, and
 // waits for it.
@@ -544,7 +615,18 @@ func (c *relayClient) offer(ctx context.Context, seconds int, agent string) Offe
 	if a.PairCode == "" {
 		return OfferMade{Error: "the relay's answer carried no code"}
 	}
-	return OfferMade{Code: a.PairCode, Until: a.ExpiresUnix}
+	code, ok := CleanRelayCode(a.PairCode)
+	if !ok {
+		return OfferMade{Error: "the relay's answer carried a code that is not a pairing code of this protocol, so it is not shown"}
+	}
+	// An offer ends within the time asked for; a relay's word for it outside
+	// that is not believed.
+	now := time.Now().Unix()
+	until := a.ExpiresUnix
+	if until <= now || until > now+relayproto.MaxOfferSeconds+60 {
+		until = now + int64(min(max(seconds, 1), relayproto.MaxOfferSeconds))
+	}
+	return OfferMade{Code: code, Until: until}
 }
 
 func (c *relayClient) typing(context.Context, string) error { return nil }
