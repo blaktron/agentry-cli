@@ -44,7 +44,7 @@ const (
 )
 
 // e2eRelay is a running relay program with its fake vendors. It can be
-// stopped and started again on the same address and files, as an operator
+// stopped and started again on the same address and files, as the person running it does
 // restarts it.
 type e2eRelay struct {
 	t       *testing.T
@@ -428,7 +428,7 @@ func TestRealRelayAgainstTheClient(t *testing.T) {
 			laptop.quiet(t, time.Second, "the first device after it was unbound")
 			laptop.cancel()
 
-			// The operator restarts the relay: what it held in memory is gone,
+			// The relay is restarted: what it held in memory is gone,
 			// and the device, signing in again with its token, is the same pairing.
 			r.halt()
 			r.start()
