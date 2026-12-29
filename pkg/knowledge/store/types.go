@@ -199,7 +199,9 @@ var (
 	ErrKeyNotYours = errors.New("the wrapped key does not open for the account signed in")
 	// ErrScanning is a registry's pack being scanned (409).
 	ErrScanning = errors.New("the pack is being scanned in Agentry; it can be downloaded once the scan ends")
-	// ErrRemoteNotFound is a pack the registry does not keep.
+	// ErrRemoteNotFound is a pack the registry does not keep, or one of an
+	// organization's that it will not say anything of: the registry answers
+	// someone who is not a member as if there were nothing there.
 	ErrRemoteNotFound = errors.New("the registry keeps no such knowledge pack")
 	// ErrRemoteNameTaken is a name the account already uses in Agentry.
 	ErrRemoteNameTaken = errors.New("this account already keeps a knowledge pack of that name in Agentry")

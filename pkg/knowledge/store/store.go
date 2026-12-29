@@ -108,6 +108,35 @@ func orgKeyHolder(org, host, kind string) string {
 	return "a key the registry at " + host + " holds for " + org
 }
 
+// notSharedError is a registry's "no such pack" about an organization's
+// shared pack. The registry says no more to someone outside the
+// organization, so this names what is likely instead of what reads as a
+// fault of the registry's.
+type notSharedError struct {
+	org string
+	// kept is that a copy of the pack is kept on this computer.
+	kept bool
+	err  error
+}
+
+func (e *notSharedError) Error() string {
+	if e.kept {
+		return "you are no longer a member of " + e.org + ", or it no longer shares this pack; the copy kept here cannot be opened"
+	}
+	return "you are not a member of " + e.org + ", or it does not share this pack"
+}
+
+func (e *notSharedError) Unwrap() error { return e.err }
+
+// notShared is err, in notSharedError's words when the registry answered
+// that it has nothing of org's to show; ok says it did.
+func notShared(org string, kept bool, err error) (_ error, ok bool) {
+	if org == "" || !errors.Is(err, ErrRemoteNotFound) {
+		return err, false
+	}
+	return &notSharedError{org: org, kept: kept, err: err}, true
+}
+
 func hostOf(u string) string {
 	if p, err := url.Parse(u); err == nil && p.Host != "" {
 		return p.Host
@@ -529,6 +558,9 @@ func (s *Store) dataKey(ctx context.Context, e Entry, skipCache bool) (key []byt
 			return nil, false, fmt.Errorf("knowledge pack %s: it is %s's shared pack at %s: %w", e.Name(), e.Key.Org, e.Key.Registry, err)
 		}
 		k, err := sh.Unwrap(ctx, e.Key.WrappedKey)
+		if err, ok := notShared(e.Key.Org, true, err); ok {
+			return nil, false, fmt.Errorf("knowledge pack %s: %w", e.Name(), err)
+		}
 		if err != nil {
 			return nil, false, fmt.Errorf("knowledge pack %s: unwrap %s's key at %s: %w", e.Name(), e.Key.Org, e.Key.Registry, err)
 		}
@@ -876,9 +908,15 @@ func (s *Store) download(ctx context.Context, src source, org, name string) (Ent
 	if org != "" {
 		what = org + "'s knowledge pack " + name
 	}
+	// A 404 of one of the organization's routes, in words that say so.
+	said := func(err error) error {
+		kept, ferr := s.Find(name)
+		err, _ = notShared(org, ferr == nil && kept.Key.Org == org, err)
+		return err
+	}
 	remotes, err := src.List(ctx)
 	if err != nil {
-		return Entry{}, fmt.Errorf("download %s: %w", what, err)
+		return Entry{}, fmt.Errorf("download %s: %w", what, said(err))
 	}
 	var r Remote
 	found := false
@@ -898,7 +936,7 @@ func (s *Store) download(ctx context.Context, src source, org, name string) (Ent
 	}
 	sealed, digest, err := src.GetTree(ctx, r.ID)
 	if err != nil {
-		return Entry{}, fmt.Errorf("download %s: %w", what, err)
+		return Entry{}, fmt.Errorf("download %s: %w", what, said(err))
 	}
 	h, err := packseal.ReadHeader(bytes.NewReader(sealed))
 	if err != nil {
@@ -1027,6 +1065,7 @@ func (s *Store) Export(ctx context.Context, name, dst string) (*knowledge.Pack, 
 	}
 	tree, digest, err := sh.Export(ctx, e.Key.Agentry.ID)
 	if err != nil {
+		err, _ = notShared(e.Key.Org, true, err)
 		return nil, fmt.Errorf("export knowledge pack %s: %w", name, err)
 	}
 	if digest == "" {
