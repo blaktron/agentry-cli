@@ -8209,6 +8209,7 @@
           "tests": [
             "TestAPackageServerReadsItsTokenFolderAndARenewalRewritesIt",
             "TestARefusedRenewalIsSaidAndAskedAgain",
+            "TestTheRunsEndStopsTheRenewerWhateverIsDue",
             "TestAnAccessTokenOutsideItsShapeIsNotHandedOver",
             "TestAPackageServerWithNoConnectionRefusesTheRunByName",
             "TestRenewAt",
