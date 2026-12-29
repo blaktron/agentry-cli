@@ -9618,7 +9618,8 @@
         {
           "path": "pkg/runner/localrun/persistent_installed_test.go",
           "tests": [
-            "TestAnInstalledReleaseRunsUnderItsOwnAttestation"
+            "TestAnInstalledReleaseRunsUnderItsOwnAttestation",
+            "TestASegmentTakesItsServersFromTheRosterAlone"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12418,6 +12419,18 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "pkg/validate/persistent_test.go",
+          "tests": [
+            "TestAPersistentOnlyReleaseDeclaresNoMCPServers"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "pkg/validate/unfinished_test.go",

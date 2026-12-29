@@ -143,6 +143,27 @@ func TestAgentInstallRefusesWhatIsNotAPersistentAgentHere(t *testing.T) {
 	if _, _, err := runCLI(t, strings.NewReader(""), "--registry", noRegistry, "agent", "install", "--local", reads, "--allow-unsigned", "--yes", "--policy", policyPath); err == nil || !strings.Contains(err.Error(), "declares filesystem access") {
 		t.Errorf("a persistent QuickAgent that declares filesystem access: %v", err)
 	}
+	// A declared MCP server is a run's: one the release alone names never
+	// reaches a persistent agent, so a release that is nothing else is
+	// refused, and one that also runs is installed and says so.
+	const server = "capabilities:\n  mcpServers:\n    - npm: \"@acme/lookup-mcp\"\n      version: 1.2.3\npersona:"
+	declares := func(modes string) string {
+		dir := persistentFolder(t, "alice")
+		b := strings.Replace(string(text), "persona:", server, 1)
+		if err := os.WriteFile(filepath.Join(dir, "agent.yaml"), []byte(strings.Replace(b, "modes: [persistent]", "modes: "+modes, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	_, _, err = runCLI(t, strings.NewReader(""), "--registry", noRegistry, "agent", "install", "--local", declares("[persistent]"), "--allow-unsigned", "--yes", "--policy", policyPath)
+	if err == nil || !strings.Contains(err.Error(), `declares MCP servers ("npm:@acme/lookup-mcp")`) || !strings.Contains(err.Error(), "agentry agent configure --add-server") {
+		t.Errorf("a persistent QuickAgent that declares an MCP server: %v", err)
+	}
+	wantClassified(t, err, engine.ExitPolicy)
+	stdout, stderr, err := runCLI(t, strings.NewReader(""), "--registry", noRegistry, "--json", "agent", "install", "--plan", "--local", declares("[autonomous, persistent]"), "--allow-unsigned", "--policy", policyPath)
+	if err != nil || !strings.Contains(stdout+stderr, "it is not given those it declares for its runs") {
+		t.Errorf("a release that also runs, declaring an MCP server: %v, said %q", err, stdout+stderr)
+	}
 	raw, err := os.ReadFile(policyPath)
 	if err != nil {
 		t.Fatal(err)
