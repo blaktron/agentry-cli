@@ -228,6 +228,9 @@ func TestAnInputAIReviewFlagsRefusesTheRun(t *testing.T) {
 	if _, ok := f.FindRun("-agent"); ok {
 		t.Fatal("the agent ran on a run AI Review refused")
 	}
+	if line := env.CapabilitiesEnforced["inputReview"]; !strings.HasSuffix(line, "before the agent started: 3 text(s), 1 KiB, in 4 call(s) and 4 judge request(s), 1 flagged and refused") {
+		t.Errorf("the receipt's review line does not count the flag: %q", line)
+	}
 	runDir := filepath.Join(p.RunRoot, "runs", "cafe0000")
 	if _, err := os.Stat(filepath.Join(runDir, "inputs-text", toolsrv.InputsIndexFile)); !os.IsNotExist(err) {
 		t.Fatalf("a refused run's inputs were indexed: %v", err)
@@ -804,7 +807,8 @@ func TestASessionsFileAIReviewFlagsIsRefusedAlone(t *testing.T) {
 	if line := env.CapabilitiesEnforced["decode"]; !strings.HasSuffix(line, "; files added during the session and refused before the agent was told of them: AI Review flagged letter.txt (injection); AI Review flagged memo.docx (injection)") {
 		t.Fatalf("the refused file is not in the receipt: %q", line)
 	}
-	if line := env.CapabilitiesEnforced["inputReview"]; !strings.Contains(line, "the files added during the session, each before the agent was told of it: 4 text(s)") {
+	if line := env.CapabilitiesEnforced["inputReview"]; !strings.Contains(line, "the files added during the session, each before the agent was told of it: 4 text(s)") ||
+		!strings.HasSuffix(line, ", 2 flagged and refused") || strings.Contains(line, "none flagged") {
 		t.Fatalf("inputReview line %q", line)
 	}
 }

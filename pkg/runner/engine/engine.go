@@ -579,10 +579,10 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	}
 	rd.sources = sourceIDs(srcRuns)
 	dec, err := decodeInputs(ctx, d, p, rd)
+	dec.lines(env.CapabilitiesEnforced)
 	if err != nil {
 		return fail(env, redact, err)
 	}
-	dec.lines(env.CapabilitiesEnforced)
 	sourceLines(env.CapabilitiesEnforced, srcRuns, dec)
 	secrets, err := secretValues(p)
 	if err != nil {

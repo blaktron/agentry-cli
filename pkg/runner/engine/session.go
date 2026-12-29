@@ -227,10 +227,11 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 		return fail(err)
 	}
 	rd.sources = sourceIDs(srcRuns)
-	if s.dec, err = decodeInputs(ctx, d, p, rd); err != nil {
+	s.dec, err = decodeInputs(ctx, d, p, rd)
+	s.dec.lines(env.CapabilitiesEnforced)
+	if err != nil {
 		return fail(err)
 	}
-	s.dec.lines(env.CapabilitiesEnforced)
 	sourceLines(env.CapabilitiesEnforced, srcRuns, s.dec)
 	// The session store: the persistent agent's own volume, or one of the
 	// run's (sessionStore).
