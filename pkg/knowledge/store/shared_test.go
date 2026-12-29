@@ -77,7 +77,7 @@ func TestASharedPacksKeyIsNeverCached(t *testing.T) {
 	if s.Cached(e.ID()) {
 		t.Fatal("a shared pack reads as cached")
 	}
-	if !strings.Contains(e.KeyHolder(), "acme's organization key") {
+	if !strings.Contains(e.KeyHolder(), "keeps for acme; it opens the pack's key only for the organization's current members") {
 		t.Fatalf("KeyHolder = %q", e.KeyHolder())
 	}
 	// Signed out, it does not open: there is nothing on this machine that

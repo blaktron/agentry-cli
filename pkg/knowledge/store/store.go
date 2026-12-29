@@ -77,15 +77,35 @@ func (e Entry) Where() string {
 }
 
 // KeyHolder says what the pack's data key is wrapped to, in the words the
-// clients show (never "safe", "secure" or "private").
+// clients show (never "safe", "secure" or "private"): by the kind of the
+// registry's wrapping, since only a certificate is a key of the account's,
+// or the organization's, that Agentry holds. The organization's key never
+// leaves the registry: it opens a pack's data key there, for a member.
 func (e Entry) KeyHolder() string {
-	if e.Key.Org != "" {
-		return e.Key.Org + "'s organization key at " + hostOf(e.Key.Registry) + ", which Agentry holds and hands only to its current members"
-	}
-	if e.Key.Wrapper == WrapperMachine {
+	host := hostOf(e.Key.Registry)
+	switch {
+	case e.Key.Org != "":
+		return orgKeyHolder(e.Key.Org, host, e.Key.WrappedKey.Kind) + "; it opens the pack's key only for the organization's current members"
+	case e.Key.Wrapper == WrapperMachine:
 		return "this computer's key, in its keychain (not portable; rewrapped to your account at your next sign-in)"
 	}
-	return "your account's key at " + hostOf(e.Key.Registry) + ", which Agentry holds"
+	switch e.Key.WrappedKey.Kind {
+	case KindCertificate:
+		return "your account's key at " + host + ", which Agentry holds"
+	case KindDeployment:
+		return "a key the registry at " + host + " keeps for your account"
+	}
+	return "a key the registry at " + host + " holds"
+}
+
+func orgKeyHolder(org, host, kind string) string {
+	switch kind {
+	case KindCertificate:
+		return org + "'s organization key at " + host + ", which Agentry holds"
+	case KindDeployment:
+		return "a key the registry at " + host + " keeps for " + org
+	}
+	return "a key the registry at " + host + " holds for " + org
 }
 
 func hostOf(u string) string {

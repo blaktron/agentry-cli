@@ -63,6 +63,16 @@ const (
 	WrapperMachine Wrapper = "machine"
 )
 
+// The kinds of wrapping a registry answers (WrappedKey.Kind).
+const (
+	// KindCertificate is a data key wrapped to an X25519 certificate of
+	// the account's, or of the organization's, whose key Agentry holds.
+	KindCertificate = "certificate"
+	// KindDeployment is a data key sealed under a key the registry derives
+	// for its owner from its own knowledge sealing key.
+	KindDeployment = "deployment"
+)
+
 // WrappedKey is a data key as a wrapper sealed it: the registry's answer
 // kept exactly as it came (the wrapper's kind, the recipient it names, the
 // sealed bytes), or this machine's.
