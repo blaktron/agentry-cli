@@ -42,8 +42,9 @@ func connectStore(home string) *modelsignin.Store {
 
 // connectAccount runs vendor's connect in the browser, with the address
 // shown and, where the browser is on another machine, the redirect pasted
-// back, and keeps the key it minted.
-func connectAccount(cmd *cobra.Command, in *bufio.Reader, home, vendor string) (*modelsignin.Record, error) {
+// back, and keeps the key it minted. asks says the command may ask something
+// else once the account is connected.
+func connectAccount(cmd *cobra.Command, in *bufio.Reader, home, vendor string, asks bool) (*modelsignin.Record, error) {
 	name := modelsignin.ConnectName(vendor)
 	if name == "" {
 		return nil, fmt.Errorf("%s is not an account this build connects (openrouter, poe, huggingface)", vendor)
@@ -51,9 +52,9 @@ func connectAccount(cmd *cobra.Command, in *bufio.Reader, home, vendor string) (
 	if modelkey.Disabled() {
 		return nil, fmt.Errorf("%s keeps the key in the OS keychain, which is disabled here (%s is set): paste a key into the variable instead (agentry setup)", setup.ConnectLabel, modelkey.EnvNoKeyring)
 	}
-	bc := newBrowserConsent(cmd, in, fmt.Sprintf("Connect your %s account in your browser:", name))
+	bc := newBrowserConsent(cmd, in, fmt.Sprintf("Connect your %s account in your browser:", name), asks)
 	got, err := runConnect(cmd.Context(), mcpauth.KeyConnect{HTTP: vendorHTTP(), Pasted: bc.pasted, Say: bc.say, Present: bc.present}, vendor)
-	bc.finish()
+	bc.finish(err)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +107,7 @@ func connectOffer(cmd *cobra.Command, in *bufio.Reader, home string) setup.Conne
 			return connectStore(home).ForgetConnected(cmd.Context(), modelsignin.ConnectedVendor(provider))
 		},
 		Connect: func(provider string) (string, error) {
-			r, err := connectAccount(cmd, in, home, modelsignin.ConnectedVendor(provider))
+			r, err := connectAccount(cmd, in, home, modelsignin.ConnectedVendor(provider), true)
 			if err != nil {
 				return "", err
 			}
@@ -118,7 +119,7 @@ func connectOffer(cmd *cobra.Command, in *bufio.Reader, home string) setup.Conne
 // addConnect is the deprecated `agentry model-signins add
 // openrouter|poe|huggingface`.
 func addConnect(cmd *cobra.Command, in *bufio.Reader, home, vendor string) error {
-	r, err := connectAccount(cmd, in, home, vendor)
+	r, err := connectAccount(cmd, in, home, vendor, false)
 	if err != nil {
 		return err
 	}

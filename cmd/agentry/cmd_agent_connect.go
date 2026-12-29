@@ -71,13 +71,13 @@ func newAgentConnectCmd() *cobra.Command {
 			clients := connection.OpenClients(home, connectionKeys())
 			public := connection.OpenPublicClients(home, registryURL(), httpClient)
 			httpc := vendorHTTP()
-			for _, srv := range servers {
+			for i, srv := range servers {
 				k := persistent.ConnectionKey(a.Name, srv)
 				if c, err := store.Get(k); err == nil && c.Broken == "" && !again {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: connected (issuer %s, since %s); --again replaces it\n", k.Server, c.Issuer, c.CreatedAt)
 					continue
 				}
-				if _, err := consentFor(cmd, store, clients, public, httpc, k, srv, ""); err != nil {
+				if _, err := consentFor(cmd, store, clients, public, httpc, k, srv, "", i < len(servers)-1); err != nil {
 					return engine.Classify(engine.ExitPolicy, err)
 				}
 			}

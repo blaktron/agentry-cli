@@ -153,7 +153,7 @@ func ensureConnections(cmd *cobra.Command, home string, meta *installdir.Meta, m
 			if broken != nil {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%v\n", broken)
 			}
-			g, cerr := consentFor(cmd, store, clients, connection.OpenPublicClients(home, registryURL(), httpClient), httpc, k, srv, m.Guide.ServerConnect(srv))
+			g, cerr := consentFor(cmd, store, clients, connection.OpenPublicClients(home, registryURL(), httpClient), httpc, k, srv, m.Guide.ServerConnect(srv), true)
 			if cerr != nil {
 				return nil, engine.Classify(engine.ExitPolicy, cerr)
 			}
@@ -266,7 +266,8 @@ func scopeList(s []string) string {
 // steps where it has them and then help, the publisher's words for this
 // server, where the release carries them. The grant is kept, replacing a
 // broken one (whose refresh token is revoked where the vendor offers it).
-func consentFor(cmd *cobra.Command, store *connection.Store, clients *connection.Clients, public *connection.PublicClients, httpc *http.Client, k connection.Key, srv manifest.MCPServer, help string) (*mcpauth.Grant, error) {
+// asks says the command may ask something else once the connection is made.
+func consentFor(cmd *cobra.Command, store *connection.Store, clients *connection.Clients, public *connection.PublicClients, httpc *http.Client, k connection.Key, srv manifest.MCPServer, help string, asks bool) (*mcpauth.Grant, error) {
 	errOut := cmd.ErrOrStderr()
 	who, kept := k.Ref, "The connection is kept on this machine for this version alone and reused by its later runs; each run is given an access token, never the refresh token or a client secret."
 	if name, ok := persistent.IsAgentConnection(&connection.Connection{Ref: k.Ref, Digest: k.Digest}); ok {
@@ -281,7 +282,7 @@ func consentFor(cmd *cobra.Command, store *connection.Store, clients *connection
 	in := bufio.NewReader(cmd.InOrStdin())
 	for attempt := 0; ; attempt++ {
 		var agentryClient string
-		g, err := runConsent(cmd, in, httpc, clients, public, srv, &agentryClient)
+		g, err := runConsent(cmd, in, httpc, clients, public, srv, &agentryClient, asks)
 		var own *mcpauth.NeedsOwnClientError
 		if errors.As(err, &own) && attempt == 0 {
 			if aerr := askOwnClient(cmd, in, clients, own.Issuer, connectionServer(srv), help); aerr != nil {
@@ -336,12 +337,12 @@ func adminStepFor(srv manifest.MCPServer, agentryClient string, err error) strin
 
 // runConsent runs one consent. The redirect comes back to the loopback
 // listener, or, where the browser is elsewhere, its address is pasted at
-// the prompt; stdin is read only once the address is shown, and the line
-// being read is finished before returning, so nothing typed later is lost.
-// agentryClient is set to the connector's public client id the consent
+// the prompt; stdin is read only once the address is shown, and where a
+// question may follow (asks) the line being read is finished before
+// returning, so nothing typed later is lost. agentryClient is set to the connector's public client id the consent
 // was offered, "" when it was offered none.
-func runConsent(cmd *cobra.Command, in *bufio.Reader, httpc *http.Client, clients *connection.Clients, public *connection.PublicClients, srv manifest.MCPServer, agentryClient *string) (*mcpauth.Grant, error) {
-	bc := newBrowserConsent(cmd, in, "Approve it in your browser:")
+func runConsent(cmd *cobra.Command, in *bufio.Reader, httpc *http.Client, clients *connection.Clients, public *connection.PublicClients, srv manifest.MCPServer, agentryClient *string, asks bool) (*mcpauth.Grant, error) {
+	bc := newBrowserConsent(cmd, in, "Approve it in your browser:", asks)
 	c := mcpauth.Consent{
 		HTTP: httpc, ServerURL: srv.URL, Scopes: connectionScopes(srv),
 		AgentryClient: func(ctx context.Context, issuer string) string {
@@ -355,7 +356,7 @@ func runConsent(cmd *cobra.Command, in *bufio.Reader, httpc *http.Client, client
 		c.Issuer = srv.OAuth.Issuer
 	}
 	g, err := c.Run(cmd.Context())
-	bc.finish()
+	bc.finish(err)
 	return g, err
 }
 
@@ -364,18 +365,21 @@ func runConsent(cmd *cobra.Command, in *bufio.Reader, httpc *http.Client, client
 // there (a connection's, Sign in with ChatGPT, a connect): present prints
 // the address under heading, opens it where it can and starts reading
 // pasted addresses; finish, once the flow has returned, waits for that
-// reader, so the next question reads its own answer.
+// reader where a question follows, so the question reads its own answer.
 type browserConsent struct {
-	errOut   io.Writer
-	in       *bufio.Reader
-	heading  string
+	errOut  io.Writer
+	in      *bufio.Reader
+	heading string
+	// asks says a question may follow a consent that succeeded, in this
+	// process.
+	asks     bool
 	pasted   chan string
 	done     chan struct{}
 	finished chan struct{}
 }
 
-func newBrowserConsent(cmd *cobra.Command, in *bufio.Reader, heading string) *browserConsent {
-	return &browserConsent{errOut: cmd.ErrOrStderr(), in: in, heading: heading, pasted: make(chan string), done: make(chan struct{})}
+func newBrowserConsent(cmd *cobra.Command, in *bufio.Reader, heading string, asks bool) *browserConsent {
+	return &browserConsent{errOut: cmd.ErrOrStderr(), in: in, heading: heading, asks: asks, pasted: make(chan string), done: make(chan struct{})}
 }
 
 func (b *browserConsent) say(s string) { _, _ = fmt.Fprintln(b.errOut, s) }
@@ -392,15 +396,20 @@ func (b *browserConsent) present(authURL string) {
 	go readPasted(b.in, b.pasted, b.done, b.finished)
 }
 
-func (b *browserConsent) finish() {
+// finish ends the consent; err is the flow's. It returns at once unless a
+// question follows: a consent that failed ends its command, whose error says
+// why, and holding that back behind a prompt would look like a hang. The
+// reader is then left on its line, to go with the process.
+func (b *browserConsent) finish(err error) {
 	close(b.done)
-	if b.finished != nil {
-		select {
-		case <-b.finished:
-		default:
-			_, _ = fmt.Fprintln(b.errOut, "Press Enter to continue.")
-			<-b.finished
-		}
+	if b.finished == nil || err != nil || !b.asks {
+		return
+	}
+	select {
+	case <-b.finished:
+	default:
+		_, _ = fmt.Fprintln(b.errOut, "Press Enter to continue: the next question reads this terminal.")
+		<-b.finished
 	}
 }
 
@@ -615,13 +624,13 @@ func newConnectCmd() *cobra.Command {
 			store := connection.Open(home, connectionKeys())
 			clients := connection.OpenClients(home, connectionKeys())
 			httpc := vendorHTTP()
-			for _, srv := range servers {
+			for i, srv := range servers {
 				k := connection.Key{Ref: meta.Ref, Digest: meta.Digest, Server: connectionServer(srv)}
 				if c, err := store.Get(k); err == nil && c.Broken == "" && !again {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: connected (issuer %s, since %s); --again replaces it\n", k.Server, c.Issuer, c.CreatedAt)
 					continue
 				}
-				if _, err := consentFor(cmd, store, clients, connection.OpenPublicClients(home, registryURL(), httpClient), httpc, k, srv, m.Guide.ServerConnect(srv)); err != nil {
+				if _, err := consentFor(cmd, store, clients, connection.OpenPublicClients(home, registryURL(), httpClient), httpc, k, srv, m.Guide.ServerConnect(srv), i < len(servers)-1); err != nil {
 					return engine.Classify(engine.ExitPolicy, err)
 				}
 			}
