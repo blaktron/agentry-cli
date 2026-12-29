@@ -1388,8 +1388,8 @@ func TestASessionOfAJSONPlanAsksForItsResultOnlyWhenFinished(t *testing.T) {
 func TestASessionWhoseEventPumpPanicsEndsAndNamesIt(t *testing.T) {
 	pumpEventHook = func() { panic("the pump exploded") }
 	t.Cleanup(func() { pumpEventHook = nil })
-	s, _, _, f := startFixture(t)
-	_, done := collect(s)
+	s, _, p, f := startFixture(t)
+	get, done := collect(s)
 	ctx := context.Background()
 	_ = s.Send(ctx, "hello") // the turn's events reach the pump, which panics
 	env, err := s.End(ctx, false)
@@ -1401,7 +1401,11 @@ func TestASessionWhoseEventPumpPanicsEndsAndNamesIt(t *testing.T) {
 	if env == nil || env.Status != "error" || !strings.Contains(env.Error, "the pump exploded") {
 		t.Fatalf("envelope = %+v", env)
 	}
-	if !strings.Contains(strings.Join(f.Ops(), "\n"), "NetworkRemove:agentry-5e5510-net") {
-		t.Fatalf("teardown did not run: %v", f.Ops())
+	if ended, reason := s.Ended(); !ended || reason != session.EndCancelled {
+		t.Errorf("session ended=%v reason=%q, want %q", ended, reason, session.EndCancelled)
 	}
+	if evs := get(); len(evs) == 0 || evs[len(evs)-1].Kind != session.KindSessionEnd {
+		t.Errorf("the last event is not the session's end: %+v", evs)
+	}
+	assertTornDown(t, p, f)
 }
