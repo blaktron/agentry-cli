@@ -1181,6 +1181,9 @@ func startInfra(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	if err := checkDeclaredServersStarted(logs, p.Plan.MCPServers); err != nil {
 		return Classify(ExitGateway, withRefusals(err, rd))
 	}
+	if err := checkSecretsFound(logs, p.Plan); err != nil {
+		return Classify(ExitGateway, err)
+	}
 	// A filter entry the gateway matched to nothing is a tool the contract
 	// granted and the run would lack; one that differs from a real name only
 	// in case stops the run here, naming the exact name.

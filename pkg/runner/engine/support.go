@@ -866,7 +866,8 @@ func stageInputs(paths []string, dest string) error {
 // writeSecretsFile resolves every declared secret and writes the gateway
 // secrets file. A missing required secret ⇒ refuse before any container
 // starts, naming the variable (exit 11) — a
-// silently-degraded agent is the failure mode this exists to prevent. A
+// silently-degraded agent is the failure mode this exists to prevent. So is
+// a value the file cannot carry (secretLines). A
 // missing optional one (the manifest's optionalSecrets) is written empty
 // instead: the author said the run can do without it, the System Prompt
 // and the receipt say it went without, and the gateway sets the variable
@@ -894,14 +895,11 @@ func writeSecretsFile(p Params, path string) error {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var b strings.Builder
-	for _, k := range keys {
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(values[k])
-		b.WriteByte('\n')
+	lines, err := secretLines(p.Plan, keys, values)
+	if err != nil {
+		return err
 	}
-	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("write secrets file: %w", err))
 	}
 	return nil
