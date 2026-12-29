@@ -327,8 +327,8 @@ func TestASessionsChunksMaskAValueInPieces(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("events\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if len(s.log) != len(want) {
-		t.Errorf("the log holds %d events, want %d", len(s.log), len(want))
+	if len(s.log) != 1 || s.log[0].Kind != session.KindSessionEnd {
+		t.Errorf("the log holds %+v, want the one event the transcript shows", s.log)
 	}
 }
 

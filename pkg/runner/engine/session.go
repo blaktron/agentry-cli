@@ -1644,15 +1644,20 @@ func (s *liveSession) emit(ev session.Event) {
 	}
 }
 
-// record masks one event and keeps it in the log and the events receipt;
-// mu is held.
+// record masks one event and keeps it in the events receipt and, when the
+// transcript shows it, in the log, without the harness's line: a tool's
+// results would otherwise fill the memory of a long session. mu is held.
 func (s *liveSession) record(ev *session.Event) {
 	ev.Text = s.redact.String(ev.Text)
 	ev.Detail = s.redact.String(ev.Detail)
 	if len(ev.Raw) > 0 {
 		ev.Raw = json.RawMessage(s.redact.String(string(ev.Raw)))
 	}
-	s.log = append(s.log, *ev)
+	if session.InTranscript(ev.Kind) {
+		line := *ev
+		line.Raw = nil
+		s.log = append(s.log, line)
+	}
 	if s.eventsFile != nil {
 		if b, err := json.Marshal(ev); err == nil {
 			_, _ = s.eventsFile.Write(append(b, '\n'))
