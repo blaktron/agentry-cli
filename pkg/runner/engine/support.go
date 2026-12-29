@@ -1637,9 +1637,15 @@ var (
 )
 
 func (t *teardown) run() {
-	deadline := time.Now().Add(teardownStepsBudget)
+	ceiling := time.Now().Add(teardownStepsBudget)
 	for i := len(t.funcs) - 1; i >= 0; i-- {
-		ctx, cancel := context.WithTimeout(context.Background(), min(teardownStepBudget, time.Until(deadline)))
+		// The ceiling itself, not the time left until it, bounds the last
+		// steps: a deadline counted again from now would drift past it.
+		deadline := time.Now().Add(teardownStepBudget)
+		if ceiling.Before(deadline) {
+			deadline = ceiling
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		t.funcs[i](ctx)
 		cancel()
 	}
