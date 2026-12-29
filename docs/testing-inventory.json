@@ -10458,6 +10458,7 @@
             "TestTaskToolsRefuseWhatTheyDoNotTake",
             "TestAHeartbeatNotAgreedToFiresNothing",
             "TestATaskStillRunningSkipsItsNextTime",
+            "TestATaskRefusedWhenItIsDueIsRecorded",
             "TestOneHeartbeatPerAgent",
             "TestAFailedTaskTurnIsRecordedAsFailed",
             "TestATaskTellsThePersonApartFromItsWork"
