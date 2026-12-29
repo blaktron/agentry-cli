@@ -565,6 +565,12 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	if err != nil {
 		return fail(env, redact, err)
 	}
+	// The task is read before anything is fetched or started, so one that
+	// is too long refuses the run here.
+	task, err := readTask(p.Task, rd.receiptsDir)
+	if err != nil {
+		return fail(env, redact, err)
+	}
 	// The input sources are fetched first, then everything is decoded
 	// before anything starts.
 	srcRuns, err := fetchSources(ctx, d, p, rd, td, runID)
@@ -604,10 +610,6 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	rd.secretsAbsent = absentSecrets(p.Plan, secrets)
 	env.CapabilitiesEnforced = withAbsentNote(env.CapabilitiesEnforced, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withWithheldNote(env.CapabilitiesEnforced, withheldSecrets(p))
-	task, err := readTask(p.Task, rd.receiptsDir)
-	if err != nil {
-		return fail(env, redact, err)
-	}
 	task, taskSent, err := ownInstructionWhenEmpty(task, p.Plan, rd.workspace)
 	if err != nil {
 		return fail(env, redact, err)

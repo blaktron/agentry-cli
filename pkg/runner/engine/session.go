@@ -214,6 +214,12 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 	if s.granted, err = grantedTools(filepath.Join(rd.cfg, "gateway")); err != nil {
 		return fail(Classify(ExitCLI, fmt.Errorf("the run's tool grant: %w", err)))
 	}
+	// The task is read before anything is fetched or started, so one that
+	// is too long refuses the session here.
+	task, err := readTask(p.Task, rd.receiptsDir)
+	if err != nil {
+		return fail(err)
+	}
 	// The inputs are decoded before anything starts, and a file added
 	// later before it is announced.
 	srcRuns, err := fetchSources(ctx, d, p, rd, td, runID)
@@ -268,10 +274,6 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 	rd.secretsAbsent = absentSecrets(p.Plan, secrets)
 	env.CapabilitiesEnforced = withAbsentNote(env.CapabilitiesEnforced, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withWithheldNote(env.CapabilitiesEnforced, withheldSecrets(p))
-	task, err := readTask(p.Task, rd.receiptsDir)
-	if err != nil {
-		return fail(err)
-	}
 	token, err := newToken()
 	if err != nil {
 		return fail(Classify(ExitCLI, err))

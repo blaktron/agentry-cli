@@ -1428,16 +1428,32 @@ func substituteAll(args []string, rep *strings.Replacer) []string {
 	return out
 }
 
-// readTask drains the task input (bounded: a task is an argument, not a
-// dataset — big inputs belong in the workspace) and records it in the
-// receipts.
-func readTask(r io.Reader, receiptsDir string) ([]byte, error) {
+// MaxTask is the longest task a run takes. A task is an argument, not a
+// dataset: a larger input is given to the run as a file.
+const MaxTask = 4 << 20
+
+// ReadTask drains a run's task input; a nil reader is the empty task. A task
+// over MaxTask is refused, never cut: an agent given part of its task answers
+// another question than the one asked.
+func ReadTask(r io.Reader) ([]byte, error) {
 	if r == nil {
 		return nil, nil
 	}
-	b, err := io.ReadAll(io.LimitReader(r, 4<<20))
+	b, err := io.ReadAll(io.LimitReader(r, MaxTask+1))
 	if err != nil {
 		return nil, Classify(ExitCLI, fmt.Errorf("read task input: %w", err))
+	}
+	if len(b) > MaxTask {
+		return nil, Classify(ExitUsage, fmt.Errorf("the task is over %s, the most a run takes: give the run a larger input as a file (--file) and keep the task to what to do with it", mib(MaxTask)))
+	}
+	return b, nil
+}
+
+// readTask is ReadTask, recording the task in the receipts.
+func readTask(r io.Reader, receiptsDir string) ([]byte, error) {
+	b, err := ReadTask(r)
+	if err != nil || r == nil {
+		return nil, err
 	}
 	_ = os.WriteFile(filepath.Join(receiptsDir, "task.txt"), b, 0o644)
 	return b, nil

@@ -229,6 +229,7 @@ func runOnRunhost(cmd *cobra.Command, ref string, opts runOpts) error {
 	if err != nil {
 		return err
 	}
+	opts.openingTurn = strings.TrimSpace(string(task)) != ""
 	run := carried.run
 	run.Task, run.AllowUnsigned, run.AllowUnscanned = string(task), opts.allowUnsigned, opts.allowUnscanned
 	run.Timeout, run.MaxTurns, run.MaxCost = opts.timeout, opts.maxTurns, opts.maxCost

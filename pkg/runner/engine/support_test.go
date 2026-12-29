@@ -224,16 +224,24 @@ func TestReadTask(t *testing.T) {
 			t.Fatalf("task receipt = (%q, %v)", rec, err)
 		}
 	})
-	t.Run("a task is bounded at four mebibytes", func(t *testing.T) {
-		const limit = 4 << 20
-		for _, extra := range []int{0, 7} {
-			b, err := readTask(strings.NewReader(strings.Repeat("x", limit+extra)), dir)
-			if err != nil || len(b) != limit {
-				t.Fatalf("a task of %d bytes read as %d bytes, %v; want %d", limit+extra, len(b), err, limit)
-			}
+	t.Run("a task of the most a run takes is read whole", func(t *testing.T) {
+		b, err := readTask(strings.NewReader(strings.Repeat("x", MaxTask)), dir)
+		if err != nil || len(b) != MaxTask {
+			t.Fatalf("a task of %d bytes read as %d bytes, %v", MaxTask, len(b), err)
 		}
-		if rec, err := os.ReadFile(filepath.Join(dir, "task.txt")); err != nil || len(rec) != limit {
+		if rec, err := os.ReadFile(filepath.Join(dir, "task.txt")); err != nil || len(rec) != MaxTask {
 			t.Fatalf("task receipt holds %d bytes, %v", len(rec), err)
+		}
+	})
+	t.Run("a longer task is refused, naming the limit, and never cut", func(t *testing.T) {
+		dir := t.TempDir()
+		b, err := readTask(strings.NewReader(strings.Repeat("x", MaxTask+1)), dir)
+		var ce *ClassifiedError
+		if b != nil || !errors.As(err, &ce) || ce.Code != ExitUsage || !strings.Contains(err.Error(), "4 MiB") {
+			t.Fatalf("(%d bytes, %v), want a usage error naming the limit", len(b), err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "task.txt")); !os.IsNotExist(err) {
+			t.Fatalf("a refused task has a receipt: %v", err)
 		}
 	})
 	t.Run("read failure is CLI class", func(t *testing.T) {

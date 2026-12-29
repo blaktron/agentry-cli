@@ -158,29 +158,6 @@ func TestSessionProtocolReadsNoTaskFromStdin(t *testing.T) {
 	}
 }
 
-// TestSessionProtocolOpeningTurnFollowsTheTask: the protocol holds sends
-// for an opening turn only when the session will send one — a task that is
-// not blank.
-func TestSessionProtocolOpeningTurnFollowsTheTask(t *testing.T) {
-	dir := t.TempDir()
-	blank := filepath.Join(dir, "blank.txt")
-	task := filepath.Join(dir, "task.txt")
-	if err := os.WriteFile(blank, []byte(" \n\t\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(task, []byte("look at this\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		input string
-		want  bool
-	}{{"", false}, {blank, false}, {task, true}, {filepath.Join(dir, "missing.txt"), false}} {
-		if got := sendsOpeningTurn(c.input); got != c.want {
-			t.Errorf("sendsOpeningTurn(%q) = %v, want %v", c.input, got, c.want)
-		}
-	}
-}
-
 // TestProtocolEventsDescriptor runs the real check of descriptor 3 in a
 // child process, because what fd 3 is depends on what the process was
 // started with: a pipe the driver opened for writing is taken, and a
@@ -533,6 +510,17 @@ func TestRunHandsTheEngineWhatItsFlagsAsked(t *testing.T) {
 	var env receipt.Envelope
 	if err := json.Unmarshal([]byte(stdout), &env); err != nil || env.Status != "ok" {
 		t.Errorf("stdout is not the envelope: %q (%v)", stdout, err)
+	}
+
+	// The protocol holds sends for an opening turn only when the session will
+	// send one: a task that is not blank.
+	blankFile := filepath.Join(work, "blank.txt")
+	if err := os.WriteFile(blankFile, []byte(" \n\t\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run("--input", blankFile)
+	if gotProto.OpeningTurn || got.Task == nil {
+		t.Errorf("a blank task: opening turn %v, task %v", gotProto.OpeningTurn, got.Task)
 	}
 
 	// The profile's secrets are the engine's overrides.
