@@ -3747,6 +3747,7 @@
             "TestTheTaskSaysWhatTheBuildHas",
             "TestABuildWithTheWebGrantsItsToolsAlone",
             "TestBuildRefusals",
+            "TestABuildThatFindsNothingNewIsNotAFailure",
             "TestCollectRefusesLinksInTheReports",
             "TestBuildNamesAWorkDirectoryItCouldNotDelete",
             "TestABuildRemovesWhatAKilledBuildLeftInItsWorkDirectory",

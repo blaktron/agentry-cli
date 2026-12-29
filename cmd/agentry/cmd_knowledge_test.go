@@ -144,8 +144,9 @@ func TestKnowledgeBuildOutputFormatJSON(t *testing.T) {
 				Name  string `json:"name"`
 				Pages int    `json:"pages"`
 			} `json:"manifest"`
-			Written []string `json:"written"`
-			Stopped string   `json:"stopped"`
+			Written    []string `json:"written"`
+			Stopped    string   `json:"stopped"`
+			NothingNew string   `json:"nothingNew"`
 		} `json:"knowledge"`
 	}
 	run := func(t *testing.T, b func(*cobra.Command, string, string, *knowledgeBuildOpts) (*build.Result, string, error), args ...string) (decoded, string, error) {
@@ -189,6 +190,21 @@ func TestKnowledgeBuildOutputFormatJSON(t *testing.T) {
 		wantClassified(t, err, engine.ExitBudget)
 		if d.ExitClass != "budget" || d.Knowledge == nil || d.Knowledge.Stopped == "" || d.Knowledge.Manifest.Pages != 1 {
 			t.Fatalf("envelope = %+v knowledge %+v", d, d.Knowledge)
+		}
+	})
+	t.Run("a build that found nothing new is ok, and says why", func(t *testing.T) {
+		b := builder(creatorEnv("ok", 0), nil, nil)
+		d, _, err := run(t, func(cmd *cobra.Command, dir, name string, o *knowledgeBuildOpts) (*build.Result, string, error) {
+			res, out, err := b(cmd, dir, name, o)
+			res.NothingNew, res.Applied.Written = "every claim is already in the pack", nil
+			return res, out, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Status != "ok" || d.ExitClass != "ok" || d.Knowledge == nil || d.Knowledge.NothingNew != "every claim is already in the pack" ||
+			d.Knowledge.Written == nil || len(d.Knowledge.Written) != 0 {
+			t.Fatalf("envelope = %+v knowledge %+v, want ok, the note and an empty list", d, d.Knowledge)
 		}
 	})
 	t.Run("a build that failed after the run says so over the run's ok", func(t *testing.T) {
