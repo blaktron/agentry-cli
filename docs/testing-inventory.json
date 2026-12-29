@@ -2333,6 +2333,7 @@
           "path": "cmd/agentry/config_test.go",
           "tests": [
             "TestConfigRoundTripAndPermissions",
+            "TestSaveCLIConfigReplacesTheFileWhole",
             "TestLoadCLIConfigMissingFile",
             "TestUpsertAndFindRegistry",
             "TestCredentialForEnvOverrideWins",
@@ -2343,7 +2344,8 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "source/file contract",
+            "explicit skip"
           ]
         },
         {
@@ -3721,6 +3723,7 @@
             "TestDiffCapabilitiesIdentical",
             "TestUndeclaredVsExplicitNone",
             "TestInstallStateRoundTrip",
+            "TestSaveReplacesTheStateWhole",
             "TestSnapshotAndDiffOfServerEnv",
             "TestCapabilitiesInvertsSnapshot",
             "TestMalformedServerIDStillReasks",
@@ -12351,6 +12354,8 @@
             "TestPinFilesTellRegistryAddressesApart",
             "TestLegacyPinsAreCarriedOver",
             "TestPinRoundTrip",
+            "TestAPinFileWithoutAKeyIsRefused",
+            "TestPinnedKeysAreReplacedWhole",
             "TestPinAtLogin",
             "TestVerifyAttestationVerifiedAndPinning",
             "TestVerifyAttestationUnsigned",
