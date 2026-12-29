@@ -830,7 +830,6 @@ func sha256Hex(b []byte) string {
 // exist refuses the run — a silently absent input is a debugging session,
 // not a convenience.
 func stageInputs(paths []string, dest string) error {
-	seen := map[string]bool{}
 	for _, src := range paths {
 		abs, err := filepath.Abs(src)
 		if err != nil {
@@ -841,11 +840,14 @@ func stageInputs(paths []string, dest string) error {
 			return Classify(ExitCLI, inputRefused(receipt.InputUnreadable, fmt.Errorf("input file: %w", err)))
 		}
 		base := filepath.Base(abs)
-		if seen[base] {
-			return Classify(ExitCLI, inputRefused(receipt.InputNameClash, fmt.Errorf("two inputs share the basename %q — rename one (inputs are basename-rooted under %s)", base, spec.InputsMount)))
-		}
-		seen[base] = true
 		target := filepath.Join(dest, base)
+		// Asked of the file system, not of the names: where Report.csv and
+		// report.csv are one file, the second would replace the first.
+		if _, err := os.Lstat(target); err == nil {
+			return Classify(ExitCLI, inputRefused(receipt.InputNameClash, fmt.Errorf("two inputs share the basename %q — rename one (inputs are basename-rooted under %s, and names that differ only in case are one name on macOS and Windows)", base, spec.InputsMount)))
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return Classify(ExitCLI, fmt.Errorf("stage input %s: %w", src, err))
+		}
 		if fi.IsDir() {
 			if err := copyTree(abs, target); err != nil {
 				return Classify(ExitCLI, inputRefused(receipt.InputUnreadable, fmt.Errorf("stage input dir %s: %w", src, err)))
