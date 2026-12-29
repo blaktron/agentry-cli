@@ -3,6 +3,9 @@ package persistent
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,8 +14,10 @@ import (
 	"time"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
+	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/pkg/runner/localrun"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
+	"github.com/blaktron/agentry-cli/runnerimage"
 )
 
 // fakeSecrets is a keychain in memory.
@@ -105,6 +110,114 @@ func TestAStoredSecretIsAnEntryWhoseValueStaysInTheKeychain(t *testing.T) {
 		}
 		if _, err := ApplyChange(home, a, &c, Change{RemoveSecret: "GITHUB_TOKEN"}); err != nil || len(c.Secrets) != 0 || c.Consented[SecretEntryID("GITHUB_TOKEN")] != "" {
 			t.Fatalf("%s: removed: %v %+v", a.Name, err, c)
+		}
+	}
+}
+
+// TestAStoredSecretIsInASegmentsSecretsFileAlone: a stored secret that is on
+// reaches the server that declares it through the secrets file its segment's
+// gateway is given; one that is off reaches nothing. Neither value is in
+// anything else the segment starts with: the agent's config.yaml, the
+// gateway's, the System Prompt, the plan and the receipts, or a container's
+// command and environment.
+func TestAStoredSecretIsInASegmentsSecretsFileAlone(t *testing.T) {
+	const onValue, offValue = "switched-on-value-31415926", "switched-off-value-27182818"
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test-key-9876")
+	home := shortHome(t)
+	a := assistantAgent(t)
+	srv := wordServer
+	srv.Secrets = []string{"OFF_KEY", "ON_KEY"}
+	record(t, serversDir(home, a.Name), srv)
+	c := Config{Enabled: true}
+	for _, ch := range []Change{
+		{SetSecret: &StoredSecret{Name: "ON_KEY", Set: time.Now()}, Consent: true},
+		{SetSecret: &StoredSecret{Name: "OFF_KEY", Set: time.Now()}, Consent: true},
+		{AddServer: &srv, Consent: true},
+		{Switch: &Switch{ID: SecretEntryID("OFF_KEY"), On: false}},
+	} {
+		if _, err := ApplyChange(home, a, &c, ch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := SaveConfig(home, a.Name, c); err != nil {
+		t.Fatal(err)
+	}
+	keys := fakeSecrets{SecretAccount(a.Name, "ON_KEY"): onValue, SecretAccount(a.Name, "OFF_KEY"): offValue}
+	g, _, done, err := Apply(context.Background(), home, a, c, BuildRoster(a, c, nil), nil, nil, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+
+	pol := policy.Default()
+	seg := localrun.Segment{Builtin: a.Builtin, Home: home, Policy: pol, PolicySHA: "s", Build: "test", OutDir: t.TempDir(), RunID: "5e9e0120", Grants: g,
+		Persistent: engine.PersistentSegment{Agent: a.Name, Segment: 1, SessionVolume: "session", DataVolume: "data", Memory: &engine.PersistentMemory{Volume: "memory"}}}
+	d := &dockerx.Fake{
+		ExistingImages: map[string]bool{pol.Images.Gateway: true, pol.Images.HarnessDockerAgent: true, pol.Images.PythonRuntime: true,
+			pol.RunnerImageTag(runnerimage.ContentVersion()): true},
+		Foreground: map[string]*dockerx.FakeForeground{"-probe": {Handler: func(_ context.Context, r dockerx.RunSpec, _ io.Reader, stdout, _ io.Writer) (int, error) {
+			if slices.Contains(r.Argv, "--list-tools") {
+				_, _ = io.WriteString(stdout, `{"tools":[]}`+"\n")
+			}
+			return 0, nil
+		}}},
+	}
+	// files is everything the segment has on disk as its containers start:
+	// the run's folder, its output, and the agent's own state.
+	files := map[string]string{}
+	var specs []string
+	look := func(r dockerx.RunSpec) {
+		specs = append(specs, fmt.Sprintf("%+v", r))
+		for _, root := range []string{home, seg.OutDir} {
+			_ = filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+				if err == nil && e.Type().IsRegular() {
+					if b, rerr := os.ReadFile(path); rerr == nil { //nolint:gosec // the test's own folder
+						files[path] += string(b)
+					}
+				}
+				return nil
+			})
+		}
+	}
+	d.OnDetached, d.OnForeground = look, look
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// The fake harness exits at once, so the start ends at its handshake,
+	// with every file it is to be given in place.
+	if _, err := seg.Start(ctx, d); err == nil || !strings.Contains(err.Error(), "interactive session") {
+		t.Fatalf("the start did not reach the harness: %v", err)
+	}
+
+	var holdsOn []string
+	read := map[string]bool{}
+	for path, text := range files {
+		if strings.Contains(text, onValue) {
+			holdsOn = append(holdsOn, filepath.Base(filepath.Dir(path))+"/"+filepath.Base(path))
+		}
+		if strings.Contains(text, offValue) {
+			t.Errorf("%s holds the value of a secret that is off", path)
+		}
+		switch {
+		case path == filepath.Join(Dir(home, a.Name), "config.yaml"):
+			read["the agent's config.yaml"] = true
+		case strings.HasSuffix(path, "/gateway/config.yaml"):
+			read["the gateway's config.yaml"] = true
+		case strings.HasSuffix(path, "/cfg/harness/agent.yaml") && strings.Contains(text, "You are the person's assistant. You run on their computer"):
+			read["the System Prompt"] = true
+		}
+	}
+	if !slices.Equal(holdsOn, []string{"gateway/secrets.env"}) {
+		t.Errorf("the value of the secret that is on is in %q, want the gateway's secrets file alone", holdsOn)
+	}
+	for _, name := range []string{"the agent's config.yaml", "the gateway's config.yaml", "the System Prompt"} {
+		if !read[name] {
+			t.Errorf("%s was not among the %d files read", name, len(files))
+		}
+	}
+	for _, s := range specs {
+		if strings.Contains(s, onValue) || strings.Contains(s, offValue) {
+			t.Errorf("a container was started with a secret's value in it: %s", s)
 		}
 	}
 }
