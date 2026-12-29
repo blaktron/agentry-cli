@@ -109,8 +109,11 @@ type Search struct {
 
 // rgFixedArgs are the flags every ripgrep run takes: no config
 // file, ignore files not read and hidden files searched so nothing the
-// person gave is skipped, caps on file size and on what a pattern may
-// compile to, and searchThreads threads. The output flags are each
+// person gave is skipped, caps on the size of a file found by walking a
+// folder and on what a pattern may compile to, and searchThreads threads.
+// A file ripgrep is given by name, as every input is, is searched whatever
+// its size: an answer that left it out would read as "no match" in the one
+// file the call named. The output flags are each
 // tool's: --json for grep's content, --null paths otherwise.
 var rgFixedArgs = []string{
 	"--no-config", "--no-ignore", "--hidden",
@@ -126,9 +129,11 @@ var rgFixedArgs = []string{
 // itself (pathCompare), so offset pages are the same pages.
 const searchThreads = 8
 
-// rgSkipGit keeps .git out of every search. ripgrep lets the last glob that
+// rgSkipGit keeps .git out of every walk. ripgrep lets the last glob that
 // matches a path decide, so it goes after the call's own glob: a call's "*"
-// would otherwise bring .git back.
+// would otherwise bring .git back. Like the size cap, it acts on what
+// ripgrep finds beneath a folder and not on what it is given: a call whose
+// path is a .git folder, or is inside one, searches it.
 const rgSkipGit = "--glob=!.git"
 
 // grepOutputs are grep's answer shapes.
@@ -146,7 +151,7 @@ func grepSchema() map[string]any {
 		"ignoreCase":   boolProp("match without regard to case"),
 		"fixedStrings": boolProp("match the pattern as literal text, not a regular expression"),
 		"context":      intProp(fmt.Sprintf("lines of context before and after each match, at most %d; with no output named, context shows the content", maxGrepContext)),
-		"output":       map[string]any{"type": "string", "enum": grepOutputs, "description": `"files" (the default) lists the files that match; "content" gives each matching line as path:line: text; "count" gives the matching lines per file`},
+		"output":       map[string]any{"type": "string", "enum": grepOutputs, "description": `"files" (the default) lists the files that match; "content" gives each matching line; "count" the matching lines per file`},
 		"maxResults":   intProp(fmt.Sprintf("most result lines to return (default %d, at most %d)", defaultGrepResults, maxGrepResults)),
 		"offset":       intProp("result line to start from, for the next page (default 0)"),
 		"view":         viewProp(),
@@ -196,7 +201,7 @@ func (s *server) grepDescription() string {
 	return "Search the contents of files with a regular expression (ripgrep), in one area at a time: " + s.searchAreaNames() + ". " +
 		`output "files" (the default) lists the files that match, "content" gives each matching line as path:line: text (with context lines as path-line- text), "count" the matching lines per file. ` +
 		"Paths come back as this run sees them; read a file with the area's own tool: read_input with the path after /inputs/, knowledge_read with the path after /knowledge/<pack>/wiki/ (or doc:<the path after sources/>), scratch_read or fs_read with the path after /scratch/ or " + s.spec.WorkspaceDir + "/. " +
-		"Hidden files and files an ignore file names are searched; .git is not. A long answer pages: pass offset to read on, or narrow path, glob or type."
+		"Hidden and ignored files are searched; .git, and files over 8 MiB outside your inputs, only when path names them. A long answer pages: pass offset to read on."
 }
 
 func (s *server) globDescription() string {
