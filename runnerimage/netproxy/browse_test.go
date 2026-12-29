@@ -2,9 +2,11 @@ package netproxy
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -228,4 +230,62 @@ func TestBrowseForwardsAPagesPlainHTTP(t *testing.T) {
 	if !strings.HasPrefix(status, "HTTP/1.1 403") {
 		t.Fatalf("origin-form: %q", status)
 	}
+}
+
+// TestBrowseTriesEveryCheckedAddress: a site whose first address does not
+// answer is reached at the next one, through a tunnel and as plain http;
+// one with an address that is not allowed is refused with none dialled,
+// whichever place it has.
+func TestBrowseTriesEveryCheckedAddress(t *testing.T) {
+	echo := startTLSEcho(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("hello")) }))
+	t.Cleanup(upstream.Close)
+	dead := func(d *dialRecorder) func(context.Context, string) (net.Conn, error) {
+		return func(ctx context.Context, address string) (net.Conn, error) {
+			conn, err := d.dial(ctx, address)
+			if err == nil && strings.HasPrefix(address, "[2606:") {
+				_ = conn.Close()
+				return nil, errors.New("no route to host")
+			}
+			return conn, err
+		}
+	}
+	want := func(d *dialRecorder, addresses ...string) {
+		t.Helper()
+		if got := d.addresses(); !slices.Equal(got, addresses) {
+			t.Errorf("dialled %v, want %v", got, addresses)
+		}
+	}
+	answers := fakeResolver{"2606:2800:220:1::1", "93.184.216.34"}
+
+	d := &dialRecorder{to: echo.Addr().String()}
+	p := &Proxy{Scope: &Scope{Sites: []string{"shop.example"}}, Resolver: answers, Logw: &lockedBuf{}, dial: dead(d)}
+	if err := tlsThrough(openTunnel(t, startProxy(t, p), "shop.example:443"), "shop.example"); err != nil {
+		t.Error(err)
+	}
+	want(d, "[2606:2800:220:1::1]:443", "93.184.216.34:443")
+
+	d = &dialRecorder{to: strings.TrimPrefix(upstream.URL, "http://")}
+	p = &Proxy{Scope: &Scope{Sites: []string{"shop.example"}}, Resolver: answers, Logw: &lockedBuf{}, dial: dead(d)}
+	resp, err := plainClient(t, startProxy(t, p)).Get("http://shop.example/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("plain http: status %d", resp.StatusCode)
+	}
+	want(d, "[2606:2800:220:1::1]:80", "93.184.216.34:80")
+
+	d = &dialRecorder{to: strings.TrimPrefix(upstream.URL, "http://")}
+	p = &Proxy{Scope: &Scope{Sites: []string{"shop.example"}}, Resolver: fakeResolver{"93.184.216.34", "10.0.0.9"}, Logw: &lockedBuf{}, dial: d.dial}
+	resp, err = plainClient(t, startProxy(t, p)).Get("http://shop.example/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("an address that is not public among the others: status %d", resp.StatusCode)
+	}
+	want(d)
 }
