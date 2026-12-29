@@ -683,6 +683,7 @@ func runhostRun(ctx context.Context, j *job.Job, dir, home string, devices map[s
 					live.emit(f)
 				}
 			}
+			drain(live, "events", events, sc.Err())
 		}()
 	}
 	// The narration is read to its end before Wait, which closes the pipe.
@@ -691,6 +692,7 @@ func runhostRun(ctx context.Context, j *job.Job, dir, home string, devices map[s
 	for sc.Scan() {
 		live.out("%s", maskValues(sc.Text(), values))
 	}
+	drain(live, "narration", stderr, sc.Err())
 	pumps.Wait()
 	werr := cmd.Wait()
 	var exitErr *exec.ExitError
@@ -724,6 +726,17 @@ func runhostRun(ctx context.Context, j *job.Job, dir, home string, devices map[s
 		return 0, err
 	}
 	return code, nil
+}
+
+// drain reads the rest of one of the run's streams when a line of it was
+// too long to pass on: a run whose output nobody reads would wait on its
+// next line for good.
+func drain(live *runhostLive, what string, r io.Reader, err error) {
+	if !errors.Is(err, bufio.ErrTooLong) {
+		return
+	}
+	live.out("the rest of the run's %s is left out: a line of it is too long to send", what)
+	_, _ = io.Copy(io.Discard, r)
 }
 
 // runhostSealBytes seals b to every paired device under the job string

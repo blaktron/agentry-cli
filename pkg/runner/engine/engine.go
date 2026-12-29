@@ -8,7 +8,6 @@
 package engine
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -1534,6 +1533,8 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	// draining, and so was killed.
 	case collector.panicErr != nil:
 		out.err = Classify(ExitCLI, collector.panicErr)
+	case collector.readErr != nil:
+		out.err = Classify(ExitHarness, collector.readErr)
 	// A plan limit is the outcome whatever the harness did next: it may
 	// exit 0 after saying so, and a run its plan refused is no success.
 	case collector.planLimit != nil:
@@ -1791,6 +1792,8 @@ type eventCollector struct {
 	// would otherwise take the process down, and teardown is a defer in
 	// Run's own goroutine, which a dying goroutine never runs.
 	panicErr error
+	// readErr is why the harness's output could not be read to its end.
+	readErr error
 	// totTok accumulates a harness's context-token reports, for the
 	// harnesses that give a total without an input/output split.
 	totTok int64
@@ -1863,14 +1866,20 @@ func consumeGuarded(c *eventCollector, pr *io.PipeReader, onCancel func(error)) 
 			}
 		}()
 		c.consume(pr)
+		if c.readErr != nil {
+			// The harness is still writing to a pipe nobody reads.
+			_ = pr.CloseWithError(c.readErr)
+			if onCancel != nil {
+				onCancel(c.readErr)
+			}
+		}
 	}()
 	return done
 }
 
 func (c *eventCollector) consume(r io.Reader) {
 	defer c.flushPieces()
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 8<<20)
+	sc := adapter.Lines(r)
 	for sc.Scan() {
 		line := sc.Bytes()
 		c.recordRaw(line)
@@ -1878,6 +1887,7 @@ func (c *eventCollector) consume(r io.Reader) {
 			c.record(ev)
 		}
 	}
+	c.readErr = adapter.LinesErr(sc)
 	c.flushLiveText()
 }
 

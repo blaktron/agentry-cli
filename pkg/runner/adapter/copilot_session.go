@@ -76,6 +76,7 @@ type copilotSession struct {
 	events    chan Event
 	eventGate eventGate // orders sends against close(events)
 	readDone  chan struct{}
+	readErr   error // why the reader stopped before the output did; read once readDone is closed
 	closeOnce sync.Once
 	// workers are the goroutines that answer off the read loop (a token,
 	// an approval); Close waits for them before it closes events.
@@ -361,7 +362,7 @@ func (s *copilotSession) Prompt(ctx context.Context, text string) (*Turn, error)
 	case <-ctx.Done():
 		return nil, fmt.Errorf("session.send: %w", ctx.Err())
 	case <-s.readDone:
-		return nil, errors.New("session.send: harness ended the session before answering")
+		return nil, endedEarly("session.send", s.readErr)
 	}
 }
 
@@ -452,7 +453,7 @@ func (s *copilotSession) call(ctx context.Context, method string, params any) (j
 	select {
 	case m, ok := <-ch:
 		if !ok {
-			return nil, fmt.Errorf("%s: harness ended the session before answering", method)
+			return nil, endedEarly(method, s.readErr)
 		}
 		if m.Error != nil {
 			return nil, &harnessRPCError{method: method, rpc: m.Error}
@@ -461,12 +462,12 @@ func (s *copilotSession) call(ctx context.Context, method string, params any) (j
 	case <-ctx.Done():
 		return nil, fmt.Errorf("%s: %w", method, ctx.Err())
 	case <-s.readDone:
-		return nil, fmt.Errorf("%s: harness ended the session before answering", method)
+		return nil, endedEarly(method, s.readErr)
 	}
 }
 
 // maxFrame bounds one frame from the harness.
-const maxFrame = 16 << 20
+const maxFrame = MaxLine
 
 // readFrame reads one Content-Length frame; io.EOF at a clean end.
 func readFrame(r *bufio.Reader) ([]byte, error) {
@@ -496,7 +497,10 @@ func readFrame(r *bufio.Reader) ([]byte, error) {
 		}
 		if strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
 			n, err := strconv.Atoi(strings.TrimSpace(value))
-			if err != nil || n <= 0 || n > maxFrame {
+			if err == nil && n > maxFrame {
+				return nil, ErrLineTooLong
+			}
+			if err != nil || n <= 0 {
 				return nil, fmt.Errorf("a frame of %q bytes", value)
 			}
 			length = n
@@ -515,6 +519,9 @@ func (s *copilotSession) readLoop() {
 	for {
 		frame, err := readFrame(r)
 		if err != nil {
+			if errors.Is(err, ErrLineTooLong) {
+				s.readErr = err
+			}
 			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
 				s.emit(Event{Kind: EventOther, Text: "copilot session: " + err.Error()})
 			}
