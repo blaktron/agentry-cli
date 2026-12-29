@@ -7114,7 +7114,7 @@
             "TestGatewaySeesWindowsPathsItCanCheck",
             "TestGatewayReplacerIsTheReplacerOffWindows",
             "TestCodexConfigHoldsAWindowsPathTOMLCanRead",
-            "TestGatewayCanMount",
+            "TestCheckMountable",
             "TestRunRefusesAUNCRunnerHomeOnWindows"
           ],
           "fuzz": [],
@@ -8518,7 +8518,8 @@
             "TestRedactorMasksARemoteServersBearer",
             "TestRedactorMasksAValueInsideJSON",
             "TestARunsEventsMaskAValueStreamedInPieces",
-            "TestASessionsChunksMaskAValueInPieces"
+            "TestASessionsChunksMaskAValueInPieces",
+            "TestChunksThatWaitKeepTheirOrder"
           ],
           "fuzz": [],
           "benchmarks": [],
