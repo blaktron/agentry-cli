@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
 	"os"
 	"runtime"
@@ -13,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/exp/teatest"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/exp/teatest/v2"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/pkg/runner/session"
@@ -71,32 +72,78 @@ func testOpts() Options {
 		Budgets: spec.SessionBudgets{IdleTimeoutSeconds: 900, MaxUserTurns: 10}, MaxTurns: 60, Opening: "What should I look at?"}
 }
 
-func waitFor(t *testing.T, tm *teatest.TestModel, want string) {
+// watched is a chat that notes what it draws after each update, for a test
+// to wait on. The terminal's own output is no place to look for a phrase: a
+// frame after the first sends only the characters that changed.
+type watched struct {
+	model
+	drawn *drawn
+}
+
+type drawn struct {
+	mu   sync.Mutex
+	text string
+}
+
+func (w watched) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := w.model.Update(msg)
+	w.model = next.(model)
+	w.drawn.mu.Lock()
+	w.drawn.text = w.screen()
+	w.drawn.mu.Unlock()
+	return w, cmd
+}
+
+// startChat runs a chat over fs in a terminal of 100 by 30.
+func startChat(t *testing.T, fs *fakeSession) (*teatest.TestModel, *drawn) {
 	t.Helper()
-	teatest.WaitFor(t, tm.Output(), func(b []byte) bool { return bytes.Contains(b, []byte(want)) },
-		teatest.WithCheckInterval(20*time.Millisecond), teatest.WithDuration(5*time.Second))
+	d := &drawn{}
+	return teatest.NewTestModel(t, watched{unstyled(fs, testOpts()), d}, teatest.WithInitialTermSize(100, 30)), d
+}
+
+// left is the chat's model once the person or the session has ended it.
+func left(t *testing.T, tm *teatest.TestModel) model {
+	t.Helper()
+	return tm.FinalModel(t, teatest.WithFinalTimeout(5*time.Second)).(watched).model
+}
+
+// waitFor waits until the chat draws want.
+func waitFor(t *testing.T, d *drawn, want string) {
+	t.Helper()
+	var text string
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		d.mu.Lock()
+		text = d.text
+		d.mu.Unlock()
+		if strings.Contains(text, want) {
+			return
+		}
+	}
+	t.Fatalf("the chat does not draw %q after 5s:\n%s", want, text)
 }
 
 func TestChatTurnsCommandsAndFinish(t *testing.T) {
 	fs := newFakeSession()
-	tm := teatest.NewTestModel(t, newModel(fs, testOpts()), teatest.WithInitialTermSize(100, 30))
-	waitFor(t, tm, "What should I look at?")
+	tm, d := startChat(t, fs)
+	// The first frame reaches the terminal whole.
+	teatest.WaitFor(t, tm.Output(), func(b []byte) bool { return bytes.Contains(b, []byte("What should I look at?")) },
+		teatest.WithCheckInterval(20*time.Millisecond), teatest.WithDuration(5*time.Second))
 
 	tm.Type("hello agent")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	waitFor(t, tm, "echo: hello agent") // the last line of the turn; earlier lines are checked on the final model
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	waitFor(t, d, "echo: hello agent") // the last line of the turn; earlier lines are checked on the final model
 
 	tm.Type("/caps")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	waitFor(t, tm, "network.egress: none")
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	waitFor(t, d, "network.egress: none")
 
 	tm.Type("/add notes.txt")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	waitFor(t, tm, "input added: /inputs/notes.txt")
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	waitFor(t, d, "input added: /inputs/notes.txt")
 
 	tm.Type("/finish")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(5*time.Second)).(model)
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	final := left(t, tm)
 	if !final.outcome.Finish {
 		t.Error("/finish did not set Finish")
 	}
@@ -121,10 +168,10 @@ func TestChatTurnsCommandsAndFinish(t *testing.T) {
 
 func TestChatEndsWhenTheSessionEnds(t *testing.T) {
 	fs := newFakeSession()
-	tm := teatest.NewTestModel(t, newModel(fs, testOpts()), teatest.WithInitialTermSize(100, 30))
-	waitFor(t, tm, "Commands:")
+	tm, d := startChat(t, fs)
+	waitFor(t, d, "Commands:")
 	fs.events <- session.Event{Kind: session.KindSessionEnd, Reason: session.EndIdle}
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(5*time.Second)).(model)
+	final := left(t, tm)
 	if final.outcome.Finish || final.outcome.Reason != session.EndIdle || !final.ended {
 		t.Errorf("outcome = %+v ended=%v", final.outcome, final.ended)
 	}
@@ -132,11 +179,11 @@ func TestChatEndsWhenTheSessionEnds(t *testing.T) {
 
 func TestChatQuitWithoutFinish(t *testing.T) {
 	fs := newFakeSession()
-	tm := teatest.NewTestModel(t, newModel(fs, testOpts()), teatest.WithInitialTermSize(100, 30))
-	waitFor(t, tm, "Commands:")
+	tm, d := startChat(t, fs)
+	waitFor(t, d, "Commands:")
 	tm.Type("/quit")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(5*time.Second)).(model)
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	final := left(t, tm)
 	if final.outcome.Finish {
 		t.Error("/quit must not finish")
 	}
@@ -150,14 +197,14 @@ func TestChatQuitWithoutFinish(t *testing.T) {
 // instruction, and is not counted as the person's turn.
 func TestATaskTurnIsOneLineNotThePersonsMessage(t *testing.T) {
 	fs := newFakeSession()
-	tm := teatest.NewTestModel(t, newModel(fs, testOpts()), teatest.WithInitialTermSize(100, 30))
-	waitFor(t, tm, "Commands:")
+	tm, d := startChat(t, fs)
+	waitFor(t, d, "Commands:")
 	fs.events <- session.Event{Kind: session.KindUserTurn, Task: "t1", Text: "Task: Stretch\n\nRemind the person to stand up."}
 	fs.events <- session.Event{Kind: session.KindAssistantTurn, Text: "Time to stand up."}
-	waitFor(t, tm, "Agent: Time to stand up.")
+	waitFor(t, d, "Agent: Time to stand up.")
 	tm.Type("/quit")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(5*time.Second)).(model)
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	final := left(t, tm)
 	transcript := strings.Join(final.lines, "\n")
 	if !strings.Contains(transcript, `Task "Stretch" ran on its own`) {
 		t.Errorf("no task line:\n%s", transcript)
@@ -176,7 +223,7 @@ func TestATaskTurnIsOneLineNotThePersonsMessage(t *testing.T) {
 // person with tell_person is drawn as the agent's message, in the agent's
 // style rather than the faint one of the turn's work.
 func TestATaskTellsThePersonInAMessageOfItsOwn(t *testing.T) {
-	m := newModel(newFakeSession(), testOpts())
+	m := unstyled(newFakeSession(), testOpts())
 	m.apply(session.Event{Kind: session.KindUserTurn, Task: "t1", Text: "Task: Stretch\n\nRemind the person to stand up."})
 	m.apply(session.Event{Kind: session.KindToolCall, Text: "tell_person"})
 	m.apply(session.Event{Kind: session.KindTell, Task: "t1", Text: "Time to stand up and stretch."})
@@ -216,19 +263,19 @@ func TestTaskLine(t *testing.T) {
 // first line, and is not counted as the person's turn.
 func TestAnUpkeepTurnIsOneLineNotThePersonsMessage(t *testing.T) {
 	fs := newFakeSession()
-	tm := teatest.NewTestModel(t, newModel(fs, testOpts()), teatest.WithInitialTermSize(100, 30))
-	waitFor(t, tm, "Commands:")
+	tm, d := startChat(t, fs)
+	waitFor(t, d, "Commands:")
 	fs.events <- session.Event{Kind: session.KindUserTurn, Upkeep: true, Text: "Upkeep: compact this conversation (memory-compact)."}
 	fs.events <- session.Event{Kind: session.KindToolCall, Text: "memory_write"}
 	fs.events <- session.Event{Kind: session.KindAssistantText, Text: "owed: the brief\nctx: secret details"}
 	fs.events <- session.Event{Kind: session.KindAssistantTurn, Text: "owed: the brief\nctx: secret details"}
-	waitFor(t, tm, "Agent: owed: the brief …")
+	waitFor(t, d, "Agent: owed: the brief …")
 	tm.Type("hello")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	waitFor(t, tm, "echo: hello")
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	waitFor(t, d, "echo: hello")
 	tm.Type("/quit")
-	tm.Send(tea.KeyMsg{Type: tea.KeyEnter})
-	final := tm.FinalModel(t, teatest.WithFinalTimeout(5*time.Second)).(model)
+	tm.Send(tea.KeyPressMsg{Code: tea.KeyEnter})
+	final := left(t, tm)
 	transcript := strings.Join(final.lines, "\n")
 	for _, want := range []string{"Compacting: saving this conversation to memory first", "· tool: memory_write", "Agent: owed: the brief …", "You: hello", "Agent: echo: hello"} {
 		if !strings.Contains(transcript, want) {
@@ -248,8 +295,8 @@ func TestAnUpkeepTurnIsOneLineNotThePersonsMessage(t *testing.T) {
 // TestTheAgentsOwnTurnIsFaint: the tool lines and the answer of a task or
 // upkeep turn are drawn in the faint style; the person's turn's are not.
 func TestTheAgentsOwnTurnIsFaint(t *testing.T) {
-	m := newModel(newFakeSession(), testOpts())
-	// Styles that say their name, since a test's terminal draws no faint.
+	m := unstyled(newFakeSession(), testOpts())
+	// Styles that say their name.
 	m.styles.dim = lipgloss.NewStyle().SetString("faint|")
 	m.styles.tool = lipgloss.NewStyle().SetString("tool|")
 	m.apply(session.Event{Kind: session.KindUserTurn, Task: "t1", Text: "Task: Stretch\n\nStand up."})
@@ -286,9 +333,43 @@ func TestUpkeepLine(t *testing.T) {
 	}
 }
 
+// unstyled is a new chat that draws no colours, so a test can compare its
+// lines with plain text.
+func unstyled(s session.Session, opts Options) model { return newModel(s, opts, styles{}) }
+
+// TestTheColoursFollowTheTerminalsBackground: the chat asks the terminal for
+// its background, draws a dark terminal's colours until it answers, and a
+// light terminal's when it says it is light.
+func TestTheColoursFollowTheTerminalsBackground(t *testing.T) {
+	m := newModel(newFakeSession(), testOpts(), newStyles(true))
+	dark := m.styles.user.Render("You: ")
+	next, _ := m.Update(tea.BackgroundColorMsg{Color: color.White})
+	light := next.(model).styles.user.Render("You: ")
+	if want := newStyles(false).user.Render("You: "); light != want || light == dark {
+		t.Errorf("on a light terminal the person's name is %q, want %q (dark: %q)", light, want, dark)
+	}
+	next, _ = next.Update(tea.BackgroundColorMsg{Color: color.Black})
+	if got := next.(model).styles.user.Render("You: "); got != dark {
+		t.Errorf("on a dark terminal the person's name is %q, want %q", got, dark)
+	}
+}
+
+// TestTheChatIsOnTheAlternateScreen: every frame asks for it, the last one
+// included, so leaving the chat restores what the terminal showed.
+func TestTheChatIsOnTheAlternateScreen(t *testing.T) {
+	m := ready(testOpts(), 100, 30)
+	if !m.View().AltScreen {
+		t.Error("the chat is not on the alternate screen")
+	}
+	m.quitting = true
+	if v := m.View(); !v.AltScreen || v.Content != "" {
+		t.Errorf("the last frame: alternate screen %v, content %q", v.AltScreen, v.Content)
+	}
+}
+
 // ready is a model that has been given a window of w by h.
 func ready(opts Options, w, h int) model {
-	m := newModel(newFakeSession(), opts)
+	m := unstyled(newFakeSession(), opts)
 	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	return next.(model)
 }
@@ -297,7 +378,7 @@ func ready(opts Options, w, h int) model {
 // and the command it asked for.
 func press(m model, text string) (model, tea.Cmd) {
 	m.input.SetValue(text)
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	return next.(model), cmd
 }
 
@@ -334,15 +415,15 @@ func (a *askingSession) Answer(_ context.Context, id string, yes bool) error {
 func TestEscAndTheQuitCommandsLeaveTheChatAndOnlyFinishAsksForAResult(t *testing.T) {
 	m := ready(testOpts(), 100, 30)
 	for name, leave := range map[string]func() (tea.Model, tea.Cmd){
-		"Esc":    func() (tea.Model, tea.Cmd) { return m.Update(tea.KeyMsg{Type: tea.KeyEsc}) },
-		"Ctrl-C": func() (tea.Model, tea.Cmd) { return m.Update(tea.KeyMsg{Type: tea.KeyCtrlC}) },
+		"Esc":    func() (tea.Model, tea.Cmd) { return m.Update(tea.KeyPressMsg{Code: tea.KeyEsc}) },
+		"Ctrl-C": func() (tea.Model, tea.Cmd) { return m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}) },
 		"/quit": func() (tea.Model, tea.Cmd) {
 			m.input.SetValue("/quit")
-			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			return m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		},
 		"/exit": func() (tea.Model, tea.Cmd) {
 			m.input.SetValue("/exit")
-			return m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			return m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		},
 	} {
 		next, cmd := leave()
@@ -350,8 +431,8 @@ func TestEscAndTheQuitCommandsLeaveTheChatAndOnlyFinishAsksForAResult(t *testing
 		if !quits(cmd) || !got.quitting || got.outcome.Finish {
 			t.Errorf("%s: quit=%v quitting=%v finish=%v", name, quits(cmd), got.quitting, got.outcome.Finish)
 		}
-		if got.View() != "" {
-			t.Errorf("%s: the chat is still drawn after it was left: %q", name, got.View())
+		if got.screen() != "" {
+			t.Errorf("%s: the chat is still drawn after it was left: %q", name, got.screen())
 		}
 	}
 	got, cmd := press(m, "/finish")
@@ -365,7 +446,7 @@ func TestEscAndTheQuitCommandsLeaveTheChatAndOnlyFinishAsksForAResult(t *testing
 // answers another message is held back with a word on the status line.
 func TestTheInputLineSendsOneTurnAtATime(t *testing.T) {
 	fs := newFakeSession()
-	m := newModel(fs, testOpts())
+	m := unstyled(fs, testOpts())
 	m, cmd := press(m, "   ")
 	if cmd != nil || m.busy || len(m.lines) != 2 {
 		t.Fatalf("a blank line: cmd=%v busy=%v lines=%d", cmd != nil, m.busy, len(m.lines))
@@ -592,7 +673,7 @@ func TestTheTranscriptShowsWhatTheSessionDoes(t *testing.T) {
 	}
 
 	// The end of the session says why and ends the chat.
-	end := newModel(newFakeSession(), testOpts())
+	end := unstyled(newFakeSession(), testOpts())
 	end.apply(session.Event{Kind: session.KindSessionEnd, Reason: session.EndWall})
 	if last(end, 1) != "Session ended: wall_timeout" || !end.ended || end.outcome.Reason != session.EndWall || end.outcome.Finish {
 		t.Errorf("the end: %q ended=%v outcome=%+v", last(end, 1), end.ended, end.outcome)
@@ -600,7 +681,7 @@ func TestTheTranscriptShowsWhatTheSessionDoes(t *testing.T) {
 
 	// An upkeep's reply is not streamed, and a reply of several lines is cut
 	// to its first.
-	up := newModel(newFakeSession(), testOpts())
+	up := unstyled(newFakeSession(), testOpts())
 	up.apply(session.Event{Kind: session.KindUserTurn, Upkeep: true, Text: "Upkeep: tidy (memory-consolidate)."})
 	up.apply(session.Event{Kind: session.KindAssistantText, Text: "tidying"})
 	if up.streaming.Len() != 0 {
@@ -628,7 +709,7 @@ func TestTheChatOpensWithTheAgentsOpeningLineAndTheCommands(t *testing.T) {
 		"a blank opening line":       {Options{Opening: "  \n"}, []string{commands}},
 		"no opening line":            {Options{}, []string{commands}},
 	} {
-		m := newModel(newFakeSession(), tc.opts)
+		m := unstyled(newFakeSession(), tc.opts)
 		if strings.Join(m.lines, "\n") != strings.Join(tc.want, "\n") {
 			t.Errorf("%s: %q, want %q", name, m.lines, tc.want)
 		}
@@ -642,7 +723,7 @@ func TestTheChatOpensWithTheAgentsOpeningLineAndTheCommands(t *testing.T) {
 func TestTheStatusLineShowsTheRunsBudgets(t *testing.T) {
 	opts := testOpts()
 	opts.MaxCostUSD = 2.5
-	m := newModel(newFakeSession(), opts)
+	m := unstyled(newFakeSession(), opts)
 	m.userTurns, m.toolCalls, m.costUSD = 3, 7, 0.13
 	m.lastTurn = time.Now()
 	if got, want := m.statusLine(), " demo/chatty@1.0.0 · interactive · turns 3/10 · tools 7/60 · $0.13/$2.50 · idle ends in 15m0s "; got != want {
@@ -658,7 +739,7 @@ func TestTheStatusLineShowsTheRunsBudgets(t *testing.T) {
 	if got, want := m.statusLine(), " demo/chatty@1.0.0 · interactive · turns 3/10 · tools 7/60 · paid by your plan · idle ends in 0s · thinking… · hold on "; got != want {
 		t.Errorf("status = %q, want %q", got, want)
 	}
-	bare := newModel(newFakeSession(), Options{Ref: "a/b@1"})
+	bare := unstyled(newFakeSession(), Options{Ref: "a/b@1"})
 	bare.userTurns, bare.toolCalls, bare.costUSD = 1, 2, 0.5
 	if got, want := bare.statusLine(), " a/b@1 · interactive · turns 1 · tools 2 · $0.50 "; got != want {
 		t.Errorf("status = %q, want %q", got, want)
@@ -671,23 +752,23 @@ func TestTheStatusLineShowsTheRunsBudgets(t *testing.T) {
 // is left or the session is over nothing is drawn. A session event keeps the
 // chat reading the next, the end of the session or of its events ends it.
 func TestTheChatIsDrawnToTheWindowAndStopsWhenItEnds(t *testing.T) {
-	fresh := newModel(newFakeSession(), testOpts())
-	if got := fresh.View(); got != "starting…" {
+	fresh := unstyled(newFakeSession(), testOpts())
+	if got := fresh.screen(); got != "starting…" {
 		t.Errorf("before a size: %q", got)
 	}
 	m := ready(testOpts(), 100, 30)
-	if m.vp.Width != 100 || m.vp.Height != 27 || m.input.Width != 96 {
-		t.Errorf("a 100 by 30 window: viewport %d by %d, input %d", m.vp.Width, m.vp.Height, m.input.Width)
+	if m.vp.Width() != 100 || m.vp.Height() != 27 || m.input.Width() != 96 {
+		t.Errorf("a 100 by 30 window: viewport %d by %d, input %d", m.vp.Width(), m.vp.Height(), m.input.Width())
 	}
-	if v := m.View(); !strings.Contains(v, "> ") || !strings.Contains(v, " demo/chatty@1.0.0 · interactive") {
+	if v := m.screen(); !strings.Contains(v, "> ") || !strings.Contains(v, " demo/chatty@1.0.0 · interactive") {
 		t.Errorf("view: %q", v)
 	}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
-	if got := next.(model); got.vp.Width != 80 || got.vp.Height != 17 || got.input.Width != 76 {
-		t.Errorf("a resize to 80 by 20: viewport %d by %d, input %d", got.vp.Width, got.vp.Height, got.input.Width)
+	if got := next.(model); got.vp.Width() != 80 || got.vp.Height() != 17 || got.input.Width() != 76 {
+		t.Errorf("a resize to 80 by 20: viewport %d by %d, input %d", got.vp.Width(), got.vp.Height(), got.input.Width())
 	}
-	if small := ready(testOpts(), 60, 4); small.vp.Height != 3 {
-		t.Errorf("a window 4 lines high: viewport %d", small.vp.Height)
+	if small := ready(testOpts(), 60, 4); small.vp.Height() != 3 {
+		t.Errorf("a window 4 lines high: viewport %d", small.vp.Height())
 	}
 
 	// A session event is drawn and the next is waited for; the end of the
@@ -697,8 +778,8 @@ func TestTheChatIsDrawnToTheWindowAndStopsWhenItEnds(t *testing.T) {
 		t.Errorf("an event: cmd=%v ended=%v %q", cmd != nil, next.(model).ended, last(next.(model), 1))
 	}
 	next, cmd = m.Update(sessionEventMsg(session.Event{Kind: session.KindSessionEnd, Reason: session.EndQuit}))
-	if !quits(cmd) || !next.(model).ended || next.(model).View() != "" {
-		t.Errorf("the end of the session: quit=%v ended=%v view=%q", quits(cmd), next.(model).ended, next.(model).View())
+	if !quits(cmd) || !next.(model).ended || next.(model).screen() != "" {
+		t.Errorf("the end of the session: quit=%v ended=%v view=%q", quits(cmd), next.(model).ended, next.(model).screen())
 	}
 	next, cmd = m.Update(eventsClosedMsg{})
 	if !quits(cmd) || !next.(model).ended || next.(model).outcome.Finish {
@@ -780,7 +861,7 @@ func (s *steeringSession) Steer(_ context.Context, text string) error {
 // other refusal is said.
 func TestAMessageTypedDuringATurnIsSentIntoIt(t *testing.T) {
 	busy := func(s session.Session) model {
-		m := newModel(s, testOpts())
+		m := unstyled(s, testOpts())
 		next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 		m = next.(model)
 		m.busy = true
