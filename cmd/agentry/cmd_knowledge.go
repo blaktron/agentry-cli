@@ -190,7 +190,7 @@ func newKnowledgeCreateCmd() *cobra.Command {
 				return engine.Classify(engine.ExitUsage, fmt.Errorf("%s already holds a knowledge pack; extend it with `agentry knowledge add %s --file …`", o.dir, o.dir))
 			}
 			res, outDir, err := knowledgeBuilder(cmd, o.dir, args[0], &o)
-			return finishDirBuild(cmd, o.dir, outDir, res, err, o.outputFormat)
+			return finishDirBuild(cmd, o.dir, outDir, res, err, &o)
 		}),
 	}
 	knowledgeBuildFlags(cmd, &o)
@@ -216,7 +216,7 @@ func newKnowledgeAddCmd() *cobra.Command {
 					return engine.Classify(engine.ExitUsage, fmt.Errorf("%s holds no knowledge pack; make one with `agentry knowledge create NAME --file …`", args[0]))
 				}
 				res, outDir, err := knowledgeBuilder(cmd, args[0], "", &o)
-				return finishDirBuild(cmd, args[0], outDir, res, err, o.outputFormat)
+				return finishDirBuild(cmd, args[0], outDir, res, err, &o)
 			}
 			return addKept(cmd, args[0], &o)
 		}),
@@ -473,12 +473,12 @@ func knowledgeWeb(ctx context.Context, pol *policy.Policy, o *knowledgeBuildOpts
 }
 
 // finishDirBuild reports a build into a plain pack directory.
-func finishDirBuild(cmd *cobra.Command, dir, outDir string, res *build.Result, err error, format string) error {
+func finishDirBuild(cmd *cobra.Command, dir, outDir string, res *build.Result, err error, o *knowledgeBuildOpts) error {
 	if err != nil {
-		return failedAfterRun(cmd, dir, outDir, res, err, format)
+		return failedAfterRun(cmd, dir, outDir, res, err, o.outputFormat)
 	}
-	printKnowledgeBuild(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), dir, outDir, res, nil, format)
-	return printedOr(stoppedShort(cmd, dir, res), format)
+	printKnowledgeBuild(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), dir, outDir, res, nil, o.outputFormat)
+	return printedOr(stoppedShort(cmd, dir, res, o), o.outputFormat)
 }
 
 // failedAfterRun reports a build that failed once the Creator had run: in
@@ -501,14 +501,39 @@ func printedOr(err error, format string) error {
 }
 
 // stoppedShort says a Creator run stopped before it finished, and how to
-// continue it (target is the pack's name, or its directory).
-func stoppedShort(cmd *cobra.Command, target string, res *build.Result) error {
+// continue it: an add of what the build was given (target is the pack's
+// name, or its directory).
+func stoppedShort(cmd *cobra.Command, target string, res *build.Result, o *knowledgeBuildOpts) error {
 	if res.RunErr == nil {
 		return nil
 	}
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "The Creator run stopped before it finished (%v). The pack holds what it wrote;\n"+
-		"run `agentry knowledge add %s` with the same documents to continue.\n", res.RunErr, target)
+		"run `agentry knowledge add %s` with %s to continue.\n", res.RunErr, target, o.sameAgain())
 	return res.RunErr
+}
+
+// sameAgain names what the build was given, by the flags that gave it, for
+// the add that continues it: the same documents, the same brief, or both.
+func (o *knowledgeBuildOpts) sameAgain() string {
+	var docs, given []string
+	for _, f := range []struct {
+		name string
+		n    int
+	}{{"--file", len(o.files)}, {"--repo", len(o.repos)}, {"--url", len(o.urls)}} {
+		if f.n > 0 {
+			docs = append(docs, f.name)
+		}
+	}
+	if len(docs) > 0 {
+		given = append(given, "the same documents ("+strings.Join(docs, ", ")+")")
+	}
+	switch {
+	case o.briefFile != "":
+		given = append(given, "the same brief (--brief-file)")
+	case o.brief != "":
+		given = append(given, "the same brief (--brief)")
+	}
+	return strings.Join(given, " and ")
 }
 
 // createKept builds a new pack in a 0700 directory inside the store, then
@@ -555,7 +580,7 @@ func createKept(cmd *cobra.Command, name string, o *knowledgeBuildOpts) error {
 		outDir = ""
 	}
 	printKnowledgeBuild(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), "", outDir, res, &e, o.outputFormat)
-	return printedOr(stoppedShort(cmd, name, res), o.outputFormat)
+	return printedOr(stoppedShort(cmd, name, res, o), o.outputFormat)
 }
 
 // addKept opens a kept pack into a 0700 directory inside the store, runs
@@ -599,7 +624,7 @@ func addKept(cmd *cobra.Command, name string, o *knowledgeBuildOpts) error {
 	if e.Key.Agentry != nil {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Agentry still keeps the copy from before; send this one with `agentry knowledge upload %s`\n", name)
 	}
-	return printedOr(stoppedShort(cmd, name, res), o.outputFormat)
+	return printedOr(stoppedShort(cmd, name, res, o), o.outputFormat)
 }
 
 // privateCreatorOut puts the Creator run's output, whose reports/ holds

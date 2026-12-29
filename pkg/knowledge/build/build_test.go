@@ -486,7 +486,7 @@ func TestBuildStoppedAtABudgetKeepsWhatItWrote(t *testing.T) {
 		t.Fatalf("the pack a stopped run left does not load: %v", err)
 	}
 	log, _ := os.ReadFile(filepath.Join(fx.opts.PackDir, "wiki", "log.md"))
-	if !strings.Contains(string(log), "The Creator run stopped before it finished") || !strings.Contains(string(log), "a further add continues") {
+	if !strings.Contains(string(log), "The Creator run stopped before it finished") || !strings.Contains(string(log), "these documents may be only partly compiled, and a further add with them continues.") {
 		t.Fatalf("the log does not say the ingest stopped:\n%s", log)
 	}
 
@@ -506,6 +506,35 @@ func TestBuildStoppedAtABudgetKeepsWhatItWrote(t *testing.T) {
 	}
 	if !strings.Contains(res2.Envelope.CapabilitiesEnforced["knowledge"], "heron mounted read-only") {
 		t.Fatal("the continuing add did not read the pack as it stood")
+	}
+}
+
+// The log of a build that stopped names what continues it: the brief where
+// that is all it was given, and both where it was given both.
+func TestAStoppedBuildsLogNamesItsBrief(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		documents  bool
+	}{
+		{"a brief alone", "the brief may be only partly covered, and a further add with the same brief continues.", false},
+		{"documents and a brief", "these documents and the brief may be only partly compiled, and a further add with both continues.", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := newFixture(t, &dockerx.FakeForeground{Stdout: strings.Repeat(`{"type":"tool_call","tool":"write_report"}`+"\n", 3)})
+			fx.opts.Brief = "Cold-chain alarms in our depots."
+			if !c.documents {
+				fx.opts.Documents = nil
+			}
+			fx.fake.Foreground["-agent"].Before = writes(fx.opts.OutDir, map[string]string{"wiki/topics/cold-chain.md": page("Cold chain", "brief.md")})
+			fx.opts.Budgets = &spec.Budgets{TimeoutSeconds: 30, MaxTurns: 1}
+			res, err := Build(context.Background(), fx.fake, fx.opts)
+			if err != nil || res.RunErr == nil {
+				t.Fatalf("a stopped build: %v, RunErr %v", err, res.RunErr)
+			}
+			if log, _ := os.ReadFile(filepath.Join(fx.opts.PackDir, "wiki", "log.md")); !strings.Contains(string(log), c.want) {
+				t.Errorf("the log lacks %q:\n%s", c.want, log)
+			}
+		})
 	}
 }
 
@@ -763,7 +792,7 @@ func TestCollectRefusesLinksInTheReports(t *testing.T) {
 		if err := os.Symlink(filepath.Join(outside, "wiki"), filepath.Join(reports, "wiki")); err != nil {
 			t.Skipf("symlink: %v", err)
 		}
-		if _, err := collect(reports, &decode.Result{}, nil, applyDir, nil); err == nil {
+		if _, err := collect(reports, &decode.Result{}, nil, "", applyDir, nil); err == nil {
 			t.Error("collect read a wiki/ that is a link out of the reports")
 		}
 		if _, err := os.Stat(filepath.Join(applyDir, "wiki", "secret.md")); err == nil {
@@ -781,7 +810,7 @@ func TestCollectRefusesLinksInTheReports(t *testing.T) {
 		if err := os.Symlink(filepath.Join(outside, knowledge.ChangesFile), filepath.Join(reports, knowledge.ChangesFile)); err != nil {
 			t.Skipf("symlink: %v", err)
 		}
-		if _, err := collect(reports, &decode.Result{}, nil, applyDir, nil); err != nil {
+		if _, err := collect(reports, &decode.Result{}, nil, "", applyDir, nil); err != nil {
 			t.Fatal(err)
 		}
 		raw, err := os.ReadFile(filepath.Join(applyDir, knowledge.ChangesFile))

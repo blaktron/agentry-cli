@@ -247,6 +247,41 @@ func TestKnowledgeBuildOutputFormatJSON(t *testing.T) {
 	})
 }
 
+// A build that stopped short says what continues it: the documents, the
+// brief, or both, by the flags that gave them.
+func TestAStoppedKnowledgeBuildNamesWhatContinuesIt(t *testing.T) {
+	isolateEnv(t)
+	doc, brief := filepath.Join(t.TempDir(), "notes.md"), filepath.Join(t.TempDir(), "brief.txt")
+	for f, text := range map[string]string{doc: "# notes\n", brief: "Cold-chain alarms."} {
+		if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := knowledgeBuilder
+	t.Cleanup(func() { knowledgeBuilder = prev })
+	knowledgeBuilder = func(_ *cobra.Command, dir, name string, _ *knowledgeBuildOpts) (*build.Result, string, error) {
+		made := layDownTestPack(t, name, dir)
+		return &build.Result{Applied: &knowledge.Result{Manifest: made}, RunErr: engine.Classify(engine.ExitBudget, errors.New("the turn budget is spent"))}, "", nil
+	}
+	for _, c := range []struct {
+		want string
+		args []string
+	}{
+		{"with the same documents (--file) to continue.", []string{"--file", doc}},
+		{"with the same documents (--file, --repo, --url) to continue.", []string{"--file", doc, "--repo", "https://git.example/a/b", "--url", "https://files.example/a.pdf"}},
+		{"with the same brief (--brief) to continue.", []string{"--brief", "Cold-chain alarms."}},
+		{"with the same brief (--brief-file) to continue.", []string{"--brief-file", brief}},
+		{"with the same documents (--file) and the same brief (--brief) to continue.", []string{"--file", doc, "--brief", "Cold-chain alarms."}},
+	} {
+		dir := filepath.Join(t.TempDir(), "notes")
+		_, stderr, err := runCLI(t, nil, append([]string{"knowledge", "create", "notes", "--dir", dir}, c.args...)...)
+		wantClassified(t, err, engine.ExitBudget)
+		if !strings.Contains(stderr, "run `agentry knowledge add "+dir+"` "+c.want) {
+			t.Errorf("%v: stderr lacks %q:\n%s", c.args, c.want, stderr)
+		}
+	}
+}
+
 // runexecLastJSONObject finds an envelope in stdout as a sandbox host's
 // runexec does: the last JSON object that starts at the start of a line.
 func runexecLastJSONObject(out string) ([]byte, bool) {
