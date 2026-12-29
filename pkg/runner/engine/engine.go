@@ -1566,7 +1566,7 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 		if collector.harnessErrReported != "" {
 			detail = "\nharness error: " + collector.harnessErrReported + detail
 		}
-		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("agent exited %d%s", exit, detail)))
+		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("%s%s", p.exitWords(agentCtx, exit), detail)))
 		out.atCapacity = exitedAtCapacity(p, collector.harnessErrReported, stderrPath)
 		out.transient = exitedOnPassingFailure(p, collector.harnessErrReported, stderrPath)
 		out.loopExit = exitedOnLoop(p, collector.harnessErrReported, stderrPath)

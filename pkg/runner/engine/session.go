@@ -1194,6 +1194,8 @@ func (s *liveSession) launch(again bool) (io.ReadWriteCloser, error) {
 		s.exitCode = code
 		if rerr != nil {
 			s.harnessErr = rerr.Error()
+		} else if code == dockerx.ExitKilled && p.Plan.Harness.Host == nil && s.agentCtx.Err() == nil {
+			s.harnessErr = p.exitWords(s.agentCtx, code)
 		}
 		restarting := s.restarting
 		close(exited)
