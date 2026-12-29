@@ -14180,6 +14180,7 @@
           "path": "runnerimage/sockfilter/reach_test.go",
           "tests": [
             "TestNothingReadsOrRunsInAContainerThatHoldsARoot",
+            "TestACreateThatJoinsANetworkIsGivenNoOfflineRoot",
             "TestACreateRunsNoHealthcheckCommand",
             "TestAHolderBindsExactlyItsEntrysFolders"
           ],
