@@ -1178,6 +1178,7 @@
             "TestInstallProviderPicksTarget",
             "TestStdinIsTTYRejectsDevNull",
             "TestInstallPlanJSONWritesNothing",
+            "TestAnUpdateThatFirstShipsSkillsAsks",
             "TestInstallJSONResult",
             "TestInstallRefusesATraversalNameFromTheResolveResponse",
             "TestInstallRefusesAnEscapingSkillEntrypoint",
@@ -3668,6 +3669,16 @@
       "disposition": "retain",
       "files": [
         {
+          "path": "pkg/installed/contract_test.go",
+          "tests": [
+            "TestTheRecordKeepsEveryFieldTheDiffCompares"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/installed/installed_test.go",
           "tests": [
             "TestSnapshotFlattensTheContract",
@@ -3682,6 +3693,9 @@
             "TestShippedKnowledgeIsInTheSnapshot",
             "TestTargetHostsAreInTheSnapshot",
             "TestTheDesktopLineIsInTheSnapshot",
+            "TestShippedSkillsAreInTheSnapshot",
+            "TestAnApplicationsUseIsInTheSnapshot",
+            "TestARecordWithoutAnApplicationsUseAsksOnce",
             "TestArchiveWideningsCatchAShippedPackTheResolveDidNotName",
             "TestReconsentKeepsALocalInstall",
             "TestSnapshotAndDiffOfRemoteServers",

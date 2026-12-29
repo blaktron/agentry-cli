@@ -594,6 +594,115 @@ func TestTheDesktopLineIsInTheSnapshot(t *testing.T) {
 	}
 }
 
+// TestShippedSkillsAreInTheSnapshot: whether a release ships skills is part
+// of the recorded contract, so an update that first ships some asks again,
+// the record reads back what was consented, and a record from before skills
+// were recorded asks once more.
+func TestShippedSkillsAreInTheSnapshot(t *testing.T) {
+	before, after := Snapshot(manifest.Capabilities{}), Snapshot(manifest.Capabilities{Skills: true})
+	if !after.Skills || before.Skills {
+		t.Fatalf("snapshots = %+v, %+v", before, after)
+	}
+	if d := DiffCapabilities(before, after); !slices.Equal(d.Widened, []string{"adds skills: the skills it ships"}) || len(d.Narrowed) != 0 {
+		t.Fatalf("newly shipped skills = %+v", d)
+	}
+	if d := DiffCapabilities(after, after); !d.Empty() {
+		t.Fatalf("the same skills changed the contract: %+v", d)
+	}
+	if d := DiffCapabilities(after, before); d.HasWidened() || !slices.Equal(d.Narrowed, []string{"no longer ships skills"}) {
+		t.Fatalf("skills no longer shipped = %+v, want a narrowing", d)
+	}
+	var st State
+	if err := yaml.Unmarshal([]byte("records:\n  - registry: r\n    namespace: n\n    name: a\n    target: runner\n    version: 1.0.0\n    capabilities:\n      egressNone: true\n"), &st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Records) != 1 || !DiffCapabilities(st.Records[0].Capabilities, after).HasWidened() {
+		t.Fatalf("a record without skills does not ask again for them: %+v", st)
+	}
+}
+
+// TestAnApplicationsUseIsInTheSnapshot: what a release uses of an
+// application, its MCP server, its windows or both, and that the person
+// chooses it, are part of the recorded contract. A line that says nothing
+// of use is recorded as what it means.
+func TestAnApplicationsUseIsInTheSnapshot(t *testing.T) {
+	line := func(computer manifest.ComputerUse, servers ...manifest.DesktopServer) CapSnapshot {
+		return Snapshot(manifest.Capabilities{Desktop: &manifest.Desktop{ComputerUse: computer, Servers: servers}})
+	}
+	app := func(use manifest.DesktopUse) manifest.DesktopServer {
+		return manifest.DesktopServer{ID: "blender", Use: use}
+	}
+	const windows, server = "can see and use the windows of blender on your computer", "uses the application blender on your computer, through its MCP server (every tool it lists)"
+	for name, tc := range map[string]struct {
+		was, is CapSnapshot
+		widened []string
+	}{
+		"its server beside its windows":         {line("app", app("computer")), line("app", app("both")), []string{server}},
+		"its server beside its windows, unsaid": {line("app", app("computer")), line("app", app("")), []string{server}},
+		"its windows beside its server":         {line("app", app("mcp"), manifest.DesktopServer{ID: "notes", Use: "computer"}), line("app", app("both"), manifest.DesktopServer{ID: "notes", Use: "computer"}), []string{windows}},
+		"said where it was unsaid":              {line("app", app("")), line("app", app("both")), nil},
+		"unsaid without computer use":           {line("", app("")), line("", app("mcp")), nil},
+		"one the person chooses":                {line("", app("mcp")), line("", app("mcp"), manifest.DesktopServer{Choose: true}), []string{"uses an application you choose on your computer, through its MCP server (every tool it lists)"}},
+	} {
+		if d := DiffCapabilities(tc.was, tc.is); !slices.Equal(d.Widened, tc.widened) {
+			t.Errorf("%s: widened %q, want %q", name, d.Widened, tc.widened)
+		}
+	}
+}
+
+// TestARecordWithoutAnApplicationsUseAsksOnce: a record whose entries name
+// an application and not what was used of it cannot say whether its MCP
+// server was consented to beside its windows. An update asks about it once,
+// saying what it uses, and the consent that follows records it.
+func TestARecordWithoutAnApplicationsUseAsksOnce(t *testing.T) {
+	older := func(t *testing.T, desktop string) CapSnapshot {
+		t.Helper()
+		var st State
+		if err := yaml.Unmarshal([]byte("records:\n  - name: a\n    version: 1.0.0\n    capabilities:\n      desktop: "+desktop+"\n"), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st.Records[0].Capabilities
+	}
+	next := func(computer manifest.ComputerUse, servers ...manifest.DesktopServer) CapSnapshot {
+		return Snapshot(manifest.Capabilities{Desktop: &manifest.Desktop{ComputerUse: computer, Servers: servers}})
+	}
+	for name, tc := range map[string]struct {
+		was     CapSnapshot
+		is      CapSnapshot
+		widened []string
+	}{
+		"its server and its windows": {
+			older(t, "{servers: [{id: blender}], computerUse: app}"), next("app", manifest.DesktopServer{ID: "blender"}),
+			[]string{"asks again for the application blender on your computer, through its MCP server (every tool it lists) and its windows, whose use your last consent did not record"},
+		},
+		"its windows alone": {
+			older(t, "{servers: [{id: blender}], computerUse: app}"), next("app", manifest.DesktopServer{ID: "blender", Use: "computer"}),
+			[]string{"asks again for the application blender on your computer, through its windows only, whose use your last consent did not record"},
+		},
+		"one the person chooses": {
+			older(t, "{servers: [{id: \"\"}], computerUse: screen}"), next("screen", manifest.DesktopServer{Choose: true, Use: "mcp"}),
+			[]string{"asks again for an application you choose on your computer, through its MCP server (every tool it lists), whose use your last consent did not record"},
+		},
+		"a new tool of a recorded narrowing": {
+			older(t, "{servers: [{id: blender, tools: [look]}], computerUse: screen}"), next("screen", manifest.DesktopServer{ID: "blender", Use: "mcp", Tools: []string{"look", "render"}}),
+			[]string{
+				"adds tool render of the application blender on your computer",
+				"asks again for the application blender on your computer, through its MCP server (tools look, render), whose use your last consent did not record",
+			},
+		},
+		"no computer use, so its server was all it used": {
+			older(t, "{servers: [{id: blender}]}"), next("", manifest.DesktopServer{ID: "blender"}), nil,
+		},
+	} {
+		if d := DiffCapabilities(tc.was, tc.is); !slices.Equal(d.Widened, tc.widened) || len(d.Narrowed) != 0 {
+			t.Errorf("%s: %+v, want widened %q", name, d, tc.widened)
+		}
+		if d := DiffCapabilities(tc.is, tc.is); !d.Empty() {
+			t.Errorf("%s: asked again once recorded: %+v", name, d)
+		}
+	}
+}
+
 // TestArchiveWideningsCatchAShippedPackTheResolveDidNotName: an archive
 // whose own agent.yaml ships a pack the consented contract did not name is
 // a widening the install refuses.
