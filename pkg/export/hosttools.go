@@ -10,6 +10,7 @@ package export
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -136,7 +137,20 @@ func SkillFrontmatterWithTools(content []byte, name, summary string, tools []str
 func HostToolsNote(c manifest.Capabilities) string {
 	tools := HostToolGrants(c)
 	if len(tools) == 0 {
-		return "Tools: none declared (pure-text agent)."
+		return noHostTools
 	}
-	return "Tools (host built-ins per the declared capability contract): " + strings.Join(tools, ", ") + "."
+	return hostToolsLead + strings.Join(tools, ", ") + "."
 }
+
+const (
+	noHostTools   = "Tools: none declared (pure-text agent)."
+	hostToolsLead = "Tools (host built-ins per the declared capability contract): "
+)
+
+// hostToolsNoteLine matches a line that is HostToolsNote's and nothing
+// more: a sentence added after the list makes it somebody else's line.
+var hostToolsNoteLine = func() *regexp.Regexp {
+	const grant = `[A-Z][A-Za-z]*(?:\([^()]*\))?`
+	return regexp.MustCompile(`^(?:` + regexp.QuoteMeta(noHostTools) + `|` +
+		regexp.QuoteMeta(hostToolsLead) + grant + `(?:, ` + grant + `)*\.)$`)
+}()

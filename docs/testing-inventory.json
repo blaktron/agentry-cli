@@ -3637,13 +3637,18 @@
             "TestEnsureSkillFrontmatterEmptySummaryFallsBackToName",
             "TestUpsertAgentsMDSectionAppendAndReplace",
             "TestUpsertAgentsMDSectionPreservesOtherContent",
+            "TestAgentsMDSectionKeepsTextBelow",
+            "TestAgentsMDSectionKeepsAnEditedSection",
+            "TestRemoveAgentsMDSection",
+            "TestWriteAgentsMDTreeReplacesTheFileWhole",
             "TestWriteClaudeSkillTreeBody"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "source/file contract",
+            "explicit skip"
           ]
         },
         {

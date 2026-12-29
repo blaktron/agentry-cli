@@ -13,12 +13,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/blaktron/agentry/pkg/manifest"
 	"gopkg.in/yaml.v3"
 
+	"github.com/blaktron/agentry-cli/pkg/dirpublish"
 	"github.com/blaktron/agentry-cli/pkg/pathguard"
 )
 
@@ -74,50 +76,115 @@ func AgentsMDSectionNote(ns, name, version, summary, installPath, note string) s
 
 // UpsertAgentsMDSection appends the agent's section to an AGENTS.md document,
 // replacing any existing section for the same ns/name (any version) so
-// reinstalls and upgrades stay idempotent.
+// reinstalls and upgrades stay idempotent. AGENTS.md is the project's own
+// file: only the lines a section is written with are replaced, and every
+// other line stays (sectionEnd).
 func UpsertAgentsMDSection(existing []byte, ns, name, version, summary, installPath string) []byte {
 	return UpsertAgentsMDSectionNote(existing, ns, name, version, summary, installPath, "")
 }
 
-// UpsertAgentsMDSectionNote is UpsertAgentsMDSection with the note line.
+// UpsertAgentsMDSectionNote is UpsertAgentsMDSection with the note line:
+// HostToolsNote's, the one note a later upsert recognizes as the section's.
 func UpsertAgentsMDSectionNote(existing []byte, ns, name, version, summary, installPath, note string) []byte {
 	section := strings.TrimRight(AgentsMDSectionNote(ns, name, version, summary, installPath, note), "\n")
-	prefix := "## " + ns + "/" + name + " ("
+	out, _ := replaceSections(existing, ns, name, section)
+	return out
+}
 
-	content := strings.TrimRight(string(existing), "\n")
+// RemoveAgentsMDSection takes the agent's section out of an AGENTS.md
+// document, by the rule an upsert replaces it: the lines the section was
+// written with go, and every other line stays. removed is false, and the
+// document comes back as it was, when it holds no section for ns/name.
+func RemoveAgentsMDSection(existing []byte, ns, name string) (updated []byte, removed bool) {
+	return replaceSections(existing, ns, name, "")
+}
+
+// replaceSections puts section in place of the document's section for
+// ns/name, or at its end when there is none; an empty section only
+// removes. Further sections for the same ns/name are dropped. found is
+// whether the document held one.
+func replaceSections(existing []byte, ns, name, section string) (updated []byte, found bool) {
+	heading := regexp.MustCompile(`^## ` + regexp.QuoteMeta(ns+"/"+name) + ` \(v[0-9][^\s()]*\)$`)
 	var out []string
-	replaced := false
-	if content != "" {
-		lines := strings.Split(content, "\n")
-		for i := 0; i < len(lines); {
-			if !strings.HasPrefix(lines[i], prefix) {
-				out = append(out, lines[i])
-				i++
-				continue
-			}
-			// Skip the old section: everything up to the next "## " heading.
-			j := i + 1
-			for j < len(lines) && !strings.HasPrefix(lines[j], "## ") {
-				j++
-			}
-			if !replaced {
-				out = append(out, section)
-				if j < len(lines) {
-					out = append(out, "")
-				}
-				replaced = true
-			}
-			i = j
-		}
-	}
-	if !replaced {
-		if len(out) > 0 {
+	// apart appends a block of lines, one blank line after what is there.
+	apart := func(block string) {
+		if len(out) > 0 && !blank(out[len(out)-1]) {
 			out = append(out, "")
 		}
-		out = append(out, section)
+		out = append(out, block)
 	}
-	return []byte(strings.Join(out, "\n") + "\n")
+	if content := strings.TrimRight(string(existing), "\n"); content != "" {
+		lines := strings.Split(content, "\n")
+		follows := false // the next line kept is the first after a section
+		for i := 0; i < len(lines); {
+			switch {
+			case heading.MatchString(strings.TrimRight(lines[i], " \t\r")):
+				i = sectionEnd(lines, i)
+				if section != "" && !found {
+					apart(section)
+				}
+				found, follows = true, true
+				continue
+			case follows && blank(lines[i]):
+			case follows:
+				apart(lines[i])
+				follows = false
+			default:
+				out = append(out, lines[i])
+			}
+			i++
+		}
+	}
+	if !found {
+		if section == "" {
+			return existing, false
+		}
+		apart(section)
+	}
+	for len(out) > 0 && blank(out[len(out)-1]) {
+		out = out[:len(out)-1]
+	}
+	if len(out) == 0 {
+		return nil, found
+	}
+	return []byte(strings.Join(out, "\n") + "\n"), found
 }
+
+// sectionEnd is the index after the last line of the section whose heading
+// is at start. Nothing in the file marks where a section ends, and what
+// follows one may be anything the project's people wrote there, so the
+// section is only what AgentsMDSectionNote writes, in its order: the
+// heading, the one-line summary, the Files line, the tools note. The first
+// line that is not the next of those ends it, so a section somebody
+// rewrote keeps their lines, at the cost of leaving some of ours.
+func sectionEnd(lines []string, start int) int {
+	at := func(i int) string {
+		if i >= len(lines) {
+			return ""
+		}
+		return strings.TrimRight(lines[i], " \t\r")
+	}
+	files := func(i int) bool { return strings.HasPrefix(at(i), "Files: ") }
+	end := start + 1
+	if !blank(at(end)) {
+		return end
+	}
+	switch {
+	case files(end + 1):
+		end += 2
+	case !blank(at(end+1)) && blank(at(end+2)) && files(end+3):
+		end += 4
+	default:
+		return end
+	}
+	if blank(at(end)) && hostToolsNoteLine.MatchString(at(end+1)) {
+		end += 2
+	}
+	return end
+}
+
+// blank reports whether a line holds nothing but white space.
+func blank(line string) bool { return strings.TrimSpace(line) == "" }
 
 // WriteClaudeSkillTree copies the release's files from staging into dest —
 // the skill's directory, as ~/.claude/skills/<name> holds it — and gives
@@ -214,7 +281,7 @@ func WriteAgentsMDTree(staging, dest, agentsMDPath string, m *manifest.Manifest,
 		return fmt.Errorf("create %s: %w", filepath.Dir(agentsMDPath), err)
 	}
 	updated := UpsertAgentsMDSectionNote(existing, ns, m.Name, version, m.Summary, dest, HostToolsNote(m.Capabilities))
-	if err := os.WriteFile(agentsMDPath, updated, 0o644); err != nil { //nolint:gosec // project doc, not a secret
+	if err := dirpublish.ReplaceFile(agentsMDPath, updated, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", agentsMDPath, err)
 	}
 	return nil
