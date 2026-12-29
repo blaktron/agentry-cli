@@ -369,6 +369,8 @@ func TestTheSystemPromptGuidesEachMode(t *testing.T) {
 		for _, want := range []string{
 			"**Autonomous.** Nobody answers while the run works.",
 			"deciding sensibly what they leave open and saying what you assumed.",
+			"A first message that opens like a conversation is still the whole task: no second one comes, so ask nothing.",
+			"Do what you can, say what is missing, and finish; if nothing can be done, end blocked, as above.",
 			"**Interactive.** A session with the person",
 			"Reply to their first message straight away.",
 			"Do not read through your inputs or knowledge before that first reply.",
