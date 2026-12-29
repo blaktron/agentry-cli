@@ -65,8 +65,11 @@ func TestEveryCompactionIsTheHarnesssSummaryWhereItCanCompact(t *testing.T) {
 			!strings.Contains(save, "not a message from the person") || strings.Contains(save, "answer with the handoff") {
 			t.Errorf("the save turn = %q", save)
 		}
-		u := loadUpkeep(home, "assistant")
-		if u.LastCompaction.IsZero() || len(u.Upkeeps) != 1 || u.MemoryWrites < 2 {
+		// The person's turn and the save each count as one that may have
+		// changed the memory. The person's is counted when its event
+		// arrives, which may be after the compaction has returned.
+		var u upkeepState
+		if !waitUntil(func() bool { u = loadUpkeep(home, "assistant"); return u.MemoryWrites >= 2 }) || u.LastCompaction.IsZero() || len(u.Upkeeps) != 1 {
 			t.Errorf("upkeep.json = %+v", u)
 		}
 	})
