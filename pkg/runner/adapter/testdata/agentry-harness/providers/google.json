@@ -4,7 +4,7 @@
     "api": "gemini",
     "name": "gemini-4-carbon",
     "keyEnv": "AGENTRY_MODEL_KEY",
-    "maxOutputTokens": 32768,
+    "maxOutputTokens": 65536,
     "contextWindow": 1048576,
     "effort": "high",
     "showReasoning": true,
