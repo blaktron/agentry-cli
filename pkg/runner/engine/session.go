@@ -2100,18 +2100,21 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 	if s.eventsFile != nil {
 		_ = s.eventsFile.Close()
 	}
-	if logs, lerr := s.d.Logs(ctx, containerName(s.runID, "gateway"), 2000); lerr == nil && logs != "" {
+	// The receipts are the point of ending: the logs are collected whole,
+	// under a context that survives a cancelled end, before the teardown.
+	keep := context.WithoutCancel(ctx)
+	if logs, lerr := s.d.Logs(keep, containerName(s.runID, "gateway"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(s.rd.receiptsDir, "gateway.log"), []byte(s.redact.String(logs)), 0o644)
 	}
-	if logs, lerr := s.d.Logs(ctx, containerName(s.runID, "proxy"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := s.d.Logs(keep, containerName(s.runID, "proxy"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(s.rd.receiptsDir, "proxy.log"), []byte(s.redact.String(logs)), 0o644)
 	}
 	copyHostLogs(s.rd, s.env)
 	s.rd.desktop.writeLines(s.env)
-	collectBrowseProxyLog(ctx, s.d, s.rd, s.env)
+	collectBrowseProxyLog(keep, s.d, s.rd, s.env)
 	copyBrowserOut(s.rd, s.p.Stderr)
 	// The harness is gone, so the servers save nothing more.
-	s.copyShareOut(context.WithoutCancel(ctx))
+	s.copyShareOut(keep)
 	writeMeta(s.rd.receiptsDir, s.runID, s.p, s.start, "")
 	daemon := daemonLine(s.rd)
 	if s.rd.pdfLedger != "" {

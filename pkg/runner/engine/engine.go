@@ -697,16 +697,17 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	env.WindDown = rd.wind.record()
 
 	// The gateway's own log (tool-call log included, --log-calls) is
-	// part of the audit trail; collect before teardown kills it.
+	// part of the audit trail; collect before teardown kills it, whole:
+	// a log cut to its end would not say so.
 	// Collected under a context that survives an interrupt: the receipts
 	// are the point of tearing down cleanly.
 	keep := context.WithoutCancel(ctx)
-	if logs, lerr := d.Logs(keep, containerName(runID, "gateway"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := d.Logs(keep, containerName(runID, "gateway"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(rd.receiptsDir, "gateway.log"), []byte(redact.String(logs)), 0o644)
 	}
 	// The proxy's decisions (allow/deny per CONNECT) are the evidence of
 	// what left the run; collected the same way.
-	if logs, lerr := d.Logs(keep, containerName(runID, "proxy"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := d.Logs(keep, containerName(runID, "proxy"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(rd.receiptsDir, "proxy.log"), []byte(redact.String(logs)), 0o644)
 	}
 	// The calls ledger holds the agent's own end_blocked sentence: masked

@@ -447,11 +447,11 @@ const renderOutputCap = 2<<20 + 4096
 
 // collectRenderProxyLog keeps the render proxy's decisions as a receipt.
 func collectRenderProxyLog(ctx context.Context, d dockerx.Client, r *renderRun, rd *runDirs) {
-	logs, err := d.Logs(ctx, r.proxy, 2000)
+	logs, err := d.Logs(ctx, r.proxy, dockerx.LogsAll)
 	if err != nil || logs == "" {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(rd.receiptsDir, "render-proxy.log"), []byte(logs), 0o644) //nolint:gosec // receipt
+	_ = os.WriteFile(filepath.Join(rd.receiptsDir, "render-proxy.log"), []byte(rd.redact.String(logs)), 0o644) //nolint:gosec // receipt
 }
 
 func exists(root *os.Root, name string) bool {
