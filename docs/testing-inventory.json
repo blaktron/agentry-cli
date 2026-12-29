@@ -7362,6 +7362,8 @@
             "TestRunsInUseNamesTheRunsALiveProcessHolds",
             "TestSweepRemovesTheNetworksOfARunKilledBeforeItsContainers",
             "TestSweepRemovesTheContainersOfARunItsLockProvesDead",
+            "TestSweepRemovesARunOfAServiceContainerThatWasReplaced",
+            "TestADeadRunIsNotForgottenWhileItsContainersStand",
             "TestSweepReachesTheRunsOfEveryInstallInTheRunnerHome"
           ],
           "fuzz": [],
@@ -7379,6 +7381,7 @@
           "path": "pkg/runner/engine/sweep_test.go",
           "tests": [
             "TestSweepRemovesOnlyWhatADeadRunLeft",
+            "TestSweepRemovesTheRelaysOfADeadRun",
             "TestRunSweepsBeforeItBuilds",
             "TestStartSessionSweepsBeforeItBuilds",
             "TestSweepRemovesTheSourceNetworkOfARunKilledMidFetch"

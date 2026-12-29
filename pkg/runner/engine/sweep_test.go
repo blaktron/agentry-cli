@@ -100,6 +100,65 @@ func TestSweepRemovesOnlyWhatADeadRunLeft(t *testing.T) {
 	}
 }
 
+// relayOf is a relay the gateway of a run made through the run's docker
+// filter: the run's labels, and no owner's.
+func relayOf(name, run string) dockerx.Labeled {
+	return dockerx.Labeled{Name: name, Labels: map[string]string{runLabel: run, gatewayOwnerLabel: run}}
+}
+
+// TestSweepRemovesTheRelaysOfADeadRun: the relays of a killed run name no
+// owner and hold its relay networks. They go with the run its model proxy's
+// owner labels prove dead, before the networks. A live run's relays stay,
+// and so does everything of a run one of whose containers belongs to a
+// process that cannot be judged from here.
+func TestSweepRemovesTheRelaysOfADeadRun(t *testing.T) {
+	dead := deadOwner(t)
+	elsewhere := map[string]string{owner.LabelHost: "another.host.0", owner.LabelPID: "1", owner.LabelStart: "1"}
+	f := &dockerx.Fake{Containers: []dockerx.Labeled{
+		{Name: "agentry-dead0011-proxy", Labels: withRun(dead, "dead0011")},
+		relayOf("docker-mcp-l4proxy-dead", "dead0011"),
+		relayOf("docker-mcp-l7proxy-dead", "dead0011"),
+		{Name: "agentry-live0011-proxy", Labels: withRun(owner.Labels(), "live0011")},
+		relayOf("docker-mcp-l4proxy-live", "live0011"),
+		{Name: "agentry-both0011-installer", Labels: withRun(dead, "both0011")},
+		{Name: "agentry-both0011-gateway", Labels: withRun(elsewhere, "both0011")},
+		relayOf("docker-mcp-l4proxy-both", "both0011"),
+	}}
+	for _, r := range []string{"dead0011", "live0011", "both0011"} {
+		internal, out := relayNetworks(r)
+		for _, n := range []string{internal, out} {
+			f.Networks = append(f.Networks, dockerx.Labeled{Name: n, Labels: map[string]string{runLabel: r}})
+		}
+	}
+	var stderr strings.Builder
+	SweepAbandoned(context.Background(), f, &stderr)
+
+	ops := f.Ops()
+	internal, out := relayNetworks("dead0011")
+	for _, relay := range []string{"docker-mcp-l4proxy-dead", "docker-mcp-l7proxy-dead"} {
+		gone := slices.Index(ops, "RemoveForce:"+relay)
+		if gone < 0 {
+			t.Errorf("the dead run's relay %s is still there: %v", relay, ops)
+		}
+		for _, n := range []string{internal, out} {
+			if at := slices.Index(ops, "NetworkRemove:"+n); at < gone {
+				t.Errorf("%s removed at %d, before the relay on it at %d", n, at, gone)
+			}
+		}
+	}
+	for _, op := range ops {
+		if op == "RemoveForce:agentry-both0011-installer" || !strings.HasPrefix(op, "RemoveForce:") && !strings.HasPrefix(op, "NetworkRemove:") && !strings.HasPrefix(op, "VolumeRemove:") {
+			continue
+		}
+		if strings.Contains(op, "live") || strings.Contains(op, "both") {
+			t.Errorf("the sweep touched a run that may still go on: %s", op)
+		}
+	}
+	if !strings.Contains(stderr.String(), "removed 4 container(s) a run whose process had died left behind: agentry-both0011-installer, agentry-dead0011-proxy, docker-mcp-l4proxy-dead, docker-mcp-l7proxy-dead") {
+		t.Errorf("stderr = %q, want every container removed named", stderr.String())
+	}
+}
+
 // TestRunSweepsBeforeItBuilds: a run removes a dead run's leftovers before
 // it creates its own network, and its own containers carry the owner labels
 // the next run's sweep reads.
