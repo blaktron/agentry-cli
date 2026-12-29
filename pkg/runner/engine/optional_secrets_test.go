@@ -132,12 +132,13 @@ func TestAnAbsentOptionalSecretIsWrittenEmpty(t *testing.T) {
 // without, or "none".
 func TestTheSystemPromptNamesWhatTheRunWentWithout(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		set   bool
-		wants string
+		name    string
+		set     bool
+		granted string
+		wants   string
 	}{
-		{"absent", false, "Not given to this run: ENGINE_TEST_TOKEN."},
-		{"given", true, "Not given to this run: none."},
+		{"absent", false, "granted these secrets, by name: none.", "Not given to this run: ENGINE_TEST_TOKEN."},
+		{"given", true, "granted these secrets, by name: ENGINE_TEST_TOKEN.", "Not given to this run: none."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, _ := fixtureEdited(t, nil, func(m *manifest.Manifest) {
@@ -151,15 +152,16 @@ func TestTheSystemPromptNamesWhatTheRunWentWithout(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := filepath.Join(t.TempDir(), "cfg")
-			rd := &runDirs{root: filepath.Dir(cfg), cfg: cfg, secretsAbsent: absentSecrets(p.Plan, values)}
+			absent := absentSecrets(p.Plan, values)
+			rd := &runDirs{root: filepath.Dir(cfg), cfg: cfg, secretsAbsent: absent, secretsGranted: grantedSecrets(p.Plan, absent)}
 			if err := renderPlanFiles(p.Plan, p.PlanDir, rd, nativePath, "harness"); err != nil {
 				t.Fatal(err)
 			}
 			rendered := renderedText(t, filepath.Join(cfg, "harness"))
-			if !strings.Contains(rendered, "Some declared secrets are optional, and a run may go without them: ENGINE_TEST_TOKEN.") || !strings.Contains(rendered, tc.wants) {
-				t.Fatalf("the rendered System Prompt lacks %q:\n%s", tc.wants, rendered)
+			if !strings.Contains(rendered, "Some declared secrets are optional, and a run may go without them: ENGINE_TEST_TOKEN.") || !strings.Contains(rendered, tc.wants) || !strings.Contains(rendered, tc.granted) {
+				t.Fatalf("the rendered System Prompt lacks %q or %q:\n%s", tc.wants, tc.granted, rendered)
 			}
-			if strings.Contains(rendered, spec.PHSecretsAbsent) {
+			if strings.Contains(rendered, spec.PHSecretsAbsent) || strings.Contains(rendered, spec.PHSecretsGranted) {
 				t.Fatalf("the placeholder survived the render")
 			}
 		})
@@ -170,7 +172,10 @@ func TestTheSystemPromptNamesWhatTheRunWentWithout(t *testing.T) {
 // whole Run, so the order is proved too: the absent names are known before
 // the harness files are rendered.
 func TestARunsSystemPromptNamesTheSecretItWentWithout(t *testing.T) {
+	const required = "ENGINE_TEST_REQUIRED"
+	t.Setenv(required, "a-required-value-of-the-test")
 	p, f := fixtureEdited(t, nil, func(m *manifest.Manifest) {
+		m.Capabilities.Secrets = append(m.Capabilities.Secrets, required)
 		m.Capabilities.OptionalSecrets = []string{"ENGINE_TEST_TOKEN"}
 	})
 	happyFake(f)
@@ -180,8 +185,11 @@ func TestARunsSystemPromptNamesTheSecretItWentWithout(t *testing.T) {
 		t.Fatalf("run: %v", err)
 	}
 	rendered := renderedText(t, filepath.Join(p.RunRoot, "runs", "cafe0000", "cfg", "harness"))
-	if !strings.Contains(rendered, "Not given to this run: ENGINE_TEST_TOKEN.") || strings.Contains(rendered, "@@RUN_") {
+	if !strings.Contains(rendered, "granted these secrets, by name: "+required+".") || !strings.Contains(rendered, "Not given to this run: ENGINE_TEST_TOKEN.") || strings.Contains(rendered, "@@RUN_") {
 		t.Fatalf("the run's System Prompt:\n%s", rendered)
+	}
+	if strings.Contains(rendered, "a-required-value-of-the-test") {
+		t.Fatal("a secret's value reached the System Prompt")
 	}
 }
 

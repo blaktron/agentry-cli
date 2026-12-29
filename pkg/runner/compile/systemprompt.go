@@ -2,6 +2,7 @@ package compile
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
@@ -56,8 +57,8 @@ type promptFacts struct {
 	secrets []string
 	// optional are the declared secrets, the release's own or a declared
 	// server's, that a run may go without (capabilities.optionalSecrets);
-	// which ones this run went without is filled in at run time
-	// (spec.PHSecretsAbsent).
+	// which ones this run went without, and which of secrets it was given,
+	// are filled in at run time (spec.PHSecretsAbsent, PHSecretsGranted).
 	optional []string
 	// servers are the MCP servers the run has besides the runner's own
 	// tools: the QuickAgent's declared servers and the operator's
@@ -305,7 +306,12 @@ You have no shell, filesystem or network of your own. Your tools come only from 
 			out, out, spec.AgentShareDir, spec.ShareOutMaxFiles, spec.ShareOutFileMax>>20, spec.ShareOutTotalMax>>20)
 	}
 	if len(f.secrets) > 0 {
-		fmt.Fprintf(b, "- **Credentials.** This run is granted these secrets, by name: %s. You never see a value.", strings.Join(f.secrets, ", "))
+		granted := strings.Join(f.secrets, ", ")
+		if slices.ContainsFunc(f.secrets, func(s string) bool { return slices.Contains(f.optional, s) }) {
+			// Only the run knows which optional ones it was given.
+			granted = spec.PHSecretsGranted
+		}
+		fmt.Fprintf(b, "- **Credentials.** This run is granted these secrets, by name: %s. You never see a value.", granted)
 		if c.Fetches() {
 			b.WriteString(" fetch injects one into a request through its auth parameter.")
 		}

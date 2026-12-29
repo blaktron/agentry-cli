@@ -189,6 +189,9 @@ type runDirs struct {
 	// secretsAbsent are the optional secrets the run goes without, for the
 	// System Prompt's spec.PHSecretsAbsent; set once its secrets resolve.
 	secretsAbsent []string
+	// secretsGranted are the release's own secrets the run was given, for the
+	// System Prompt's spec.PHSecretsGranted; set with secretsAbsent.
+	secretsGranted []string
 	// interactive says the run is a session, for the System Prompt's
 	// spec.PHRunMode; set by StartSession before the harness files are
 	// rendered.
@@ -314,6 +317,15 @@ func (rd *runDirs) absentForPrompt() string {
 	return strings.Join(rd.secretsAbsent, ", ")
 }
 
+// grantedForPrompt is spec.PHSecretsGranted's value: "none" until the run's
+// secrets are resolved and when it was given none of them.
+func (rd *runDirs) grantedForPrompt() string {
+	if len(rd.secretsGranted) == 0 {
+		return "none"
+	}
+	return strings.Join(rd.secretsGranted, ", ")
+}
+
 // modeForPrompt is spec.PHRunMode's value: the mode the run is in.
 func (rd *runDirs) modeForPrompt() string {
 	if rd.interactive {
@@ -346,6 +358,7 @@ func (rd *runDirs) replacerWith(hostPath func(string) string) *strings.Replacer 
 		spec.PHHostProxyURL, rd.hostProxyURL,
 		spec.PHRunID, filepath.Base(rd.root),
 		spec.PHSecretsAbsent, rd.absentForPrompt(),
+		spec.PHSecretsGranted, rd.grantedForPrompt(),
 		spec.PHRunMode, rd.modeForPrompt(),
 		spec.PHRunLimits, rd.limitsForPrompt(),
 		spec.PHModelSignIn, hostPath(rd.modelSignIn),
@@ -1086,6 +1099,12 @@ func absentSecrets(plan *spec.Plan, values map[string]string) []string {
 		}
 	})
 	return slices.Sorted(maps.Keys(absent))
+}
+
+// grantedSecrets names the plan's own secrets, a declared server's aside,
+// less the absent ones: what the run was given.
+func grantedSecrets(plan *spec.Plan, absent []string) []string {
+	return slices.DeleteFunc(slices.Clone(plan.Secrets), func(name string) bool { return slices.Contains(absent, name) })
 }
 
 // withheldSecrets names the persistent agent's stored secrets that are off

@@ -608,6 +608,7 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	// the System Prompt names them (spec.PHSecretsAbsent), and so does the
 	// receipt.
 	rd.secretsAbsent = absentSecrets(p.Plan, secrets)
+	rd.secretsGranted = grantedSecrets(p.Plan, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withAbsentNote(env.CapabilitiesEnforced, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withWithheldNote(env.CapabilitiesEnforced, withheldSecrets(p))
 	task, taskSent, err := ownInstructionWhenEmpty(task, p.Plan, rd.workspace)
