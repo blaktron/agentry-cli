@@ -591,6 +591,9 @@ func TestRunFailures(t *testing.T) {
 			}
 			return &dockerx.FakeForeground{Print: printScan, Before: playDecode(t, files)}
 		}, wantErr: "more than 2000 archive members"},
+		{name: "more members inside .git than the decode takes", fg: func(t *testing.T) *dockerx.FakeForeground {
+			return &dockerx.FakeForeground{Print: printScan, Before: playDecode(t, membersOf("blob.bin", 1, runnerdecode.DefaultMaxFiles+1))}
+		}, wantErr: "more than 2000 archive members"},
 		{name: "a report that is a link", fg: func(t *testing.T) *dockerx.FakeForeground {
 			return &dockerx.FakeForeground{Before: func(r dockerx.RunSpec) {
 				elsewhere := filepath.Join(t.TempDir(), "decode.json")
@@ -607,6 +610,34 @@ func TestRunFailures(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// membersOf is a report of an archive with tree members, and internals more
+// inside a .git folder.
+func membersOf(archive string, tree, internals int) []runnerdecode.File {
+	files := []runnerdecode.File{{Path: archive, Family: "archive", Tool: "agentry-runner", Outcome: runnerdecode.OutcomeUnpacked}}
+	add := func(format string, n int) {
+		for i := range n {
+			files = append(files, runnerdecode.File{Path: archive + "/" + fmt.Sprintf(format, i), Family: "unknown", Outcome: runnerdecode.OutcomeRefused, In: archive, Why: runnerdecode.WhyLink})
+		}
+	}
+	add("m%d", tree)
+	add(".git/m%d", internals)
+	return files
+}
+
+// An archive's members inside .git folders are held to a cap apart from the
+// rest, as the decode counts them: a report at both caps is taken.
+func TestAReportAtTheCapOfTheTreeAndOfGitIsTaken(t *testing.T) {
+	files := membersOf("blob.bin", runnerdecode.DefaultMaxFiles, runnerdecode.DefaultMaxFiles)
+	f := &dockerx.Fake{Foreground: map[string]*dockerx.FakeForeground{"agentry-decode-": {Print: printScan, Before: playDecode(t, files)}}}
+	res, err := Run(context.Background(), f, sampleImage, staged(t), t.TempDir(), policy.Limits{}.WithDefaults(), os.Stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(res.Report.Files); n < len(files) {
+		t.Fatalf("the report holds %d files, want at least %d", n, len(files))
 	}
 }
 

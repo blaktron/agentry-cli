@@ -1,11 +1,13 @@
 package decode
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -299,29 +301,128 @@ func TestARepositorysInternalsAreCheckedButNeverDetected(t *testing.T) {
 	}
 }
 
-// The files inside .git count against the file cap like any other: they
-// are listed and checked, so they are not free.
-func TestARepositorysInternalsCountAgainstTheFileCap(t *testing.T) {
-	tools, _ := clamTools(t)
+// The files inside .git are listed and checked, so they are not free: they
+// count against a file cap, but one of their own. However many there are, and
+// though they sort before the working tree, the tree's files are read; and
+// they do not go uncounted.
+func TestARepositorysInternalsHaveAFileCapOfTheirOwn(t *testing.T) {
+	tools, logDir := clamTools(t)
 	in, out := t.TempDir(), t.TempDir()
-	for _, name := range []string{".git/HEAD", ".git/config", ".git/index", "notes.md"} {
+	for _, name := range []string{".git/HEAD", ".git/config", ".git/index", "main.go", "notes.md", "over.md"} {
 		write(t, in, name, []byte("x\n"))
 	}
 	rep, err := Decode(context.Background(), in, out, tools, Limits{MaxFiles: 2, ClamDB: "/clamav"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, refused := 0, 0
+	var kept, read, refused []string
 	for _, f := range rep.Files {
 		switch {
 		case f.Why == WhyRepository:
-			kept++
-		case f.Outcome == OutcomeRefused && strings.Contains(f.Reason, "file cap"):
-			refused++
+			kept = append(kept, f.Path)
+		case f.Outcome == OutcomeText:
+			read = append(read, f.Path)
+		case f.Outcome == OutcomeRefused && f.Reason == "past the 2-file cap":
+			refused = append(refused, f.Path)
 		}
 	}
-	if kept != 2 || refused != 2 {
-		t.Errorf("kept %d, refused at the cap %d; want 2 and 2: %+v", kept, refused, rep.Files)
+	if !slices.Equal(kept, []string{".git/HEAD", ".git/config"}) || !slices.Equal(read, []string{"main.go", "notes.md"}) || !slices.Equal(refused, []string{".git/index", "over.md"}) {
+		t.Errorf("kept %v, read %v, refused at the cap %v: %+v", kept, read, refused, rep.Files)
+	}
+	// Every file within the caps is checked.
+	list, err := os.ReadFile(filepath.Join(logDir, "list"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(strings.Fields(string(list))); n != 4 {
+		t.Errorf("clamscan's list names %d files, want the 4 within the caps:\n%s", n, list)
+	}
+}
+
+// An archive's members inside .git count against that cap too, in whatever
+// order the archive holds them: past it they are passed over, the archive
+// says it was not unpacked in full, and the members after them are read.
+// The other members' cap still stops the unpacking.
+func TestAnArchivedRepositorysTreeIsReadPastItsInternals(t *testing.T) {
+	tree := []string{"proj/.git/HEAD", "proj/.git/config", "proj/.git/index", "proj/.git/objects/ab/cd", "proj/main.go", "proj/notes.md"}
+	var entries []zipEntry
+	var headers []tar.Header
+	for _, n := range tree {
+		entries, headers = append(entries, zipEntry{name: n, body: n}), append(headers, reg(n, n))
+	}
+	linked := append([]tar.Header{{Name: "proj/.git/a", Linkname: "b", Typeflag: tar.TypeSymlink}, {Name: "proj/.git/b", Linkname: "c", Typeflag: tar.TypeSymlink}}, headers...)
+	for name, data := range map[string][]byte{
+		"p.zip": zipOf(t, entries...), "p.tar": tarOf(t, headers...), "p.tar.gz": gz(t, tarOf(t, headers...)), "p.7z": tarOf(t, headers...), "links.tar": tarOf(t, linked...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rep, got, _ := decodeArchives(t, Limits{MaxFiles: 3}, map[string][]byte{name: data})
+			if f := got[name]; f.Outcome != OutcomeUnpacked || f.Why != WhyTooMany {
+				t.Errorf("the archive: %+v", f)
+			}
+			for _, m := range []string{"proj/main.go", "proj/notes.md"} {
+				if got[name+"/"+m].Outcome != OutcomeText {
+					t.Errorf("%s was not read: %+v", m, rep.Files)
+				}
+			}
+			internals := 0
+			for p := range got {
+				if InRepository(p) {
+					internals++
+				}
+			}
+			if internals != 3 {
+				t.Errorf("%d members under .git listed, want the 3 within their cap: %+v", internals, rep.Files)
+			}
+		})
+	}
+	t.Run("the tree's own cap stops the unpacking", func(t *testing.T) {
+		rep, got, _ := decodeArchives(t, Limits{MaxFiles: 2}, map[string][]byte{"p.zip": zipOf(t, entries...)})
+		if f := got["p.zip"]; f.Outcome != OutcomeUnpacked || f.Why != WhyTooMany || got["p.zip/proj/main.go"].Outcome != OutcomeText || len(got) != 4 {
+			t.Errorf("%+v", rep.Files)
+		}
+	})
+	t.Run("what is read past in a stream is bounded", func(t *testing.T) {
+		lim, big := Limits{MaxFiles: 2, MaxUnpackedBytes: 4 << 10}, strings.Repeat("x", 5<<10)
+		files := map[string][]byte{
+			"p.tar": tarOf(t, reg(".git/HEAD", "x"), reg(".git/config", "x"), reg(".git/pack", big), reg("main.go", "x")),
+			"p.zip": zipOf(t, zipEntry{name: ".git/HEAD", body: "x"}, zipEntry{name: ".git/config", body: "x"}, zipEntry{name: ".git/pack", body: big}, zipEntry{name: "main.go", body: "x"}),
+		}
+		rep, got, _ := decodeArchives(t, lim, map[string][]byte{"p.tar": files["p.tar"]})
+		if _, read := got["p.tar/main.go"]; read || got["p.tar"].Why != WhyTooLarge {
+			t.Errorf("a tar: %+v", rep.Files)
+		}
+		// A zip's members are reached by its directory, so passing one over
+		// reads nothing of it.
+		rep, got, _ = decodeArchives(t, lim, map[string][]byte{"p.zip": files["p.zip"]})
+		if got["p.zip/main.go"].Outcome != OutcomeText || got["p.zip"].Why != WhyTooMany {
+			t.Errorf("a zip: %+v", rep.Files)
+		}
+	})
+	t.Run("an archive refused whole gives back what it counted", func(t *testing.T) {
+		bad := tarOf(t, reg("proj/.git/HEAD", "x"), reg("proj/a.md", "x"), reg("../out.md", "x"))
+		rep, got, _ := decodeArchives(t, Limits{MaxFiles: 2}, map[string][]byte{"a.tar": bad, "b/.git/HEAD": []byte("x"), "b/.git/config": []byte("x"), "c.md": []byte("x")})
+		if got["a.tar"].Why != WhyUnsafePath || got["b/.git/config"].Why != WhyRepository || got["c.md"].Outcome != OutcomeText {
+			t.Errorf("%+v", rep.Files)
+		}
+	})
+}
+
+func TestCapPool(t *testing.T) {
+	sources := []string{"repo"}
+	for _, c := range []struct {
+		rel, pool string
+		source    bool
+	}{
+		{"notes.md", "", false},
+		{".git/HEAD", "/.git", false},
+		{"bundle.zip/p/.git/HEAD", "/.git", false},
+		{"repo/main.go", "repo", true},
+		{"repo/a.zip/.git/HEAD", "repo/.git", true},
+		{"repository/main.go", "", false},
+	} {
+		if got := CapPool(c.rel, sources); got != c.pool || SourcePool(got) != c.source {
+			t.Errorf("CapPool(%q) = %q (a source's: %v), want %q (%v)", c.rel, got, SourcePool(got), c.pool, c.source)
+		}
 	}
 }
 
