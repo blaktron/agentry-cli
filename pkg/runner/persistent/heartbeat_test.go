@@ -298,6 +298,34 @@ func TestAHeartbeatSwitchedOffFiresNothing(t *testing.T) {
 	}
 }
 
+// A task's last time in another year is named with its year, to the agent as
+// to a person: in the missed tasks of a start in January, and in task_list.
+func TestATaskTimeInAnotherYearCarriesIt(t *testing.T) {
+	home := shortHome(t)
+	enableHeartbeat(t, home, true)
+	ts := Tasks{Version: tasksVersion, Checked: time.Date(2026, 12, 31, 7, 0, 0, 0, time.UTC), NextID: 1,
+		Tasks: []Task{{ID: "t1", Name: "Year end", Cron: "0 8 31 12 *", Zone: "UTC", Instruction: "Count the shelves.", State: TaskOn, MadeBy: TaskMadeByAgent,
+			LastFire: time.Date(2025, 12, 31, 8, 0, 0, 0, time.UTC), LastResult: "counted"}}}
+	if err := saveTasks(home, "assistant", ts); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2027, 1, 2, 9, 30, 0, 0, time.UTC)
+	st := &starter{}
+	sv := startTicking(t, home, st, &clock{t: now})
+	if err := sv.Send(context.Background(), "morning"); err != nil {
+		t.Fatal(err)
+	}
+	if turn := st.lastSegment().sentTurns()[0]; !strings.Contains(turn, `"Year end" (due Thu 31 Dec 2026 08:00)`) {
+		t.Errorf("the first turn: %q", turn)
+	}
+	if got := describeTasks(ts.Tasks, now); !strings.Contains(got, "last fired Wed 31 Dec 2025 08:00") {
+		t.Errorf("task_list: %q", got)
+	}
+	if got := describeTasks(ts.Tasks, time.Date(2025, 12, 31, 9, 0, 0, 0, time.UTC)); !strings.Contains(got, "last fired Wed 31 Dec 08:00") {
+		t.Errorf("task_list within the year: %q", got)
+	}
+}
+
 // TestATaskTurnHasTheRosterOfItsTime: a change pending when a task fires is
 // applied first, so the task's turn reaches the segment the roster says.
 func TestATaskTurnHasTheRosterOfItsTime(t *testing.T) {
