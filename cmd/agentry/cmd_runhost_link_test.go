@@ -207,7 +207,7 @@ func TestARunhostJobRelaysTheDesktopBindingToItsRun(t *testing.T) {
 	if !found {
 		t.Fatalf("the run is not handed the binding: %v", args)
 	}
-	values := runhostJobValues(j)
+	values := runhostJobValues(j, "")
 	masked := false
 	for _, v := range values {
 		if v == "tok-abcdef" {

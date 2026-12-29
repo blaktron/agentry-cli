@@ -1,14 +1,20 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/compile"
+	"github.com/blaktron/agentry-cli/pkg/runner/session"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 )
@@ -224,5 +230,142 @@ func TestRedactorMasksARemoteServersBearer(t *testing.T) {
 	r := newRedactor("tok-0123456789", values, nil)
 	if got := r.String("Authorization: Bearer " + remoteBearer + " and " + gatewayMask(remoteBearer)); got != "Authorization: Bearer [redacted] and [redacted]" {
 		t.Fatalf("String = %q", got)
+	}
+}
+
+// A receipt line is JSON, so a value stands in it with JSON's escapes; it
+// is masked there as it is in plain text, and the line stays JSON.
+func TestRedactorMasksAValueInsideJSON(t *testing.T) {
+	for _, v := range []string{"postgres://app:pa55word@db.example/x?sslmode=require&application_name=a", `pa"ss-word-123456`, `CORP\svc-Pa55word!!`, "abc<def>ghijklmno", "pässwörd-12345", "ghp_abcdefghijklmnop"} {
+		r := newRedactor("tok-0123456789", nil, nil)
+		r.add(v)
+		config, _ := json.Marshal(map[string]string{"password": v})
+		line, _ := json.Marshal(map[string]string{"text": "it is " + v + " in " + string(config)})
+		var got struct{ Text string }
+		if err := json.Unmarshal([]byte(r.String(string(line))), &got); err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+		if want := `it is [redacted] in {"password":"[redacted]"}`; got.Text != want {
+			t.Errorf("%s: %q, want %q", v, got.Text, want)
+		}
+	}
+}
+
+// A value the harness streams over several lines is in none of them, nor in
+// the text they join into; the lines keep their number and their order.
+func TestARunsEventsMaskAValueStreamedInPieces(t *testing.T) {
+	p, f, secret := toolRunFake(t)
+	lines := []string{`{"type":"agent_choice","content":"the token "}`}
+	for _, c := range strings.Split(secret, "") {
+		lines = append(lines, `{"type":"agent_choice","content":"`+c+`"}`)
+	}
+	lines = append(lines, `{"type":"agent_choice","content":" is se"}`, `{"type":"stream_stopped","usage":{"input_tokens":100,"output_tokens":40,"cost":0.05}}`)
+	f.Foreground["-agent"].Stdout = strings.Join(lines, "\n") + "\n"
+	var tee bytes.Buffer
+	p.Events = &tee
+	env, err := Run(context.Background(), f, p)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	kept, err := os.ReadFile(filepath.Join(env.Receipts.Dir, "events.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tee.String() != string(kept) {
+		t.Errorf("the tee has\n%s\nthe receipt\n%s", tee.String(), kept)
+	}
+	joined, n := "", 0
+	for _, l := range strings.Split(strings.TrimSpace(string(kept)), "\n") {
+		var ev struct{ Content string }
+		if err := json.Unmarshal([]byte(l), &ev); err != nil {
+			t.Fatal(err)
+		}
+		joined += ev.Content
+		n++
+	}
+	if want := "the token [redacted] is se"; joined != want || n != len(lines) {
+		t.Errorf("%d lines that join into %q, want %d and %q", n, joined, len(lines), want)
+	}
+}
+
+// A session's chunks are masked across events, in their text and in the
+// harness's line behind it; an event of another kind lets the chunks that
+// wait go ahead of it, and is itself never held.
+func TestASessionsChunksMaskAValueInPieces(t *testing.T) {
+	const secret = "sekret-value-1234"
+	s := &liveSession{events: make(chan session.Event, 16), done: make(chan struct{}), redact: newRedactor("", map[string]string{"K": secret}, nil), p: Params{Plan: &spec.Plan{}}}
+	chunk := func(text string) {
+		s.emit(session.Event{Kind: session.KindAssistantText, Text: text, Raw: json.RawMessage(`{"type":"text","text":"` + text + `"}`)})
+	}
+	chunk("it is sekret")
+	if len(s.events) != 0 {
+		t.Fatal("a chunk that could begin the value did not wait")
+	}
+	chunk("-value")
+	chunk("-1234, yes")
+	chunk(" and se")
+	s.emit(session.Event{Kind: session.KindQuestion, Text: "go on, sekret?"})
+	s.emit(session.Event{Kind: session.KindOverseer, Text: "Checked", Detail: "it said " + secret})
+	chunk("last se")
+	s.ended = true
+	s.emit(session.Event{Kind: session.KindSessionEnd})
+	close(s.events)
+	var got []string
+	for ev := range s.events {
+		got = append(got, string(ev.Kind)+"|"+ev.Text+ev.Detail+"|"+string(ev.Raw))
+	}
+	want := []string{
+		`assistant_text|it is [redacted]|{"type":"text","text":"it is [redacted]"}`,
+		`assistant_text||{"type":"text","text":""}`,
+		`assistant_text|, yes|{"type":"text","text":", yes"}`,
+		`assistant_text| and se|{"type":"text","text":" and se"}`,
+		`question|go on, sekret?|`,
+		`overseer|Checkedit said [redacted]|`,
+		`assistant_text|last se|{"type":"text","text":"last se"}`,
+		`session_end||`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("events\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(s.log) != len(want) {
+		t.Errorf("the log holds %d events, want %d", len(s.log), len(want))
+	}
+}
+
+// Chunks keep their order whoever lets them go: one that waited is sent by
+// the next event's emit, which can be another goroutine's.
+func TestChunksThatWaitKeepTheirOrder(t *testing.T) {
+	s := &liveSession{events: make(chan session.Event), done: make(chan struct{}), redact: newRedactor("", map[string]string{"K": "sekret-value-1234"}, nil), p: Params{Plan: &spec.Plan{}}}
+	const n = 500
+	var emitters sync.WaitGroup
+	emitters.Go(func() {
+		for i := range n {
+			s.emit(session.Event{Kind: session.KindAssistantText, Text: fmt.Sprintf("%d se", i)})
+		}
+	})
+	emitters.Go(func() {
+		for range n {
+			s.emit(session.Event{Kind: session.KindNotice, Text: "a notice"})
+		}
+	})
+	go func() {
+		emitters.Wait()
+		s.emit(session.Event{Kind: session.KindSessionEnd})
+		close(s.events)
+	}()
+	next, notices := 0, 0
+	for ev := range s.events {
+		switch ev.Kind {
+		case session.KindAssistantText:
+			if want := fmt.Sprintf("%d se", next); ev.Text != want {
+				t.Fatalf("chunk %q, want %q", ev.Text, want)
+			}
+			next++
+		case session.KindNotice:
+			notices++
+		}
+	}
+	if next != n || notices != n {
+		t.Fatalf("%d chunks and %d notices arrived, want %d of each", next, notices, n)
 	}
 }

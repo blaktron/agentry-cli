@@ -24,6 +24,7 @@ import (
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
+	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
 	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
@@ -356,6 +357,10 @@ type liveSession struct {
 	start  time.Time
 	runID  string
 	redact *redactor
+	// pieces masks a value that streams over several events; ready are the
+	// events it has let go, for the emit under way to send. Both under mu.
+	pieces *secretmask.Stream
+	ready  []session.Event
 
 	budgets spec.SessionBudgets
 
@@ -383,6 +388,10 @@ type liveSession struct {
 	stderrPath       string
 
 	events chan session.Event
+	// emitMu is one emit at a time, its sends included: an event that
+	// waited is sent by a later emit, which can be another goroutine's, and
+	// still goes ahead of what came after it. Taken before mu.
+	emitMu sync.Mutex
 	// eventsMu orders emit's send against End's close(events);
 	// eventsClosed is set under it when the channel closes.
 	eventsMu     sync.RWMutex
@@ -1580,30 +1589,41 @@ func (s *liveSession) watch() {
 	}
 }
 
-// emit records an event (redacted) and delivers it to the consumer.
+// emit records an event (redacted) and delivers it to the consumer. A
+// streamed chunk that ends in what could be the start of a secret value
+// waits for the event after it, so that a value streamed over several
+// chunks is masked in each; every other event leaves at once, behind the
+// chunks that waited.
 func (s *liveSession) emit(ev session.Event) {
 	ev.Time = time.Now().UTC()
-	ev.Text = s.redact.String(ev.Text)
-	if len(ev.Raw) > 0 {
-		raw := []byte(ev.Raw)
-		if s.p.Plan.Capabilities.Desktop.HasComputerUse() {
-			raw = dropImages(raw)
-		}
-		ev.Raw = json.RawMessage(s.redact.String(string(raw)))
+	if len(ev.Raw) > 0 && s.p.Plan.Capabilities.Desktop.HasComputerUse() {
+		ev.Raw = dropImages(ev.Raw)
 	}
+	s.emitMu.Lock()
+	defer s.emitMu.Unlock()
 	s.mu.Lock()
 	if s.ended && ev.Kind != session.KindSessionEnd {
 		s.mu.Unlock()
 		return
 	}
-	s.log = append(s.log, ev)
 	if ev.Kind == session.KindAssistantText || ev.Kind == session.KindToolCall || ev.Kind == session.KindUserTurn {
 		s.lastActivity = time.Now()
 	}
-	if s.eventsFile != nil {
-		if b, err := json.Marshal(ev); err == nil {
-			_, _ = s.eventsFile.Write(append(b, '\n'))
-		}
+	if s.pieces == nil {
+		s.pieces = s.redact.stream()
+	}
+	// KindOther is where the harness's reasoning and the pieces of a
+	// call's arguments pass, in Raw.
+	if ev.Kind == session.KindAssistantText || ev.Kind == session.KindOther {
+		s.pieces.Add(&ev.Text, (*[]byte)(&ev.Raw), func() { s.ready = append(s.ready, ev) })
+	} else {
+		s.pieces.Flush()
+		s.ready = append(s.ready, ev)
+	}
+	ready := s.ready
+	s.ready = nil
+	for i := range ready {
+		s.record(&ready[i])
 	}
 	s.mu.Unlock()
 	// Ordered against End's close of the channel: a send that loses the
@@ -1611,12 +1631,30 @@ func (s *liveSession) emit(ev session.Event) {
 	// leaves when done closes, which End does before it closes events.
 	s.eventsMu.RLock()
 	defer s.eventsMu.RUnlock()
-	if s.eventsClosed {
-		return
+	for _, ev := range ready {
+		if s.eventsClosed {
+			return
+		}
+		select {
+		case s.events <- ev:
+		case <-s.done:
+		}
 	}
-	select {
-	case s.events <- ev:
-	case <-s.done:
+}
+
+// record masks one event and keeps it in the log and the events receipt;
+// mu is held.
+func (s *liveSession) record(ev *session.Event) {
+	ev.Text = s.redact.String(ev.Text)
+	ev.Detail = s.redact.String(ev.Detail)
+	if len(ev.Raw) > 0 {
+		ev.Raw = json.RawMessage(s.redact.String(string(ev.Raw)))
+	}
+	s.log = append(s.log, *ev)
+	if s.eventsFile != nil {
+		if b, err := json.Marshal(ev); err == nil {
+			_, _ = s.eventsFile.Write(append(b, '\n'))
+		}
 	}
 }
 

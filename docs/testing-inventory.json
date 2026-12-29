@@ -1853,6 +1853,7 @@
           "path": "cmd/agentry/cmd_runhost_job_test.go",
           "tests": [
             "TestARunhostJobsSecretsLeaveNoFileBehind",
+            "TestARunhostMasksAJobsValuesInsideJSON",
             "TestARunhostJobRunsAndLeavesOnlyItsSealedOutput",
             "TestTheRunhostHoldsTheJobsNamesToTheArchive",
             "TestARunhostJobNeedsTheGVisorPolicy",
@@ -2985,6 +2986,27 @@
             "source/file contract",
             "real-time wait"
           ]
+        }
+      ]
+    },
+    {
+      "owner": "internal/secretmask",
+      "behavior": "A run's secret values found in what the run writes: in plain text, as JSON writes them, and in text a harness streams in pieces",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "internal/secretmask/secretmask_test.go",
+          "tests": [
+            "TestSpellingsCoverAValueInsideJSON",
+            "TestStreamMasksAValueInPieces",
+            "TestStreamMasksAnEscapedValueInPieces",
+            "TestStreamHoldsOnlyWhatCouldStartAValue",
+            "TestStreamMasksTheTextAndItsLine"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -8490,7 +8512,10 @@
             "TestRedactionNoteReadsServerScopedSecrets",
             "TestRedactorMasksTheGatewaysPartialMask",
             "TestGatewaySecretListingKeepsNoCharacterOfTheValue",
-            "TestRedactorMasksARemoteServersBearer"
+            "TestRedactorMasksARemoteServersBearer",
+            "TestRedactorMasksAValueInsideJSON",
+            "TestARunsEventsMaskAValueStreamedInPieces",
+            "TestASessionsChunksMaskAValueInPieces"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -10655,6 +10680,7 @@
             "TestStopFromAMessengerInterruptsTheTurn",
             "TestApprovalNeverAnsweredFromAMessenger",
             "TestMessengerReplyMaskedBeforeSplit",
+            "TestMaskValuesInsideJSON",
             "TestMessengerOutboundRateCapped",
             "TestMessengerReceiptsEveryMessage",
             "TestPolicyRefusesAMessenger",
