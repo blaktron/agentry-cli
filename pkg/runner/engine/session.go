@@ -294,6 +294,9 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 	if line := modelHostsLine(rd.modelHosts); line != "" {
 		env.CapabilitiesEnforced["llm-proxy.hosts"] = line
 	}
+	if rd.refusedTools != "" {
+		env.CapabilitiesEnforced[refusedToolsKey] = rd.refusedTools
+	}
 	if infraErr != nil {
 		env.CapabilitiesEnforced["daemon"] = daemonLine(rd)
 		return fail(withRefusals(infraErr, rd))

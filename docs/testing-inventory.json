@@ -8500,6 +8500,21 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/refusedtools_test.go",
+          "tests": [
+            "TestAToolTheGatewayCannotServeIsNamedAndTheRunGoesOn",
+            "TestOnlyTheGatewaysOwnLineNamesARefusedTool",
+            "TestAGatewayThatStopsOnAToolNamesItAndItsServer",
+            "TestTheServerOfAToolTheGatewayStoppedOnIsFoundByItsListing"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/restart_test.go",
           "tests": [
             "TestAnEarlyEndAfterAToolCallStartsTheHarnessAgain",

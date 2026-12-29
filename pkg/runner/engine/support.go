@@ -183,6 +183,9 @@ type runDirs struct {
 	// a host-run harness uses; empty for a container harness.
 	hostGatewayURL string
 	hostProxyURL   string
+	// refusedTools is the receipt's line for the declared servers' tools the
+	// gateway could not serve (refusedtools.go); "" when it served them all.
+	refusedTools string
 	// secretsAbsent are the optional secrets the run goes without, for the
 	// System Prompt's spec.PHSecretsAbsent; set once its secrets resolve.
 	secretsAbsent []string

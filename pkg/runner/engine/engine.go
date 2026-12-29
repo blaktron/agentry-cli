@@ -648,6 +648,9 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	if line := modelHostsLine(rd.modelHosts); line != "" {
 		env.CapabilitiesEnforced["llm-proxy.hosts"] = line
 	}
+	if rd.refusedTools != "" {
+		env.CapabilitiesEnforced[refusedToolsKey] = rd.refusedTools
+	}
 	if err != nil {
 		env.CapabilitiesEnforced["daemon"] = daemonLine(rd)
 		return fail(env, redact, withRefusals(err, rd))
@@ -1138,6 +1141,11 @@ func startInfra(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	}
 	code, perr := dockerx.RunForegroundUnder(ctx, d, probeSpec, "gateway's health probe", nil, listing, p.Stderr)
 	if perr != nil || code != 0 {
+		if logs, err := d.Logs(ctx, gwName, dockerx.LogsAll); err == nil {
+			if err := toolThatStoppedTheGateway(ctx, d, p, rd, runID, logs, listServerTools); err != nil {
+				return Classify(ExitGateway, err)
+			}
+		}
 		diag := gatewayDiagnostics(ctx, d, gwName)
 		if perr == nil {
 			perr = fmt.Errorf("gateway health probe failed (exit %d)", code)
@@ -1186,6 +1194,7 @@ func startInfra(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	if err := checkToolFilters(ctx, d, p, rd, runID, logs, listServerTools); err != nil {
 		return Classify(ExitGateway, withRefusals(err, rd))
 	}
+	rd.refusedTools = noteRefusedTools(p.Stderr, logs, p.Plan.MCPServers)
 	// The host link checks each target host's sign-in before it serves:
 	// a refusal stops the run here, with its reason.
 	if p.Plan.HostLink != nil {
