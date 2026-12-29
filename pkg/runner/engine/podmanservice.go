@@ -196,7 +196,9 @@ func removeServiceTempDir(socket string) {
 // reused pid is never signalled), its own command line is a podman binary
 // running the `system service` subcommand, and that command line names
 // the run's own socket, so the service of another run is never ended by a
-// record naming its pid. The record always goes. Off Linux no start time or
+// record naming its pid. The record of a run named by a plain id always
+// goes, one that does not parse or names no process (a pid of zero or less)
+// too, for which nothing is signalled. Off Linux no start time or
 // command line can be read, so no process is touched there. Best effort:
 // nothing here fails the sweep. Exported for the desktop app, whose own
 // sweeps reach a dead run's directory the same way.
@@ -210,14 +212,17 @@ func StopLeftPodmanService(dir, runnerHome, runID string) {
 		return
 	}
 	var rec podmanServiceRecord
-	if json.Unmarshal(b, &rec) != nil || rec.PID <= 0 {
-		return
+	if json.Unmarshal(b, &rec) != nil {
+		// What it did hold is not believed in part.
+		rec = podmanServiceRecord{}
 	}
 	socket := filepath.Clean(rec.Socket)
 	if serviceSocketOfRun(socket, dir, runnerHome, runID) {
-		if start, ok := owner.StartTime(rec.PID); ok && start == rec.Start && isPodmanServiceProcess(rec.PID, socket) {
-			if p, err := os.FindProcess(rec.PID); err == nil {
-				stopProcess(p, nil)
+		if rec.PID > 0 {
+			if start, ok := owner.StartTime(rec.PID); ok && start == rec.Start && isPodmanServiceProcess(rec.PID, socket) {
+				if p, err := os.FindProcess(rec.PID); err == nil {
+					stopProcess(p, nil)
+				}
 			}
 		}
 		_ = removal.Remove(socket, false)
