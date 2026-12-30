@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -429,6 +430,17 @@ func TestAMessageSentDuringATurnJoinsItAfterTheCallsResult(t *testing.T) {
 	sent := make(chan error, 1)
 	go func() { sent <- s.Send(ctx, "what does the note say?") }()
 	<-inCall
+	// The session records what the harness says as it reads it, which can be
+	// after the tool has begun: the call is on record before the message is
+	// sent, so that the record's order is the one things happened in.
+	onRecord := func() bool {
+		return slices.ContainsFunc(get(), func(ev session.Event) bool { return ev.Kind == session.KindToolCall })
+	}
+	for deadline := time.Now().Add(30 * time.Second); !onRecord(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the call was never recorded")
+		}
+	}
 	// While the tool runs: the person's message, and a file they add.
 	if err := st.Steer(ctx, "also tell me whether it gives today's date"); err != nil {
 		t.Fatalf("steer: %v", err)

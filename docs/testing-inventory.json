@@ -4658,6 +4658,7 @@
             "TestAReleaseSignedByACurrentKeyVerifies",
             "TestEveryWrongReleaseIsRefused",
             "TestAKeyWhoseStatedIDIsNotItsOwnIsRefused",
+            "TestAKeyThatIsNotEdDSAIsRefused",
             "TestFetchChecksTheSignatureAndTheBinary",
             "TestAPublishedReleaseVerifiesAgainstThePublishersKeys",
             "TestCompareVersions",
@@ -5389,6 +5390,24 @@
           "dependencyHints": []
         },
         {
+          "path": "pkg/runner/adapter/copilot_recording_test.go",
+          "tests": [
+            "TestTheDriverStillSpeaksTheRecordedCopilot",
+            "TestRecordCopilotSession"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "real docker daemon",
+            "HTTP transport",
+            "child process",
+            "source/file contract",
+            "explicit skip"
+          ]
+        },
+        {
           "path": "pkg/runner/adapter/copilot_resume_test.go",
           "tests": [
             "TestAPersistentCopilotKeepsItsHomeOnTheSessionStore",
@@ -5779,7 +5798,9 @@
           "fixtureEntryPoint": false,
           "dependencyHints": [
             "docker interface (real or fake)",
+            "real docker daemon",
             "HTTP transport",
+            "child process",
             "explicit skip"
           ]
         }
@@ -12554,6 +12575,8 @@
             "TestAnUpkeepTurnIsOneLineNotThePersonsMessage",
             "TestTheAgentsOwnTurnIsFaint",
             "TestUpkeepLine",
+            "TestTheColoursFollowTheTerminalsBackground",
+            "TestTheChatIsOnTheAlternateScreen",
             "TestEscAndTheQuitCommandsLeaveTheChatAndOnlyFinishAsksForAResult",
             "TestTheInputLineSendsOneTurnAtATime",
             "TestTheSlashCommandsOfTheChat",
@@ -12568,6 +12591,7 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
+            "real-time wait",
             "explicit skip"
           ]
         }

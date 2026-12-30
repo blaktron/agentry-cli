@@ -4,9 +4,9 @@ Generated from the Agentry CLI's code by its tests; do not edit by hand. These a
 
 ## Declared MCP servers
 
-- npm servers install and run on `ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb`: Node 26.14.0.
-- PyPI servers install and run on `ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e`: Python 3.15.2.
-- A PyPI server whose `requires_python` excludes Python 3.15.2 but admits the previous line installs and runs on `ghcr.io/blaktron/agentry-python-slim:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604`: Python 3.14.10. One that admits neither is refused.
+- npm servers install and run on `ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33`: Node 26.15.1.
+- PyPI servers install and run on `ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a`: Python 3.15.3.
+- A PyPI server whose `requires_python` excludes Python 3.15.3 but admits the previous line installs and runs on `ghcr.io/blaktron/agentry-python-slim:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0`: Python 3.14.11. One that admits neither is refused.
 - The npm image is Alpine Linux, whose C library is musl. The PyPI image is Debian, whose C library is glibc, so a package's `manylinux` wheels install.
 - npm installs run with `--ignore-scripts`; PyPI installs take wheels only (`--only-binary=:all:`), for the server and every dependency.
 - A QuickAgent declares at most 8 MCP servers.

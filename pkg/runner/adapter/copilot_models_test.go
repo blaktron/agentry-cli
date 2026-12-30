@@ -65,11 +65,12 @@ func TestACopilotPlansModelsAreListedThroughCopilotCLI(t *testing.T) {
 	if len(tokensGiven) != 1 || tokensGiven[0]["accessToken"] != "ghu_initialtoken0000" || len(k.asked) != 1 || k.asked[0] {
 		t.Fatalf("the token: given %v, asked %v", tokensGiven, k.asked)
 	}
-	if servers, ok := create["mcpServers"].(map[string]any); !ok || len(servers) != 0 {
-		t.Fatalf("a list session has MCP servers: %v", create["mcpServers"])
+	if servers, ok := setting(create, "mcp", "servers").(map[string]any); !ok || len(servers) != 0 {
+		t.Fatalf("a list session has MCP servers: %v", create["mcp"])
 	}
-	if strings.Join(anyStrings(create["availableTools"]), ",") != "mcp:*" || create["enableSessionTelemetry"] != false ||
-		create["requestPermission"] != true || create["enableSkills"] != false || create["gitHubTokenProviderRegistrationId"] == "" {
+	if id, _ := setting(create, "github", "tokenProviderRegistrationId").(string); id == "" ||
+		strings.Join(anyStrings(setting(create, "tools", "availableTools")), ",") != "mcp:*" || setting(create, "github", "telemetryEnabled") != false ||
+		setting(create, "permissions", "request") != true || setting(create, "skills", "enabled") != false {
 		t.Fatalf("session.create %v", create)
 	}
 	// The token reached Copilot CLI through the callback alone.

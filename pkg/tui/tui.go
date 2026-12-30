@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/session"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
@@ -58,8 +58,8 @@ type Outcome struct {
 // returns how. It never calls End: the caller does, so the envelope and
 // receipts are written after the screen is restored.
 func Run(ctx context.Context, s session.Session, opts Options, in io.Reader, out io.Writer) (Outcome, error) {
-	m := newModel(s, opts)
-	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out), tea.WithAltScreen())
+	m := newModel(s, opts, newStyles(true))
+	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
 	final, err := p.Run()
 	if err != nil && ctx.Err() == nil {
 		return Outcome{}, err
@@ -117,25 +117,30 @@ type styles struct {
 	user, assistant, runner, tool, dim, status, warn lipgloss.Style
 }
 
-func newStyles() styles {
+// newStyles are the chat's styles for a dark or a light terminal.
+func newStyles(dark bool) styles {
+	pick := lipgloss.LightDark(dark)
+	blue := pick(lipgloss.Color("#1d4ed8"), lipgloss.Color("#93c5fd"))
+	grey := pick(lipgloss.Color("#6b7280"), lipgloss.Color("#9ca3af"))
+	amber := pick(lipgloss.Color("#b45309"), lipgloss.Color("#fbbf24"))
 	return styles{
-		user:      lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#1d4ed8", Dark: "#93c5fd"}),
+		user:      lipgloss.NewStyle().Bold(true).Foreground(blue),
 		assistant: lipgloss.NewStyle(),
-		runner:    lipgloss.NewStyle().Italic(true).Foreground(lipgloss.AdaptiveColor{Light: "#6b7280", Dark: "#9ca3af"}),
-		tool:      lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#6b7280", Dark: "#9ca3af"}),
+		runner:    lipgloss.NewStyle().Italic(true).Foreground(grey),
+		tool:      lipgloss.NewStyle().Foreground(grey),
 		dim:       lipgloss.NewStyle().Faint(true),
 		status:    lipgloss.NewStyle().Reverse(true),
-		warn:      lipgloss.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#b45309", Dark: "#fbbf24"}),
+		warn:      lipgloss.NewStyle().Bold(true).Foreground(amber),
 	}
 }
 
-func newModel(s session.Session, opts Options) model {
+func newModel(s session.Session, opts Options, st styles) model {
 	ti := textinput.New()
 	ti.Prompt = "> "
 	ti.Placeholder = "message the agent, or /help"
 	ti.CharLimit = 8000
 	ti.Focus()
-	m := model{s: s, opts: opts, input: ti, styles: newStyles(), lastTurn: time.Now()}
+	m := model{s: s, opts: opts, input: ti, styles: st, lastTurn: time.Now()}
 	if !opts.HasTask && strings.TrimSpace(opts.Opening) != "" {
 		m.lines = append(m.lines, m.styles.assistant.Render("Agent: "+opts.Opening))
 	}
@@ -144,7 +149,7 @@ func newModel(s session.Session, opts Options) model {
 }
 
 func (m model) Init() tea.Cmd {
-	return tea.Batch(textinput.Blink, waitEvent(m.s), tick())
+	return tea.Batch(textinput.Blink, tea.RequestBackgroundColor, waitEvent(m.s), tick())
 }
 
 func waitEvent(s session.Session) tea.Cmd {
@@ -170,28 +175,35 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h = 3
 		}
 		if !m.ready {
-			m.vp = viewport.New(msg.Width, h)
+			m.vp = viewport.New(viewport.WithWidth(msg.Width), viewport.WithHeight(h))
 			m.ready = true
 		} else {
-			m.vp.Width, m.vp.Height = msg.Width, h
+			m.vp.SetWidth(msg.Width)
+			m.vp.SetHeight(h)
 		}
-		m.input.Width = msg.Width - 4
+		m.input.SetWidth(msg.Width - 4)
 		m.refresh()
 		return m, nil
 
-	case tea.KeyMsg:
-		switch msg.Type {
-		case tea.KeyCtrlC, tea.KeyEsc:
+	case tea.BackgroundColorMsg:
+		// The terminal's answer to Init's question. One that does not
+		// answer keeps the dark terminal's colours.
+		m.styles = newStyles(msg.IsDark())
+		return m, nil
+
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "ctrl+c", "esc":
 			m.quitting = true
 			return m, tea.Quit
-		case tea.KeyEnter:
+		case "enter":
 			text := strings.TrimSpace(m.input.Value())
 			if text == "" {
 				return m, nil
 			}
 			m.input.SetValue("")
 			return m.submit(text)
-		case tea.KeyPgUp, tea.KeyPgDown, tea.KeyUp, tea.KeyDown:
+		case "pgup", "pgdown", "up", "down":
 			var cmd tea.Cmd
 			m.vp, cmd = m.vp.Update(msg)
 			return m, cmd
@@ -503,7 +515,7 @@ func (m *model) refresh() {
 	if m.streaming.Len() > 0 {
 		body += "\n" + m.agentLine(m.streaming.String())
 	}
-	m.vp.SetContent(wrap(body, m.vp.Width))
+	m.vp.SetContent(wrap(body, m.vp.Width()))
 	m.vp.GotoBottom()
 }
 
@@ -548,7 +560,16 @@ func (m model) statusLine() string {
 	return fmt.Sprintf(" %s · interactive · %s · %s · %s%s%s ", m.opts.Ref, turns, tools, cost, idle, state)
 }
 
-func (m model) View() string {
+// View draws the chat on the terminal's alternate screen, so leaving it
+// restores what was there.
+func (m model) View() tea.View {
+	v := tea.NewView(m.screen())
+	v.AltScreen = true
+	return v
+}
+
+// screen is the chat's text: empty once it is left.
+func (m model) screen() string {
 	if !m.ready {
 		return "starting…"
 	}

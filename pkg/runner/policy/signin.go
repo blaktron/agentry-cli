@@ -104,7 +104,7 @@ func SignInTokenRoute(hp HarnessPolicy) string {
 // endpoint, which only the CLI talks to. Claude Code keeps and refreshes
 // its own sign-in in its directory, so a Claude run reaches
 // Anthropic's API and the host its refresh goes to (platform.claude.com,
-// Claude Code's TOKEN_URL in 2.1.322), and nothing of claude.ai.
+// Claude Code's TOKEN_URL in 2.1.358), and nothing of claude.ai.
 var signInEndpoints = map[string][]string{
 	KeyKindChatGPTPlan:  {"api.openai.com:443"},
 	KeyKindClaudeSignIn: {"api.anthropic.com:443", "platform.claude.com:443"},
@@ -319,7 +319,7 @@ func (h HarnessImage) validate(adapterName string) error {
 // artifact it is built from.
 //
 // codex-image: agentry-dockerimages' Codex harness image, OpenAI's
-// Codex CLI 0.174.0 release binary verified against OpenAI's signature,
+// Codex CLI 0.180.0 release binary verified against OpenAI's signature,
 // amd64 and arm64, signed keyless by that repository's codex workflow on
 // main (agentry-cli's CI verifies this digest against that identity,
 // scripts/verify-codex-image.sh). A Codex bump re-records the adapter's
@@ -340,9 +340,9 @@ func (h HarnessImage) validate(adapterName string) error {
 // download to the checksum it names. A bump adds the release there and
 // re-records the adapter's conformance before this pin moves.
 var DefaultHarnessImages = map[string]HarnessImage{
-	"copilot-image": {Ref: "agentry-copilot:1.0.95", Artifact: "sha256:fd36c0e57ae6285ccd9cff306fbcdf114343c44f968ff2364fa7fd1a4dc4b7bf"},
-	"codex-image":   {Ref: "ghcr.io/blaktron/agentry-codex:0.174.0-2026.12.06.5@sha256:0b98fd5c46025228c548dfd6f7e45f0146538024359b32a6d7027540a9cc5232"},
-	"claude-image":  {Ref: "agentry-claude-code:2.1.322", Artifact: "sha512-oP7oW4vM5DREWfL1jn4JSGlmLcrJ5QmppgADrVNJBUPiC1mQ5YvRrke0on+YZ/3QhKIaCJtdr6jPvehcAQIHLQ=="},
+	"copilot-image": {Ref: "agentry-copilot:1.0.129", Artifact: "sha256:9c6645bbda3dee56b9d0059a654de521f7a117ec08719c84f1f6652d4ed7a6c9"},
+	"codex-image":   {Ref: "ghcr.io/blaktron/agentry-codex:0.180.0-2026.12.30.7@sha256:95c60b91253e64961719ad9524ff62ea1d1855bc8e0c4762c33ea3c2e219e689"},
+	"claude-image":  {Ref: "agentry-claude-code:2.1.358", Artifact: "sha512-vOhjx8df1dHH0dG1bIX7ww+xQaYmbZYbAgwHYNZzLPq78/iDfGthO9tBUbtu2sSuLacgtzAUTRrjlXWq/KfX6A=="},
 }
 
 // HarnessImageFor is the harness image adapterName runs in, from

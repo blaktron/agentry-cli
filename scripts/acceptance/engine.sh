@@ -46,11 +46,11 @@ cd "$(dirname "$0")/../.." || exit 1
 AGENTRY=${AGENTRY:-bin/agentry}
 [ -x "$AGENTRY" ] || make build >/dev/null
 AGENTRY=$(cd "$(dirname "$AGENTRY")" && pwd)/$(basename "$AGENTRY")
-# The probe image is the project's own copy of alpine 3.22 in GHCR, pinned by
+# The probe image is the project's own copy of alpine 3.25 in GHCR, pinned by
 # digest like the runtime images: an anonymous pull from Docker Hub is rate
 # limited on a shared address, and then every step fails before it tests the
 # engine.
-IMG=${ENGINE_PROBE_IMAGE:-ghcr.io/blaktron/agentry-alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc}
+IMG=${ENGINE_PROBE_IMAGE:-ghcr.io/blaktron/agentry-alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e}
 
 if [ "${AGENTRY_ENGINE:-}" = podman ]; then
   C=${AGENTRY_PODMAN:-podman}

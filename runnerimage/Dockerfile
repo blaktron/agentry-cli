@@ -43,7 +43,7 @@
 # --build-arg RUNTIME_IMAGE=… and naming the result in the policy's
 # images.runner. Nothing in policy.yaml changes it.
 ARG GO_IMAGE=ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
-ARG RUNTIME_IMAGE=ghcr.io/blaktron/agentry-alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+ARG RUNTIME_IMAGE=ghcr.io/blaktron/agentry-alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # export_pdf's renderer: agentry-dockerimages' files-only image of Typst
 # built from pinned source without its package downloader, the Noto fonts
 # for every script, the report designs' fourteen open-licence families and
@@ -51,13 +51,13 @@ ARG RUNTIME_IMAGE=ghcr.io/blaktron/agentry-alpine:3.25@sha256:69447917796609cfd4
 # (scripts/verify-typst-image.sh holds the pin to that signature). Like
 # RUNTIME_IMAGE it has no policy field: repointing it means building this
 # context yourself.
-ARG TYPST_IMAGE=ghcr.io/blaktron/agentry-typst:2026.12.06.5@sha256:38f85de76751d3d69e774d3cded6921ba7778d824c3d0ba6386ef980669f0a2a
+ARG TYPST_IMAGE=ghcr.io/blaktron/agentry-typst:2026.12.30.6@sha256:0e1aa28f569dd6d3ecc6f7340592cfea54704ce1daa5bf9d4d21161f7790c13c
 # grep and glob's search engine: agentry-dockerimages' files-only image of
 # ripgrep 16.0.0 built from pinned source with its default features (no
 # PCRE2), static, signed by its ripgrep workflow on main
 # (scripts/verify-ripgrep-image.sh holds the pin to that signature). Like
 # TYPST_IMAGE it has no policy field.
-ARG RIPGREP_IMAGE=ghcr.io/blaktron/agentry-ripgrep:2026.12.06.4@sha256:1bd1ddf20c022996446fd154dbd1b0b1276cd62b37866467474e4bde962ff802
+ARG RIPGREP_IMAGE=ghcr.io/blaktron/agentry-ripgrep:2026.12.30.5@sha256:b9885518e102ad514e44b2456c9060a75f34ed84a35e9395676fab0251a09041
 FROM ${TYPST_IMAGE} AS typst
 FROM ${RIPGREP_IMAGE} AS ripgrep
 
@@ -86,7 +86,9 @@ LABEL org.agentry.image=runner
 # ca-certificates: fetch and probe speak TLS from inside this image; the
 # llm-proxy only tunnels, but the CA bundle costs nothing and removes a
 # whole class of "works on host, fails in container" reports.
-RUN apk add --no-cache ca-certificates
+# The base's own packages are taken at the ones Alpine serves now: the base
+# is rebuilt less often than they are.
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 COPY --from=build /agentry-runner /usr/local/bin/agentry-runner
 # Outside every bin directory (toolsrv.TypstDir): an exec image's minimize
 # keeps it, and no declared command finds it on a PATH. The licences travel

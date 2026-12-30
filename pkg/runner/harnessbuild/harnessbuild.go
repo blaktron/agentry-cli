@@ -51,7 +51,7 @@ const (
 const ClaudeRecipe = "2"
 
 // ClaudeOpener is the Claude Code image's browser: the program its BROWSER
-// names for a sign-in. Claude Code (2.1.322) hands its opener the sign-in
+// names for a sign-in. Claude Code (2.1.358) hands its opener the sign-in
 // address whose redirect is its own callback on the container's loopback;
 // the opener writes it to the container's stderr as one line,
 // "agentry-open <address>", for the agentry CLI, which opens it in the
@@ -77,7 +77,7 @@ const ClaudeImageAdapter = "claude-image"
 // native packages are the ones installed; the base carries the libstdc++
 // and libgcc they link against, and the Node the wrapper's own install
 // script runs on.
-const ClaudeBase = "ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb"
+const ClaudeBase = "ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33"
 
 // ClaudeConfigDir is where the image keeps Claude Code's config directory:
 // made by the build and owned by the image's user, so a docker volume
@@ -103,6 +103,13 @@ type claudeRelease struct {
 // moves policy.DefaultHarnessImages["claude-image"], and re-records the
 // adapter's conformance.
 var claudeReleases = []claudeRelease{{
+	version: "2.1.358",
+	wrapper: "sha512-vOhjx8df1dHH0dG1bIX7ww+xQaYmbZYbAgwHYNZzLPq78/iDfGthO9tBUbtu2sSuLacgtzAUTRrjlXWq/KfX6A==",
+	native: map[string]string{
+		"amd64": "sha512-4tCEWyxuCRkLzTjMtkGpLcbHZPBKBbZ0Wv/EgXGQEln1CGYOmo1Vv6lJ50dzXUAMryX0qF7YQp/BMDDna7eqxA==",
+		"arm64": "sha512-5Pep2fW9+VIUCm02ZZGPMealGtbLFRvCQQFboxEml0q3SxGb4UXFzBtRb5LKW27aqBVRjmW40K/06P6ADmOGdA==",
+	},
+}, {
 	version: "2.1.322",
 	wrapper: "sha512-oP7oW4vM5DREWfL1jn4JSGlmLcrJ5QmppgADrVNJBUPiC1mQ5YvRrke0on+YZ/3QhKIaCJtdr6jPvehcAQIHLQ==",
 	native: map[string]string{
@@ -121,8 +128,8 @@ var claudeReleases = []claudeRelease{{
 // npmCPU is npm's name for a daemon's architecture.
 var npmCPU = map[string]string{"amd64": "x64", "arm64": "arm64"}
 
-// maxPackage bounds one downloaded package (2.1.322's native tarballs are
-// about 150 MB).
+// maxPackage bounds one downloaded package (2.1.358's native tarballs are
+// about 160 MB).
 const maxPackage = 1 << 30
 
 // Builds reports whether this build can make adapterName's image.

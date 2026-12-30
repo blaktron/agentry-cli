@@ -60,7 +60,7 @@ const RipgrepDir = "/opt/agentry/ripgrep"
 
 // RipgrepVersion is the ripgrep release in the pinned image, for the
 // plan's enforcement text and the tools' errors.
-const RipgrepVersion = "15.2.0"
+const RipgrepVersion = "16.0.0"
 
 // searchID is the uid and gid ripgrep runs as when the tools server is
 // root: it owns nothing, and it is neither nobody (a declared command,
