@@ -13952,6 +13952,7 @@
             "TestRelayCredentialIsAPairingDocumentAlone",
             "TestRelayCertificateIsAlwaysVerified",
             "TestRelayPairingShowsTheRelaysCode",
+            "TestRelayPairsFromTheMomentItHasSignedIn",
             "TestRelayOnlyThePairedBindingBecomesATurn",
             "TestRelayAKindOtherThanSMSPassesStopAsText",
             "TestRelayRenewUnbindAndRejection",
