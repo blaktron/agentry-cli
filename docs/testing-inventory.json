@@ -1856,6 +1856,7 @@
           "path": "cmd/agentry/cmd_runhost_job_test.go",
           "tests": [
             "TestARunhostJobsSecretsLeaveNoFileBehind",
+            "TestARunhostReadsOnPastALineItCannotSend",
             "TestARunhostMasksAJobsValuesInsideJSON",
             "TestARunhostJobRunsAndLeavesOnlyItsSealedOutput",
             "TestTheRunhostHoldsTheJobsNamesToTheArchive",
