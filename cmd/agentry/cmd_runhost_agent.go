@@ -21,6 +21,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runhost/remote"
 	"github.com/blaktron/agentry-cli/pkg/runner/engine"
 	"github.com/blaktron/agentry-cli/pkg/runner/persistent"
+	"github.com/blaktron/agentry-cli/pkg/runner/procx"
 	"github.com/blaktron/agentry-cli/pkg/tui"
 	"github.com/blaktron/agentry-cli/runnerimage/messenger"
 )
@@ -80,13 +81,14 @@ func runhostAgentRun(ctx context.Context, sub string, args []string, in io.Reade
 		c.Stdin = io.LimitReader(in, persistent.MaxSecretBytes+3)
 	}
 	if sub == "attach" {
-		c.Stdin = in
 		er, ew, err := os.Pipe()
 		if err != nil {
 			return engine.ExitCLI, err
 		}
 		c.ExtraFiles = []*os.File{ew}
-		if err := c.Start(); err != nil {
+		// The device's input stays open while it is attached, and the
+		// attach ends with its agent.
+		if err := procx.StartFed(c, in); err != nil {
 			_ = er.Close()
 			_ = ew.Close()
 			return engine.ExitCLI, err

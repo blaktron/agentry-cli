@@ -803,6 +803,14 @@ func engineFailure(code int) bool { return code >= 125 && code <= 127 }
 // unless someone stopped it.
 const ExitKilled = 137
 
+// runAttached runs cmd to its end, with stdin copied to it while it runs.
+func runAttached(cmd *exec.Cmd, stdin io.Reader) error {
+	if err := procx.StartFed(cmd, stdin); err != nil {
+		return err
+	}
+	return cmd.Wait()
+}
+
 // RunForeground implements Client.
 func (c *CLI) RunForeground(ctx context.Context, r RunSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	named, err := c.podmanPrepare(ctx, r)
@@ -811,8 +819,8 @@ func (c *CLI) RunForeground(ctx context.Context, r RunSpec, stdin io.Reader, std
 	}
 	cmd := c.command(ctx, c.dialectArgs(false, r, named)...)
 	cmd.Env = append(cmd.Env, r.envPairsFor(c.Podman)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	err = cmd.Run()
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err = runAttached(cmd, stdin)
 	if err == nil {
 		return 0, nil
 	}

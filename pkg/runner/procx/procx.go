@@ -1,8 +1,8 @@
 // Package procx holds what every process the runner starts has in common
 // — one place, so a new spawn site has one call to make rather than a flag
-// to remember (nothing enforces the call). Today that is one thing: on
-// Windows, a child of a GUI application must not be given a console of
-// its own.
+// to remember (nothing enforces the call): on Windows, a child of a GUI
+// application must not be given a console of its own (NoWindow), and the end
+// of a process whose stdin stays open must be seen (StartFed).
 package procx
 
 import "os/exec"

@@ -1816,6 +1816,7 @@
           "path": "cmd/agentry/cmd_runhost_agent_test.go",
           "tests": [
             "TestARunhostRunsOnlyTheAgentCommandsADeviceDrives",
+            "TestAnAttachEndsWithTheAgentWhileTheDeviceStillListens",
             "TestTheAgentVerbRunsTheRunhostsOwnCommand",
             "TestTheServiceStartsItsAgentsAgain",
             "TestTheAgentSocketIsRelayedToTheDevice",
@@ -1831,6 +1832,7 @@
           "dependencyHints": [
             "HTTP transport",
             "source/file contract",
+            "real-time wait",
             "explicit skip"
           ]
         },
@@ -6868,6 +6870,8 @@
             "TestCLIRunDetachedKeepsTheClientsOwnEnvironment",
             "TestClientReadsName",
             "TestCLIRunForeground",
+            "TestAContainerThatDiesIsKnownWithItsStdinOpen",
+            "TestAContainerIsGivenItsWholeStdin",
             "TestCLIStopAndRemoveForce",
             "TestCLIPSByLabel",
             "TestCLIPSLabels",
@@ -6882,7 +6886,8 @@
           "fixtureEntryPoint": false,
           "dependencyHints": [
             "child process",
-            "source/file contract"
+            "source/file contract",
+            "real-time wait"
           ]
         },
         {
@@ -7242,6 +7247,7 @@
           "tests": [
             "TestRunHostHarness",
             "TestRunHostHarnessWaitsForThePublishedPort",
+            "TestAHostHarnessThatDiesIsKnownWithItsStdinOpen",
             "TestRunHostHarnessNotInstalled",
             "TestRunHostHarnessPolicyPath",
             "TestRunHostHarnessWellKnownLocation",
@@ -7257,7 +7263,8 @@
           "fixtureEntryPoint": false,
           "dependencyHints": [
             "docker interface (real or fake)",
-            "source/file contract"
+            "source/file contract",
+            "real-time wait"
           ]
         },
         {
@@ -8245,6 +8252,7 @@
           "tests": [
             "TestAnAgentKilledForMemorySaysSo",
             "TestASessionWhoseAgentIsKilledSaysSo",
+            "TestASessionWhoseAgentIsKilledAsItStartsSaysSo",
             "TestEndingRightAfterTheHarnessDiedIsTheHarnesssEnd"
           ],
           "fuzz": [],
