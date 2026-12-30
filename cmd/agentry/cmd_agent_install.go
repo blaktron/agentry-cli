@@ -20,6 +20,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/localrun"
 	"github.com/blaktron/agentry-cli/pkg/runner/persistent"
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
+	"github.com/blaktron/agentry-cli/pkg/validate"
 )
 
 // agentInstall is what installing a release as a persistent agent adds to
@@ -69,6 +70,9 @@ func (a *agentInstall) check(m *manifest.Manifest) error {
 	if len(m.Capabilities.TargetHosts) > 0 {
 		return engine.Classify(engine.ExitPolicy, &compile.PolicyRefusal{Reason: ref + " declares a target host, which a persistent agent is never given: a target host is named in a run's intake"})
 	}
+	if is := validate.PersistentServers(m); is != nil {
+		return engine.Classify(engine.ExitPolicy, &compile.PolicyRefusal{Reason: ref + " declares MCP servers (" + safeTerminalText(validate.RunServers(m), 300) + "), and a persistent agent is given only those on its roster: its publisher takes them out of the manifest, and you add each once the agent is installed, with agentry agent configure --add-server"})
+	}
 	if err := localrun.CheckPersistentNames(m.Capabilities.Persistent); err != nil {
 		return engine.Classify(engine.ExitPolicy, fmt.Errorf("%s cannot run on this version of Agentry: %w", ref, err))
 	}
@@ -108,6 +112,9 @@ func (a *agentInstall) describe(ctx context.Context, w io.Writer, m *manifest.Ma
 			lock = "you may rename it; its personality is locked by its publisher"
 		}
 		_, _ = fmt.Fprintf(w, "  persona: %s, from %s (%s)\n", safeTerminalText(p.Name, 64), m.PersonaFile(), lock)
+	}
+	if names := validate.RunServers(m); names != "" {
+		_, _ = fmt.Fprintf(w, "  MCP servers: it is not given those it declares for its runs (%s); add each to its roster with agentry agent configure --add-server\n", safeTerminalText(names, 300))
 	}
 	subs := m.Subagents()
 	if len(subs) == 0 {

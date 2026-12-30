@@ -24,9 +24,13 @@ import (
 // A sibling run's containers are never touched, however old; nor is anything
 // created before the owner labels existed, by another user, from another pid
 // namespace, or anywhere off Linux (no labels are written there). For each
-// removed run container the run's networks and volumes go too, after the
-// containers: its session volume by name and every volume carrying its run
-// label, the gateway's /misc among them.
+// removed run container the rest of its run goes too: the containers that
+// carry its run label and no owner, which are the ones the gateway made
+// through its docker filter (the relays to its servers' hosts, the servers
+// themselves), then its networks and volumes, its session volume by name and
+// every volume carrying its run label, the gateway's /misc among them. A run
+// that has a container whose owner is not proven gone keeps all of these:
+// another process may still use them.
 //
 // Best effort and bounded: the sweep never fails a run, and it tells the
 // person what it removed and what it could not. Run and StartSession call
@@ -39,7 +43,7 @@ import (
 // the run's directory lock does both, and the sweep a run or a session
 // starts with (sweepAbandonedRun) removes them by it.
 func SweepAbandoned(ctx context.Context, d dockerx.Client, stderr io.Writer) {
-	_ = sweepAbandoned(ctx, d, stderr)
+	_, _ = sweepAbandoned(ctx, d, stderr)
 }
 
 // sweepAbandonedRun is the sweep a run or a session starts with: the
@@ -48,38 +52,41 @@ func SweepAbandoned(ctx context.Context, d dockerx.Client, stderr io.Writer) {
 // install and of every other install in the runner home (sweepRunDirs over
 // runRoots), which also takes the dead runs' ids for a
 // directory that holds no lock file, and the delivery folders of a process
-// that died in the middle of a delivery (sweepStaleDeliveryFolders). Last,
-// the containers, networks and volumes of every run whose free lock proved
-// it dead and that the container sweep did not already reach. A run killed
-// before any of its containers existed, or whose containers were removed
-// before it died, leaves its networks with nothing else to name them. A run
-// killed with its containers standing, where no owner label judges them
-// (off Linux), leaves containers that hold its networks, since docker
-// refuses to remove a network a container uses. So the containers carrying
-// its run label go first, the gateway's helpers among them, then its
-// networks and volumes. Those of a live run, whose lock is held, are never
-// touched.
+// that died in the middle of a delivery (sweepStaleDeliveryFolders).
+//
+// A run whose free lock proves it dead loses its containers, networks and
+// volumes by the same step, before its directory goes. That reaches the runs
+// no owner label judges: one killed before any of its containers existed, or
+// whose containers were removed before it died, which left networks with
+// nothing else to name them; and one killed with its containers standing off
+// Linux, or in another container or pid namespace that is gone since, such as
+// a sandbox host's service that was replaced under it. The containers
+// carrying its run label go first, the gateway's helpers among them, since
+// docker refuses to remove a network a container uses. A run some of whose
+// containers would not go keeps its directory and its lock, which are all
+// that names it, so the next start tries again. Those of a live run, whose
+// lock is held, are never touched.
 func sweepAbandonedRun(ctx context.Context, d dockerx.Client, runRoot, runnerHome string, stderr io.Writer) {
-	byContainers := sweepAbandoned(ctx, d, stderr)
-	var swept []string
-	for _, root := range runRoots(runRoot, runnerHome) {
-		swept = append(swept, sweepRunDirs(root, runnerHome, byContainers, stderr)...)
-	}
-	sweepStaleDeliveryFolders(runRoot)
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	byContainers, left := sweepAbandoned(ctx, d, stderr)
+	dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	var removed, failed, runs []string
-	for _, r := range swept {
-		if byContainers[r] {
-			continue
+	release := func(r string) bool {
+		if byContainers[r] && !left[r] {
+			return true
 		}
-		gone, left := removeRunContainers(ctx, d, r)
+		gone, still, err := removeRunContainers(dctx, d, r)
 		if len(gone) > 0 {
 			runs = append(runs, r)
 		}
-		removed, failed = append(removed, gone...), append(failed, left...)
-		removeRunNetworksAndVolumes(ctx, d, r)
+		removed, failed = append(removed, gone...), append(failed, still...)
+		removeRunNetworksAndVolumes(dctx, d, r)
+		return err == nil && len(still) == 0
 	}
+	for _, root := range runRoots(runRoot, runnerHome) {
+		sweepRunDirsAnd(root, runnerHome, byContainers, release, stderr)
+	}
+	sweepStaleDeliveryFolders(runRoot)
 	if stderr == nil {
 		return
 	}
@@ -126,12 +133,17 @@ func realDir(p string) bool {
 // removeRunContainers removes every container carrying run r's label, for a
 // run proven dead: its own and the gateway's helpers, which the docker
 // filter labels. Best effort: gone names what was removed, left what docker
-// would not remove.
-func removeRunContainers(ctx context.Context, d dockerx.Client, r string) (gone, left []string) {
+// would not remove, and err says docker could not list them.
+func removeRunContainers(ctx context.Context, d dockerx.Client, r string) (gone, left []string, err error) {
 	names, err := d.PSByLabel(ctx, runLabel+"="+r)
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
+	gone, left = removeContainers(ctx, d, names)
+	return gone, left, nil
+}
+
+func removeContainers(ctx context.Context, d dockerx.Client, names []string) (gone, left []string) {
 	for _, n := range names {
 		if err := d.RemoveForce(ctx, n); err != nil {
 			left = append(left, n)
@@ -142,39 +154,81 @@ func removeRunContainers(ctx context.Context, d dockerx.Client, r string) (gone,
 	return gone, left
 }
 
-// sweepAbandoned is SweepAbandoned, returning the ids of the runs whose
-// containers it removed.
-func sweepAbandoned(ctx context.Context, d dockerx.Client, stderr io.Writer) map[string]bool {
+// unownedContainers are the containers of run r that name no owner: what the
+// gateway made through the run's docker filter, which writes the run's
+// labels alone. ok is false when any container of the run has an owner that
+// is not proven gone, or docker cannot say: the run is then not known to be
+// over, and nothing more of it may go.
+func unownedContainers(ctx context.Context, d dockerx.Client, r string) (names []string, ok bool) {
+	found, err := d.PSLabels(ctx, runLabel+"="+r, ownerKeys)
+	if err != nil {
+		return nil, false
+	}
+	for _, c := range found {
+		switch {
+		case !hasOwner(c.Labels):
+			names = append(names, c.Name)
+		case !owner.Dead(c.Labels):
+			return nil, false
+		}
+	}
+	return names, true
+}
+
+// ownerKeys are the labels the sweep reads of a container.
+var ownerKeys = []string{owner.LabelHost, owner.LabelPID, owner.LabelStart, runLabel}
+
+// hasOwner says a container names the process that made it, whole or in part.
+func hasOwner(labels map[string]string) bool {
+	return labels[owner.LabelHost] != "" || labels[owner.LabelPID] != "" || labels[owner.LabelStart] != ""
+}
+
+// sweepAbandoned is SweepAbandoned, returning the ids of the runs its owner
+// labels proved dead, and which of them docker left something of.
+func sweepAbandoned(ctx context.Context, d dockerx.Client, stderr io.Writer) (dead, left map[string]bool) {
 	id, ok := owner.Identity()
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	found, err := d.PSLabels(ctx, owner.LabelHost+"="+id, []string{owner.LabelHost, owner.LabelPID, owner.LabelStart, runLabel})
+	found, err := d.PSLabels(ctx, owner.LabelHost+"="+id, ownerKeys)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var removed, failed []string
+	dead, left = map[string]bool{}, map[string]bool{}
 	runs := map[string]bool{}
 	for _, c := range found {
 		if !owner.Dead(c.Labels) {
 			continue
 		}
+		r := c.Labels[runLabel]
 		if err := d.RemoveForce(ctx, c.Name); err != nil {
 			failed = append(failed, c.Name)
+			left[r] = true
 			continue
 		}
 		removed = append(removed, c.Name)
-		if r := c.Labels[runLabel]; r != "" {
+		if r != "" {
 			runs[r] = true
 		}
 	}
 	for r := range runs {
+		unowned, ok := unownedContainers(ctx, d, r)
+		if !ok {
+			continue
+		}
+		dead[r] = true
+		gone, still := removeContainers(ctx, d, unowned)
+		removed, failed = append(removed, gone...), append(failed, still...)
+		if len(still) > 0 {
+			left[r] = true
+		}
 		removeRunNetworksAndVolumes(ctx, d, r)
 	}
 	if stderr == nil {
-		return runs
+		return dead, left
 	}
 	if len(removed) > 0 {
 		sort.Strings(removed)
@@ -184,7 +238,7 @@ func sweepAbandoned(ctx context.Context, d dockerx.Client, stderr io.Writer) map
 		sort.Strings(failed)
 		_, _ = fmt.Fprintf(stderr, "warning: could not remove %d container(s) a run whose process had died left behind: %s (docker rm -fv <name>)\n", len(failed), strings.Join(failed, ", "))
 	}
-	return runs
+	return dead, left
 }
 
 // removeRunNetworksAndVolumes removes the networks and volumes of run r,

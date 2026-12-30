@@ -71,6 +71,12 @@ func (c *acpClient) RequestPermission(_ context.Context, p acp.RequestPermission
 	return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(acp.PermissionOptionId(ans))}, nil
 }
 
+func (c *acpClient) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error {
+	return errors.New("no")
+}
+func (c *acpClient) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{}, errors.New("no")
+}
 func (c *acpClient) ReadTextFile(context.Context, acp.ReadTextFileRequest) (acp.ReadTextFileResponse, error) {
 	return acp.ReadTextFileResponse{}, errors.New("no")
 }
@@ -91,6 +97,12 @@ func (c *acpClient) ReleaseTerminal(context.Context, acp.ReleaseTerminalRequest)
 }
 func (c *acpClient) WaitForTerminalExit(context.Context, acp.WaitForTerminalExitRequest) (acp.WaitForTerminalExitResponse, error) {
 	return acp.WaitForTerminalExitResponse{}, nil
+}
+
+// consentContent is what a permission request shows the person.
+func consentContent(q acp.RequestPermissionRequest) []acp.ToolCallContent {
+	c, _ := q.ToolCall.Content.Value()
+	return c
 }
 
 // startACP runs `agentry acp args…` through the real command tree with the SDK
@@ -237,7 +249,7 @@ func TestAgentryACPAsksForConsentAndShowsThePlan(t *testing.T) {
 	}
 	q := cl.asked[0]
 	var shown string
-	for _, c := range q.ToolCall.Content {
+	for _, c := range consentContent(q) {
 		if c.Content != nil && c.Content.Content.Text != nil {
 			shown += c.Content.Content.Text.Text
 		}
@@ -251,11 +263,8 @@ func TestAgentryACPAsksForConsentAndShowsThePlan(t *testing.T) {
 			t.Errorf("the consent text lacks %q:\n%s", want, shown)
 		}
 	}
-	if q.ToolCall.Title == nil || !strings.HasPrefix(*q.ToolCall.Title, "Run fixtures/hello-chat") {
-		t.Errorf("title %v", q.ToolCall.Title)
-	}
-	if q.ToolCall.Title != nil && *q.ToolCall.Title != "Run fixtures/hello-chat@1.0.0?" {
-		t.Errorf("title %q", *q.ToolCall.Title)
+	if title, set := q.ToolCall.Title.Value(); !set || title != "Run fixtures/hello-chat@1.0.0?" {
+		t.Errorf("title %q (set: %v)", title, set)
 	}
 	if !regexp.MustCompile(`\nrelease sha256:[0-9a-f]{64}, attestation: local\n`).MatchString(shown) {
 		t.Errorf("the consent text does not name the release's digest:\n%s", shown)
@@ -283,7 +292,7 @@ func TestAgentryACPRunsWhatTheClientConsentedTo(t *testing.T) {
 		t.Fatalf("the client was asked %d times", len(cl.asked))
 	}
 	var shown string
-	for _, c := range cl.asked[0].ToolCall.Content {
+	for _, c := range consentContent(cl.asked[0]) {
 		if c.Content != nil && c.Content.Content.Text != nil {
 			shown += c.Content.Content.Text.Text
 		}

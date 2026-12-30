@@ -273,3 +273,5 @@ agentry/coder@1.9.0 sha256:89ab77a07d183bac948c4149754ff448315fb0550e34a8dbe11ce
 agentry/assistant@1.28.0 sha256:ba5a2d01a559bc0ad2c2c7afeadd7a9542309e1b0ee33ac22025ccc7a39591e4
 # 1.10.0, over 1.9.0: the Coding agent names Signal among the messengers.
 agentry/coder@1.10.0 sha256:3d293251e1aade5791474c3b4a80e81d70a743b08d2d87cda7875cd704c6d4fd
+# 1.22.6, over 1.22.5: the runtime facts and the servers page say npm servers run on Node 26.15.1 and PyPI servers on Python 3.15.3 or 3.14.11.
+agentry/drafter@1.22.6 sha256:0406d105cfeb1cf53c5bcba79c0780ed7e70f6bf062dc31ee94067c29cf6c98c

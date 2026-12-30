@@ -6,6 +6,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,5 +224,36 @@ func TestInitFromGuards(t *testing.T) {
 	}
 	if _, _, err := runCLI(t, strings.NewReader(""), "init", src, "--from", src, "--namespace", "acme", "--egress", "none", "--secrets", "none"); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
 		t.Errorf("second import: %v", err)
+	}
+}
+
+// TestInitTakesANameOfTheManifestsLength: with --from and without, init
+// accepts a name as long as the manifest's rules admit, and refuses one
+// character more, saying that limit.
+func TestInitTakesANameOfTheManifestsLength(t *testing.T) {
+	isolateEnv(t)
+	longest := strings.Repeat("n", manifest.MaxNameLength)
+	limit := fmt.Sprintf("1-%d chars", manifest.MaxNameLength)
+	for name, args := range map[string][]string{
+		"init":        nil,
+		"init --from": {"--from", writeSkillSource(t), "--egress", "none", "--secrets", "none"},
+	} {
+		run := func(dir, agent string) error {
+			_, _, err := runCLI(t, strings.NewReader(""), append([]string{"init", dir, "--name", agent, "--namespace", "acme"}, args...)...)
+			return err
+		}
+		dir := filepath.Join(t.TempDir(), "longest")
+		if err := run(dir, longest); err != nil {
+			t.Errorf("%s: a name of %d characters: %v", name, len(longest), err)
+		} else if raw, rerr := os.ReadFile(filepath.Join(dir, "agent.yaml")); rerr != nil || !strings.Contains(string(raw), "name: "+longest+"\n") {
+			t.Errorf("%s: the scaffold's name (%v):\n%s", name, rerr, raw)
+		}
+		dir = filepath.Join(t.TempDir(), "over")
+		if err := run(dir, longest+"n"); err == nil || !strings.Contains(err.Error(), limit) {
+			t.Errorf("%s: a name of %d characters: %v, want a refusal saying %q", name, len(longest)+1, err, limit)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "agent.yaml")); err == nil {
+			t.Errorf("%s: a refused name was scaffolded", name)
+		}
 	}
 }

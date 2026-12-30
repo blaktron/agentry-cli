@@ -58,6 +58,12 @@ func choose(id string) func(acp.RequestPermissionRequest) (acp.RequestPermission
 	}
 }
 
+func (r *recorder) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error {
+	return errors.New("not served")
+}
+func (r *recorder) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{}, errors.New("not served")
+}
 func (r *recorder) ReadTextFile(context.Context, acp.ReadTextFileRequest) (acp.ReadTextFileResponse, error) {
 	r.mu.Lock()
 	r.fsCalls++
@@ -218,7 +224,7 @@ func TestAutonomousRunIsOneTurnWithItsDeliverablesInTheLastUpdates(t *testing.T)
 		t.Fatalf("the client was asked %d times", len(rec.asked))
 	}
 	q := rec.asked[0]
-	if q.SessionId != sid || q.ToolCall.Title == nil || *q.ToolCall.Title != "Run acme/weekly?" {
+	if title, set := q.ToolCall.Title.Value(); q.SessionId != sid || !set || title != "Run acme/weekly?" {
 		t.Fatalf("consent request %+v", q)
 	}
 	var optionIDs []string
@@ -277,7 +283,10 @@ func TestAutonomousRunIsOneTurnWithItsDeliverablesInTheLastUpdates(t *testing.T)
 	if link == nil || !strings.HasSuffix(link.Uri, "/reports/data.pdf") || link.MimeType == nil || *link.MimeType != "application/pdf" {
 		t.Fatalf("the pdf was not linked: %+v", link)
 	}
-	meta, _ := resp.Meta["agentry"].(map[string]any)
+	var meta map[string]any
+	if err := json.Unmarshal(resp.Meta["agentry"], &meta); err != nil {
+		t.Fatalf("the answer's _meta says %v: %v", resp.Meta, err)
+	}
 	if meta["runId"] != "r1" || meta["status"] != "ok" {
 		t.Fatalf("the answer's _meta says %v", resp.Meta)
 	}

@@ -20,7 +20,7 @@ import (
 
 func testKey(t *testing.T, name string, retired bool) (minisign.PrivateKey, KeyEntry) {
 	t.Helper()
-	pub, priv, err := minisign.GenerateKey(rand.Reader)
+	pub, priv, err := minisign.GenerateEdDSAKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +105,20 @@ func TestAKeyWhoseStatedIDIsNotItsOwnIsRefused(t *testing.T) {
 	b, _ := json.Marshal(keyFile{Keys: []KeyEntry{e}})
 	if _, err := ParseKeys(b); err == nil {
 		t.Fatal("a key set with a wrong key id was accepted")
+	}
+}
+
+func TestAKeyThatIsNotEdDSAIsRefused(t *testing.T) {
+	pub, _, err := minisign.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub.Algorithm() == minisign.EdDSA {
+		t.Fatal("the generated key is EdDSA, so this proves nothing")
+	}
+	b, _ := json.Marshal(keyFile{Keys: []KeyEntry{{Name: "prod", PublicKey: pub.String(), KeyID: fmt.Sprintf("%016X", pub.ID())}}})
+	if _, err := ParseKeys(b); err == nil || !strings.Contains(err.Error(), "not an EdDSA key") {
+		t.Fatalf("a key set with a key that is not EdDSA: %v", err)
 	}
 }
 

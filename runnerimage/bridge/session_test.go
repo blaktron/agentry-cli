@@ -382,6 +382,13 @@ func TestAStreamNoSessionStartedOnIsClosedAgain(t *testing.T) {
 	send(initLine)
 	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	waitFor(t, &out, `"id":1`)
+	// The notice goes out after the answer to initialize: on a stream that
+	// had closed by then it would open one of its own.
+	eventually(t, func() bool {
+		remote.mu.Lock()
+		defer remote.mu.Unlock()
+		return remote.initialized["1"] == 1
+	})
 	remote.mu.Lock()
 	close(remote.drop)
 	remote.drop = make(chan struct{})

@@ -126,6 +126,9 @@ type fakeHarness struct {
 	exitErr error
 	// answer, when set, is the reply to a prompt in place of the echo.
 	answer func(text string) string
+	// inPieces, when set, sends the reply to a prompt itself, a chunk a call
+	// of send.
+	inPieces func(send func(chunk string))
 	// loadSession advertises session/load, which replays a stored
 	// conversation and continues it; loadFails answers it with an error.
 	loadSession, loadFails bool
@@ -274,7 +277,14 @@ func (h *fakeHarness) handler(_ context.Context, r dockerx.RunSpec, stdin io.Rea
 			if h.answer != nil {
 				reply = h.answer(text)
 			}
-			write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "s1", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": reply}}}})
+			send := func(chunk string) {
+				write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "s1", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": chunk}}}})
+			}
+			if h.inPieces != nil {
+				h.inPieces(send)
+			} else {
+				send(reply)
+			}
 			result := map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}}
 			if h.bareResult {
 				delete(result, "usage")
@@ -1388,8 +1398,8 @@ func TestASessionOfAJSONPlanAsksForItsResultOnlyWhenFinished(t *testing.T) {
 func TestASessionWhoseEventPumpPanicsEndsAndNamesIt(t *testing.T) {
 	pumpEventHook = func() { panic("the pump exploded") }
 	t.Cleanup(func() { pumpEventHook = nil })
-	s, _, _, f := startFixture(t)
-	_, done := collect(s)
+	s, _, p, f := startFixture(t)
+	get, done := collect(s)
 	ctx := context.Background()
 	_ = s.Send(ctx, "hello") // the turn's events reach the pump, which panics
 	env, err := s.End(ctx, false)
@@ -1401,7 +1411,11 @@ func TestASessionWhoseEventPumpPanicsEndsAndNamesIt(t *testing.T) {
 	if env == nil || env.Status != "error" || !strings.Contains(env.Error, "the pump exploded") {
 		t.Fatalf("envelope = %+v", env)
 	}
-	if !strings.Contains(strings.Join(f.Ops(), "\n"), "NetworkRemove:agentry-5e5510-net") {
-		t.Fatalf("teardown did not run: %v", f.Ops())
+	if ended, reason := s.Ended(); !ended || reason != session.EndCancelled {
+		t.Errorf("session ended=%v reason=%q, want %q", ended, reason, session.EndCancelled)
 	}
+	if evs := get(); len(evs) == 0 || evs[len(evs)-1].Kind != session.KindSessionEnd {
+		t.Errorf("the last event is not the session's end: %+v", evs)
+	}
+	assertTornDown(t, p, f)
 }

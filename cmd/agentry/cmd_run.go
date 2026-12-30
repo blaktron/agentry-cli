@@ -103,8 +103,11 @@ type runOpts struct {
 	// rather than on its command line.
 	intakeFile string
 	// hostFlags are the target hosts' sign-in flags.
-	hostFlags    targetHostFlags
-	input        string
+	hostFlags targetHostFlags
+	input     string
+	// openingTurn says the task the run was given is not blank, so a session
+	// sends it as its first turn. Set once the task is read.
+	openingTurn  bool
 	out          string
 	outputFormat string
 	// guideShown is set once the release's guide has been printed on this
@@ -443,6 +446,17 @@ func runRun(cmd *cobra.Command, ref string, opts runOpts) error {
 	var attachedVoice *engine.AttachedVoice
 	if !opts.plan && !opts.dryRun && !opts.prepare {
 		if attachedVoice, err = attachVoice(cmd, opts); err != nil {
+			return err
+		}
+	}
+	// A task file is read, and closed, before anything is fetched or started
+	// for the run: one that does not open or is too long refuses here. A
+	// piped task waits until the run is past its other refusals, below:
+	// reading it waits for its writer to end it.
+	executes := !opts.plan && !opts.dryRun && !opts.prepare
+	var task []byte
+	if executes && opts.input != "" {
+		if task, err = engine.ReadTask(runTask(cmd, opts)); err != nil {
 			return err
 		}
 	}
@@ -808,6 +822,12 @@ func runRun(cmd *cobra.Command, ref string, opts runOpts) error {
 	if err := refuseHostedDesktop(plan, opts); err != nil {
 		return err
 	}
+	if executes && opts.input == "" {
+		if task, err = engine.ReadTask(runTask(cmd, opts)); err != nil {
+			return err
+		}
+	}
+	opts.openingTurn = len(bytes.TrimSpace(task)) > 0
 	stages := newStageLog(cmd)
 	if err := gateway.EnsureInstalledFor(cmd.Context(), docker, pol, runnerTag, homeImageDir(home), stages, plan); err != nil {
 		stages.Fail()
@@ -978,7 +998,6 @@ func runRun(cmd *cobra.Command, ref string, opts runOpts) error {
 		RunRoot:          installDir,
 		RunnerHome:       home,
 		OutDir:           outDir,
-		Task:             runTask(cmd, opts),
 		InputPaths:       opts.files,
 		Knowledge:        attached,
 		Voice:            attachedVoice,
@@ -1004,6 +1023,9 @@ func runRun(cmd *cobra.Command, ref string, opts runOpts) error {
 		Stderr:           cmd.ErrOrStderr(),
 		OnUsage:          onUsage,
 		Events:           eventsOut,
+	}
+	if task != nil {
+		params.Task = bytes.NewReader(task)
 	}
 	if opts.acp != nil {
 		params.Task, params.OnEvent = opts.acp.task(mode), opts.acp.host.Event
@@ -1138,7 +1160,7 @@ var serveProtocol = protocol.Serve
 func runProtocol(cmd *cobra.Command, s session.Session, opts runOpts) error {
 	errOut := cmd.ErrOrStderr()
 	env, runErr := serveProtocol(cmd.Context(), s, cmd.InOrStdin(), opts.protocolEvents, protocol.Options{
-		OpeningTurn: sendsOpeningTurn(opts.input),
+		OpeningTurn: opts.openingTurn,
 		InputsDir:   opts.sessionInputs,
 		OnUsage:     usageReporter(opts.outputFormat, errOut),
 		OnDropped: func() {
@@ -1157,17 +1179,6 @@ func runProtocol(cmd *cobra.Command, s session.Session, opts runOpts) error {
 // runs. A variable so a test can hand the protocol a buffer.
 var protocolEventsOut = openProtocolEvents
 
-// sendsOpeningTurn says whether the session will send the task as its first
-// turn: the engine sends a task only when it is not blank. A task file that
-// cannot be read fails the session's start, so false is never acted on.
-func sendsOpeningTurn(input string) bool {
-	if input == "" {
-		return false
-	}
-	b, err := os.ReadFile(input) //nolint:gosec // the user-named task file the run reads too
-	return err == nil && len(strings.TrimSpace(string(b))) > 0
-}
-
 // runTask is the run's task reader. Under the session protocol stdin is the
 // command stream, never the task: the task comes from --input alone.
 func runTask(cmd *cobra.Command, opts runOpts) io.Reader {
@@ -1183,7 +1194,10 @@ func homeImageDir(home string) string { return filepath.Join(home, "image") }
 
 // taskReader implements the input precedence: --input file > piped
 // stdin > empty. A TTY stdin is never read — an interactive terminal
-// sitting silent is not a task.
+// sitting silent is not a task. A named file is read here and closed, not
+// handed on open: an open file cannot be moved or deleted on Windows, and a
+// run can last for hours. It is read one byte past the longest task a run
+// takes, enough for its reader to refuse it.
 func taskReader(cmd *cobra.Command, input string) io.Reader {
 	if input != "" {
 		f, err := os.Open(input) //nolint:gosec // user-named task file
@@ -1193,7 +1207,12 @@ func taskReader(cmd *cobra.Command, input string) io.Reader {
 			// not open must fail loudly.
 			return &errReader{err: err}
 		}
-		return f
+		defer func() { _ = f.Close() }()
+		b, err := io.ReadAll(io.LimitReader(f, engine.MaxTask+1))
+		if err != nil {
+			return &errReader{err: err}
+		}
+		return bytes.NewReader(b)
 	}
 	if !stdinIsTTY(cmd.InOrStdin()) {
 		return cmd.InOrStdin()
@@ -1201,7 +1220,7 @@ func taskReader(cmd *cobra.Command, input string) io.Reader {
 	return nil
 }
 
-// errReader defers a task-file open error into the engine's read path.
+// errReader defers a task file's open or read error to the task's reader.
 type errReader struct{ err error }
 
 func (e *errReader) Read([]byte) (int, error) { return 0, e.err }

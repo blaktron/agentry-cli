@@ -293,7 +293,7 @@ func tomlBasicString(v string) (string, error) {
 
 // On Windows a folder the gateway cannot be given as a /<drive>/… path is
 // refused before the run makes anything, naming the folder.
-func TestGatewayCanMount(t *testing.T) {
+func TestCheckMountable(t *testing.T) {
 	const netShare, notDrive = "network share or a long-form path", "is not on a drive"
 	for _, c := range []struct {
 		path, goos string
@@ -310,9 +310,9 @@ func TestGatewayCanMount(t *testing.T) {
 		{`\\server\share\runner`, "linux", true, ""},
 		{"/home/u/.agentry/runner", "linux", true, ""},
 	} {
-		err := gatewayCanMount(c.path, c.goos)
+		err := CheckMountable(c.path, c.goos)
 		if (err == nil) != c.ok || (err != nil && !strings.Contains(err.Error(), c.why)) {
-			t.Errorf("gatewayCanMount(%q, %s) = %v, want ok=%v with %q", c.path, c.goos, err, c.ok, c.why)
+			t.Errorf("CheckMountable(%q, %s) = %v, want ok=%v with %q", c.path, c.goos, err, c.ok, c.why)
 		}
 	}
 	// Rancher Desktop's daemon sees the drives under /mnt, Docker Desktop's at /.

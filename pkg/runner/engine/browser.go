@@ -461,7 +461,7 @@ func collectBrowseProxyLog(ctx context.Context, d dockerx.Client, rd *runDirs, e
 	if rd.browser == nil {
 		return
 	}
-	logs, err := d.Logs(ctx, rd.browser.proxy, 20000)
+	logs, err := d.Logs(ctx, rd.browser.proxy, dockerx.LogsAll)
 	if err != nil {
 		return
 	}

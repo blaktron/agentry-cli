@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -99,15 +100,19 @@ func (f *fakeGoogle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if req.MaxMessages == 1 {
 				size, count = 9<<20, 1
 			}
-			data := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", size)))
+			// The answer is written as it is and not encoded: encoding this
+			// many bytes under the race detector takes seconds, which the
+			// test would then wait for in place of the role.
+			data := strings.Repeat(base64.StdEncoding.EncodeToString([]byte("aaa")), size/3)
+			_, _ = io.WriteString(w, `{"receivedMessages":[`)
 			for i := 0; i < count; i++ {
-				id := "ack-huge"
+				id, sep := "ack-huge", ""
 				if i > 0 {
-					id += "-" + string(rune('a'+i))
+					id, sep = id+"-"+string(rune('a'+i)), ","
 				}
-				out.Received = append(out.Received, map[string]any{"ackId": id, "message": map[string]any{"data": data}})
+				_, _ = io.WriteString(w, sep+`{"ackId":"`+id+`","message":{"data":"`+data+`"}}`)
 			}
-			_ = json.NewEncoder(w).Encode(out)
+			_, _ = io.WriteString(w, `]}`)
 			return
 		}
 		select {

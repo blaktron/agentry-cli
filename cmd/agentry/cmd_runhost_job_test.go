@@ -291,6 +291,32 @@ func TestARunhostJobsSecretsLeaveNoFileBehind(t *testing.T) {
 	}
 }
 
+// What a device is sent of a job, the narration, a session's events and the
+// envelope, holds none of the job's credentials as JSON writes them either,
+// and is still the JSON it was.
+func TestARunhostMasksAJobsValuesInsideJSON(t *testing.T) {
+	const secret, key, credits = `pa"ss\word&1<2`, "postgres://app:pa55@db/x?a=1&b=2", `cre"dits-token`
+	j, _ := unsignedJob(t, "0123456789abcdef")
+	j.Run.ModelKey = key
+	j.Run.Secrets = map[string]string{"API_TOKEN": secret}
+	values := runhostJobValues(j, credits)
+	for _, v := range []string{secret, key, credits} {
+		inner, _ := json.Marshal(map[string]string{"value": v})
+		line, _ := json.Marshal(map[string]string{"kind": "assistant_turn", "text": "it is " + v + " in " + string(inner)})
+		f, ok := sessionEventFrame(line, values)
+		if !ok {
+			t.Fatalf("%q: the event was not passed on", v)
+		}
+		var ev struct{ Text string }
+		if err := json.Unmarshal(f.Result, &ev); err != nil {
+			t.Fatal(err)
+		}
+		if want := `it is *** in {"value":"***"}`; ev.Text != want {
+			t.Errorf("%q: the event reads %q, want %q", v, ev.Text, want)
+		}
+	}
+}
+
 // waitJobEnded waits for a job the service runs to end.
 func waitJobEnded(t *testing.T, id string) {
 	t.Helper()

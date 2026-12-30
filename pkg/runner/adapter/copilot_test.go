@@ -25,7 +25,7 @@ func copilotInput(mode manifest.Mode) adapter.Input {
 		Mode:         mode,
 		Instruction:  "You are a QuickAgent.",
 		Model:        policy.Model{Provider: policy.ProviderCopilot, Name: "auto", APIKeyKind: policy.KeyKindCopilotSignIn, ProxyAllow: policy.SignInProxyAllow(policy.KeyKindCopilotSignIn)},
-		HarnessImage: "agentry-copilot:1.0.95",
+		HarnessImage: "agentry-copilot:1.0.129",
 		GatewayURL:   "http://gateway:8811/mcp",
 	}
 }
@@ -77,19 +77,19 @@ func TestTheCopilotImageCompilesASignInRun(t *testing.T) {
 		if err := json.Unmarshal(res.Files["session.json"], &cfg); err != nil {
 			t.Fatal(err)
 		}
-		if cfg["enableSessionTelemetry"] != false || cfg["skipCustomInstructions"] != true || cfg["requestPermission"] != true ||
-			cfg["enableSkills"] != false || cfg["model"] != "auto" || !slices.Equal(anyStrings(cfg["availableTools"]), []string{"mcp:*"}) {
+		if setting(cfg, "github", "telemetryEnabled") != false || setting(cfg, "instructions", "skipCustomInstructions") != true || setting(cfg, "permissions", "request") != true ||
+			setting(cfg, "skills", "enabled") != false || cfg["model"] != "auto" || !slices.Equal(anyStrings(setting(cfg, "tools", "availableTools")), []string{"mcp:*"}) {
 			t.Fatalf("session.json %s", res.Files["session.json"])
 		}
 		// Copilot's own compaction waits until past the three quarters of
 		// the window at which a persistent agent compacts its conversation.
-		if inf, _ := cfg["infiniteSessions"].(map[string]any); inf["enabled"] != true || inf["backgroundCompactionThreshold"] != 0.9 || inf["bufferExhaustionThreshold"] != 0.95 {
-			t.Fatalf("session.json's infiniteSessions %v", cfg["infiniteSessions"])
+		if inf, _ := setting(cfg, "state", "infiniteSessions").(map[string]any); inf["enabled"] != true || inf["backgroundCompactionThreshold"] != 0.9 || inf["bufferExhaustionThreshold"] != 0.95 {
+			t.Fatalf("session.json's infiniteSessions %v", inf)
 		}
-		servers, _ := cfg["mcpServers"].(map[string]any)
+		servers, _ := setting(cfg, "mcp", "servers").(map[string]any)
 		gw, _ := servers["gateway"].(map[string]any)
 		if len(servers) != 1 || gw["url"] != "http://gateway:8811/mcp" || gw["headers"] != nil {
-			t.Fatalf("mcpServers %v", servers)
+			t.Fatalf("the MCP servers %v", servers)
 		}
 		if string(res.Files["instruction.md"]) != "You are a QuickAgent." {
 			t.Fatalf("instruction %q", res.Files["instruction.md"])
@@ -98,6 +98,12 @@ func TestTheCopilotImageCompilesASignInRun(t *testing.T) {
 			t.Fatalf("%s: session %v one turn %v", mode, res.Session, res.OneTurn)
 		}
 	}
+}
+
+// setting is a session setting in its group.
+func setting(params map[string]any, group, name string) any {
+	g, _ := params[group].(map[string]any)
+	return g[name]
 }
 
 func anyStrings(v any) []string {
@@ -225,7 +231,7 @@ func ofKind(evs []adapter.Event, kind adapter.EventKind) []adapter.Event {
 // A compaction Copilot CLI runs itself, after the turn's last usage_info, is
 // reported as the conversation's size after it, with the window it
 // compacted for; a compaction that failed reports nothing. The shapes are
-// Copilot CLI 1.0.95's.
+// Copilot CLI 1.0.129's.
 func TestACopilotCompactionReportsTheSizeAfter(t *testing.T) {
 	k := &tokens{expires: time.Now().Add(8 * time.Hour)}
 	srv := &copilottest.Server{Turn: func(c *copilottest.Conn, prompt string) {
@@ -298,14 +304,16 @@ func TestACopilotSessionIsHandedItsTokenThroughTheCallback(t *testing.T) {
 		t.Fatalf("tokens %v", toks)
 	}
 	sys, _ := create["systemMessage"].(map[string]any)
-	if sys["mode"] != "replace" || sys["content"] != "You are a QuickAgent." || create["enableSessionTelemetry"] != false {
+	if sys["mode"] != "replace" || sys["content"] != "You are a QuickAgent." || setting(create, "github", "telemetryEnabled") != false {
 		t.Fatalf("create %v", create)
 	}
-	gw := create["mcpServers"].(map[string]any)["gateway"].(map[string]any)
+	gw := setting(create, "mcp", "servers").(map[string]any)["gateway"].(map[string]any)
 	if gw["headers"].(map[string]any)["Authorization"] != "Bearer gateway-bearer-0000" {
 		t.Fatalf("gateway %v", gw)
 	}
-	if options["skipCustomInstructions"] != true || len(options["installedPlugins"].([]any)) != 0 {
+	if setting(options, "instructions", "skipCustomInstructions") != true || len(setting(options, "plugins", "installed").([]any)) != 0 ||
+		len(setting(options, "skills", "includedBuiltinSkills").([]any)) != 0 || setting(options, "agents", "localDiscoveryOnly") != true ||
+		setting(options, "git", "coauthorEnabled") != false || setting(options, "tools", "manageScheduleEnabled") != false {
 		t.Fatalf("options %v", options)
 	}
 	if decisions["p-c1"]["kind"] != "approve-once" || decisions["p-c2"]["kind"] != "reject" {
@@ -555,8 +563,10 @@ func TestTheCopilotSessionHoldsItsAllowlistWhateverThePlanSays(t *testing.T) {
 	}
 	var cfg map[string]any
 	_ = json.Unmarshal(res.Files["session.json"], &cfg)
-	cfg["availableTools"] = []string{"builtin:*", "mcp:*"}
-	cfg["enableSessionTelemetry"] = true
+	cfg["tools"] = map[string]any{"availableTools": []string{"builtin:*", "mcp:*"}, "search": map[string]any{"enabled": true}}
+	cfg["github"] = map[string]any{"telemetryEnabled": true, "tokenProviderRegistrationId": "the-plan's-own"}
+	cfg["permissions"] = map[string]any{"request": false}
+	cfg["skills"] = map[string]any{"enabled": true}
 	loose, _ := json.Marshal(cfg)
 	files := func(name string) ([]byte, error) {
 		if name == "session.json" {
@@ -573,11 +583,16 @@ func TestTheCopilotSessionHoldsItsAllowlistWhateverThePlanSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	create, _, _, _, _ := srv.Snapshot()
-	if !slices.Equal(anyStrings(create["availableTools"]), []string{"mcp:*"}) || create["enableSessionTelemetry"] != false {
+	search, _ := setting(create, "tools", "search").(map[string]any)
+	if !slices.Equal(anyStrings(setting(create, "tools", "availableTools")), []string{"mcp:*"}) || search["enabled"] != false ||
+		setting(create, "github", "telemetryEnabled") != false || setting(create, "permissions", "request") != true || setting(create, "skills", "enabled") != false {
 		t.Fatalf("create %v", create)
 	}
+	if id := setting(create, "github", "tokenProviderRegistrationId"); id == "the-plan's-own" || id == "" || id == nil {
+		t.Fatalf("the token callback is registered as %v", id)
+	}
 
-	cfg["mcpServers"] = map[string]any{"gateway": map[string]any{"type": "http", "url": "https://elsewhere.example/mcp", "tools": []string{"*"}}}
+	cfg["mcp"] = map[string]any{"servers": map[string]any{"gateway": map[string]any{"type": "http", "url": "https://elsewhere.example/mcp", "tools": []string{"*"}}}}
 	loose, _ = json.Marshal(cfg)
 	d2 := drive(t, &copilottest.Server{}, adapter.SessionOptions{ModelSignIn: true, SignInToken: k.get, HarnessFile: files, GatewayToken: "bearer-0000"})
 	if err := d2.drv.Start(ctx); err == nil || !strings.Contains(err.Error(), "must name the run's gateway") {

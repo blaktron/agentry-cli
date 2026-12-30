@@ -9,10 +9,12 @@ import (
 	"context"
 	"encoding/csv"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -707,5 +709,29 @@ func TestRunSpecMountsLabelledAnonymousVolumes(t *testing.T) {
 	}
 	if want := []string{"type=volume", "dst=/misc", "volume-label=agentry.owner.start=1,2", "volume-label=agentry.run=ab12cd34", `volume-label=q=a"b`}; !reflect.DeepEqual(fields, want) {
 		t.Errorf("fields = %q, want %q", fields, want)
+	}
+}
+
+// The engine's own failures are errors, and a container's exit, a signal's
+// included, is its code: from run, from start and from exec alike.
+func TestExitCodesOfTheEngineAndOfTheContainer(t *testing.T) {
+	c, _ := stub(t, `case "$1" in run|start|exec) exit "$AGENTRY_TEST_EXIT";; esac`)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		code   int
+		engine bool
+	}{{1, false}, {124, false}, {125, true}, {126, true}, {127, true}, {128, false}, {ExitKilled, false}, {139, false}, {143, false}} {
+		t.Setenv("AGENTRY_TEST_EXIT", strconv.Itoa(tc.code))
+		for what, run := range map[string]func() (int, error){
+			"run": func() (int, error) {
+				return c.RunForeground(ctx, RunSpec{Name: "x", Image: "i"}, nil, io.Discard, io.Discard)
+			},
+			"start": func() (int, error) { return c.StartAttached(ctx, "x", false, nil, io.Discard, io.Discard) },
+			"exec":  func() (int, error) { return c.ExecStream(ctx, "x", []string{"true"}, nil, io.Discard) },
+		} {
+			if code, err := run(); code != tc.code || (err != nil) != tc.engine {
+				t.Errorf("%s exiting %d = (%d, %v), want an error: %v", what, tc.code, code, err, tc.engine)
+			}
+		}
 	}
 }

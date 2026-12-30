@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -530,7 +531,7 @@ func TestConnectingAgainWithTheSameClientRevokesNothing(t *testing.T) {
 	store, clients := connection.Open(home, nil), connection.OpenClients(home, nil)
 	k := connection.Key{Ref: meta.Ref, Digest: meta.Digest, Server: v.ServerURL()}
 	var stderr bytes.Buffer
-	if _, err := consentFor(testCmd(&stderr), store, clients, nil, vendorHTTP(), k, m.Capabilities.MCPServers[0], ""); err != nil {
+	if _, err := consentFor(testCmd(&stderr), store, clients, nil, vendorHTTP(), k, m.Capabilities.MCPServers[0], "", false); err != nil {
 		t.Fatalf("connect again: %v\n%s", err, stderr.String())
 	}
 	if len(v.Revoked) != 0 {
@@ -563,7 +564,7 @@ func TestConnectingAgainWithAnotherClientRevokesTheOld(t *testing.T) {
 	}
 	k := connection.Key{Ref: meta.Ref, Digest: meta.Digest, Server: v.ServerURL()}
 	var stderr bytes.Buffer
-	if _, err := consentFor(testCmd(&stderr), connection.Open(home, nil), clients, nil, vendorHTTP(), k, m.Capabilities.MCPServers[0], ""); err != nil {
+	if _, err := consentFor(testCmd(&stderr), connection.Open(home, nil), clients, nil, vendorHTTP(), k, m.Capabilities.MCPServers[0], "", false); err != nil {
 		t.Fatalf("%v\n%s", err, stderr.String())
 	}
 	if len(v.Revoked) != 1 || !strings.Contains(stderr.String(), "the previous connection was removed (revocation: revoked)") {
@@ -629,4 +630,90 @@ func TestRemovalNamesTheConnectionsThatShareTheGrant(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &removed); err != nil || len(removed.Removed) != 1 || len(removed.Removed[0].SharesGrantWith) != 0 {
 		t.Fatalf("remove --all = %s (%v)", out, err)
 	}
+}
+
+// typedInput is a terminal nobody types at until a line is sent: a read
+// waits for one, for ever if none comes.
+func typedInput(t *testing.T) (io.Reader, func(string)) {
+	t.Helper()
+	r, w := io.Pipe()
+	t.Cleanup(func() { _ = w.Close() })
+	return r, func(line string) { _, _ = io.WriteString(w, line+"\n") }
+}
+
+// A consent that fails after its address is shown returns its error at once,
+// over an input that never sends a line: nothing waits on the terminal, and
+// nothing asks for Enter with the reason held back.
+func TestAFailedConsentReturnsItsErrorWithoutWaitingForEnter(t *testing.T) {
+	f := newConnectFixture(t)
+	f.or.Deny = true
+	in, _ := typedInput(t)
+	type result struct {
+		errOut string
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		_, errOut, err := runCLI(t, in, "model-signins", "add", "openrouter")
+		done <- result{errOut, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err == nil || !strings.Contains(got.errOut, "in your browser:") || strings.Contains(got.errOut, "Press Enter") {
+			t.Fatalf("a denied connect: %v\n%s", got.err, got.errOut)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a denied connect waited on the terminal")
+	}
+}
+
+// After a consent that succeeds, the wait for a line stands where a question
+// may follow, and the line says why; where none can, the command goes on.
+func TestAConsentWaitsForEnterOnlyWhereAQuestionFollows(t *testing.T) {
+	newConnectFixture(t)
+	home, err := runnerHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, asks := range []bool{false, true} {
+		in, typeLine := typedInput(t)
+		errOut := &waitingWriter{want: "Press Enter to continue: the next question reads this terminal.", then: func() { go typeLine("") }}
+		done := make(chan error, 1)
+		go func() {
+			_, err := connectAccount(testCmd(errOut), bufio.NewReader(in), home, "openrouter", asks)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil || errOut.saw() != asks {
+				t.Errorf("asks %v: %v, asked for Enter: %v", asks, err, errOut.saw())
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatalf("asks %v: the connect did not return", asks)
+		}
+	}
+}
+
+// waitingWriter runs then once want is written to it.
+type waitingWriter struct {
+	mu   sync.Mutex
+	want string
+	then func()
+	seen bool
+}
+
+func (w *waitingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.seen && strings.Contains(string(p), w.want) {
+		w.seen = true
+		w.then()
+	}
+	return len(p), nil
+}
+
+func (w *waitingWriter) saw() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.seen
 }

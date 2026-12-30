@@ -1,29 +1,44 @@
 package engine
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
 	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 )
 
-// windFixture is gatedFixture with a two-second limit: the notice comes at
-// 1.6 seconds and the last ask at 1.8.
-func windFixture(t *testing.T, g *gatedHarness) (Params, *dockerx.Fake) {
+// windFixture is gatedFixture with a limit an hour off, which no test
+// reaches, and the run's messages due when the test says: the notice from
+// the start, which the harness reads when it comes to it, and the last ask
+// from the harness's askedFrom-th start, or never when that is 0. What the
+// harness is sent and in what order is then the same on any machine.
+func windFixture(t *testing.T, g *gatedHarness, askedFrom int) (Params, *dockerx.Fake) {
 	t.Helper()
 	p, f := gatedFixture(t, g)
-	p.Budgets.TimeoutSeconds = 2
+	p.Budgets.TimeoutSeconds = 3600
 	p.Stderr = io.Discard
+	starts := 0
+	windDue = func(ends time.Time, total time.Duration) (notice, ask time.Time) {
+		if starts++; askedFrom > 0 && starts >= askedFrom {
+			return time.Now(), time.Now()
+		}
+		return time.Now(), ends
+	}
+	t.Cleanup(func() { windDue = windTimes })
 	return p, f
 }
 
@@ -61,15 +76,11 @@ func TestARunOutOfTimeIsToldOnceAndAskedForItsAnswer(t *testing.T) {
 		h.answer("One package is out of date; the other two were not checked.")
 		return h.end("One package is out of date; the other two were not checked.")
 	}}
-	p, f := windFixture(t, g)
+	p, f := windFixture(t, g, 1)
 	outDir = p.OutDir
 	var stderr bytes.Buffer
 	p.Stderr = &stderr
-	start := time.Now()
 	env, err := Run(context.Background(), f, p)
-	if took := time.Since(start); took > 2*time.Second {
-		t.Errorf("the run took %s, past its limit", took)
-	}
 	var ce *ClassifiedError
 	if !errors.As(err, &ce) || ce.Code != ExitTimeout || env.ExitCode != ExitTimeout {
 		t.Fatalf("the run ended %v, exit %d", err, env.ExitCode)
@@ -131,7 +142,7 @@ func TestARunThatFinishesAfterTheNoticeSucceeds(t *testing.T) {
 		}
 		return h.end("All three steps are done.")
 	}}
-	p, f := windFixture(t, g)
+	p, f := windFixture(t, g, 0)
 	env, err := Run(context.Background(), f, p)
 	if err != nil || env.Status != "ok" || string(env.Result) != `"All three steps are done."` {
 		t.Fatalf("run: %v, result %s", err, env.Result)
@@ -145,9 +156,15 @@ func TestARunThatFinishesAfterTheNoticeSucceeds(t *testing.T) {
 }
 
 // A model that does not answer the last ask is stopped at the run's limit,
-// as a run with no wind-down is, and what it had written stands.
+// as a run with no wind-down is, and what it had written stands. The limit
+// counts from the harness's start and the last ask moves it no further.
 func TestALastAskWithNoAnswerEndsAtTheLimit(t *testing.T) {
+	began := time.Now()
 	g := &gatedHarness{script: func(h *gatedIO) int {
+		ends, ok := h.ctx.Deadline()
+		if left := time.Until(ends); !ok || left > 2*time.Second || ends.Sub(began) < 2*time.Second {
+			t.Errorf("the harness has %s until it is stopped (%v), want the run's two seconds", left, ok)
+		}
 		h.read()
 		h.tool("read_input")
 		h.checklist(1)
@@ -160,12 +177,9 @@ func TestALastAskWithNoAnswerEndsAtTheLimit(t *testing.T) {
 		<-h.ctx.Done()
 		return 137
 	}}
-	p, f := windFixture(t, g)
-	start := time.Now()
+	p, f := windFixture(t, g, 1)
+	p.Budgets.TimeoutSeconds = 2
 	env, err := Run(context.Background(), f, p)
-	if took := time.Since(start); took > 3*time.Second {
-		t.Errorf("the run took %s", took)
-	}
 	var ce *ClassifiedError
 	if !errors.As(err, &ce) || ce.Code != ExitTimeout || !strings.Contains(err.Error(), "run timed out after 2s") {
 		t.Fatalf("the run ended %v", err)
@@ -264,6 +278,69 @@ func TestTheLastAskComesBeforeTheLimitWithItsOwnAllowance(t *testing.T) {
 	}
 }
 
+// recordedWind is the harness's adapter noting, as each message is framed to
+// be sent, the time and whether the run already has it on record.
+type recordedWind struct {
+	adapter.WindsDown
+	w                 *windDown
+	steered, asked    time.Time
+	noticed, askNoted bool
+}
+
+func (r *recordedWind) SteerCommand(message string) []byte {
+	r.steered, r.noticed = time.Now(), r.w.noticed()
+	return r.WindsDown.SteerCommand(message)
+}
+
+func (r *recordedWind) LastAskCommands(message string) []byte {
+	r.asked, r.askNoted = time.Now(), r.w.asked()
+	return r.WindsDown.LastAskCommands(message)
+}
+
+// The notice and the last ask each wait for their time, and each is on
+// record before the harness can read it: a harness that answers the notice
+// at once is otherwise still held to its open steps.
+func TestAWindDownsMessagesWaitForTheirTimesAndAreRecordedFirst(t *testing.T) {
+	ad, err := adapter.Get(adapter.AgentryHarnessAdapterName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	winds := ad.(adapter.WindsDown)
+	gate, err := openStopGate(winds, []byte("the task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.close()
+	const limit = time.Second
+	rd := &runDirs{wind: &windDown{rec: receipt.WindDown{Available: true}}, harnessEnds: time.Now().Add(limit)}
+	notice, ask := windTimes(rd.harnessEnds, limit)
+	r := &recordedWind{WindsDown: winds, w: rd.wind}
+	stop := rd.startWindDown(context.Background(), gate, r, Params{Budgets: spec.Budgets{TimeoutSeconds: 1}, Stderr: io.Discard})
+	in := bufio.NewReader(gate.stdin())
+	var got []string
+	for range 4 {
+		line, err := in.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c proto.Command
+		if err := json.Unmarshal(line, &c); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, c.Type)
+	}
+	stop()
+	if want := []string{proto.CmdPrompt, proto.CmdSteer, proto.CmdInterrupt, proto.CmdPrompt}; !slices.Equal(got, want) {
+		t.Errorf("the harness was sent %v, want %v", got, want)
+	}
+	if r.steered.Before(notice) || r.asked.Before(ask) {
+		t.Errorf("sent early: the notice by %s, the last ask by %s", notice.Sub(r.steered), ask.Sub(r.asked))
+	}
+	if !r.noticed || !r.askNoted {
+		t.Errorf("on record before it was sent: the notice %v, the last ask %v, want both", r.noticed, r.askNoted)
+	}
+}
+
 // A run that answers on its own after the notice, steps still open, is
 // asked nothing more and not started again: it was told to finish.
 func TestARunToldToFinishIsNotAskedAboutItsOpenSteps(t *testing.T) {
@@ -281,7 +358,7 @@ func TestARunToldToFinishIsNotAskedAboutItsOpenSteps(t *testing.T) {
 		}
 		return h.end("One step is done; two are left.")
 	}}
-	p, f := windFixture(t, g)
+	p, f := windFixture(t, g, 0)
 	env, err := Run(context.Background(), f, p)
 	if err != nil || env.Status != "ok" || len(env.Restarts) != 0 {
 		t.Fatalf("run: %v, restarts %+v", err, env.Restarts)
@@ -321,7 +398,7 @@ func TestAHarnessStartedAgainIsNotToldTwice(t *testing.T) {
 		h.answer("One step is done.")
 		return h.end("One step is done.")
 	}
-	p, f := windFixture(t, g)
+	p, f := windFixture(t, g, 2)
 	env, err := Run(context.Background(), f, p)
 	var ce *ClassifiedError
 	if !errors.As(err, &ce) || ce.Code != ExitTimeout || string(env.Result) != `"One step is done."` {
@@ -377,7 +454,7 @@ func TestAHarnessStartedAgainAfterTheLastAskIsNotAskedAgain(t *testing.T) {
 		h.ending()
 		return h.end("Done.")
 	}
-	p, f := windFixture(t, g)
+	p, f := windFixture(t, g, 1)
 	if _, err := Run(context.Background(), f, p); err != nil {
 		t.Fatalf("run: %v", err)
 	}

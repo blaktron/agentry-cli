@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"strconv"
@@ -31,6 +32,16 @@ func (p Params) limits() policy.Limits {
 		return policy.Limits{}.WithDefaults()
 	}
 	return p.Policy.Docker.Limits.WithDefaults()
+}
+
+// exitWords is how the agent container's exit code reads: a container the
+// runner did not stop itself (ctx), and that was killed, says what most
+// likely killed it.
+func (p Params) exitWords(ctx context.Context, code int) string {
+	if code == dockerx.ExitKilled && ctx.Err() == nil {
+		return fmt.Sprintf("agent exited %d: it was killed, most likely for passing its memory limit of %s (docker.limits.memory in the policy)", code, p.limits().Memory)
+	}
+	return fmt.Sprintf("agent exited %d", code)
 }
 
 // hardened is spec with the posture every run container takes.

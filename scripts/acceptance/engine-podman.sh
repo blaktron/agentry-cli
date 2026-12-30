@@ -29,9 +29,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-PODMAN_IMAGE=quay.io/podman/stable@sha256:2fb39ca923dd9e0ee33f9e319c3a107a2bfde022a6a31560cbd56a862821e7d3 # podman 5.8.7
-GVISOR_RELEASE=20261102.0
-GVISOR_SHA512=2e6671bb2d033b871c5811ab57e16ac570988b0e0054c525f911cfaf191bab3ca4efb08e0a98daa4b9e7d248f9e5776ef2ef2f8a6b82d829646a42924c98bb05 # x86_64/gvisor.tar.bz2
+PODMAN_IMAGE=ghcr.io/blaktron/agentry-podman:v6.2.1@sha256:d444a2600621a0e81e26259fcb79addb4bcf57a64376ce32d91410aa31e28927 # podman 6.2.1
+GVISOR_RELEASE=20261229.0
+GVISOR_SHA512=f3e2c883e2b62cfebc322c339501d77f78f554542a8f39161638f835b7bcea2d24ced2cbce61b6f3b9bf754bf46e9ff452fbb1cdf7e9f9e8a4bf5dac0327c16e # x86_64/gvisor.tar.bz2
 
 case "$(uname -m)" in
   x86_64) ;;

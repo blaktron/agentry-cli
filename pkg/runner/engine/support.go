@@ -183,9 +183,15 @@ type runDirs struct {
 	// a host-run harness uses; empty for a container harness.
 	hostGatewayURL string
 	hostProxyURL   string
+	// refusedTools is the receipt's line for the declared servers' tools the
+	// gateway could not serve (refusedtools.go); "" when it served them all.
+	refusedTools string
 	// secretsAbsent are the optional secrets the run goes without, for the
 	// System Prompt's spec.PHSecretsAbsent; set once its secrets resolve.
 	secretsAbsent []string
+	// secretsGranted are the release's own secrets the run was given, for the
+	// System Prompt's spec.PHSecretsGranted; set with secretsAbsent.
+	secretsGranted []string
 	// interactive says the run is a session, for the System Prompt's
 	// spec.PHRunMode; set by StartSession before the harness files are
 	// rendered.
@@ -262,12 +268,15 @@ func (rd *runDirs) gatewayReplacer() *strings.Replacer {
 	return rd.replacerWith(rd.gatewayPath)
 }
 
-// gatewayCanMount says whether a host folder can be handed to the gateway
-// for a bind. On Windows only a drive-letter path can: a network share
+// CheckMountable says why a run's containers cannot be given the host folder
+// path on goos, nil when they can: the rule every folder of a run is held to
+// before the run makes anything, so a client that asks a person for a folder
+// can refuse it where it is picked. The error follows the folder's name. On
+// Windows only a drive-letter path can be bound: a network share
 // (\\server\share\…) or a long-form path (\\?\C:\…) would reach the
 // gateway with its backslashes, and its bind check would refuse the run
 // with nothing that names the folder.
-func gatewayCanMount(path, goos string) error {
+func CheckMountable(path, goos string) error {
 	if goos != "windows" || path == "" {
 		return nil
 	}
@@ -311,6 +320,15 @@ func (rd *runDirs) absentForPrompt() string {
 	return strings.Join(rd.secretsAbsent, ", ")
 }
 
+// grantedForPrompt is spec.PHSecretsGranted's value: "none" until the run's
+// secrets are resolved and when it was given none of them.
+func (rd *runDirs) grantedForPrompt() string {
+	if len(rd.secretsGranted) == 0 {
+		return "none"
+	}
+	return strings.Join(rd.secretsGranted, ", ")
+}
+
 // modeForPrompt is spec.PHRunMode's value: the mode the run is in.
 func (rd *runDirs) modeForPrompt() string {
 	if rd.interactive {
@@ -343,6 +361,7 @@ func (rd *runDirs) replacerWith(hostPath func(string) string) *strings.Replacer 
 		spec.PHHostProxyURL, rd.hostProxyURL,
 		spec.PHRunID, filepath.Base(rd.root),
 		spec.PHSecretsAbsent, rd.absentForPrompt(),
+		spec.PHSecretsGranted, rd.grantedForPrompt(),
 		spec.PHRunMode, rd.modeForPrompt(),
 		spec.PHRunLimits, rd.limitsForPrompt(),
 		spec.PHModelSignIn, hostPath(rd.modelSignIn),
@@ -440,7 +459,7 @@ func prepareRunDirs(p Params, runID string, td *teardown) (*runDirs, error) {
 	for _, f := range []struct{ what, path string }{
 		{"the runner home", p.RunRoot}, {"the output folder", p.OutDir}, {"the MCP server store", p.ServersDir},
 	} {
-		if err := gatewayCanMount(f.path, gatewayOS); err != nil {
+		if err := CheckMountable(f.path, gatewayOS); err != nil {
 			return nil, Classify(ExitCLI, fmt.Errorf("%s %s: %w", f.what, f.path, err))
 		}
 	}
@@ -827,7 +846,6 @@ func sha256Hex(b []byte) string {
 // exist refuses the run — a silently absent input is a debugging session,
 // not a convenience.
 func stageInputs(paths []string, dest string) error {
-	seen := map[string]bool{}
 	for _, src := range paths {
 		abs, err := filepath.Abs(src)
 		if err != nil {
@@ -838,11 +856,14 @@ func stageInputs(paths []string, dest string) error {
 			return Classify(ExitCLI, inputRefused(receipt.InputUnreadable, fmt.Errorf("input file: %w", err)))
 		}
 		base := filepath.Base(abs)
-		if seen[base] {
-			return Classify(ExitCLI, inputRefused(receipt.InputNameClash, fmt.Errorf("two inputs share the basename %q — rename one (inputs are basename-rooted under %s)", base, spec.InputsMount)))
-		}
-		seen[base] = true
 		target := filepath.Join(dest, base)
+		// Asked of the file system, not of the names: where Report.csv and
+		// report.csv are one file, the second would replace the first.
+		if _, err := os.Lstat(target); err == nil {
+			return Classify(ExitCLI, inputRefused(receipt.InputNameClash, fmt.Errorf("two inputs share the basename %q — rename one (inputs are basename-rooted under %s, and names that differ only in case are one name on macOS and Windows)", base, spec.InputsMount)))
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return Classify(ExitCLI, fmt.Errorf("stage input %s: %w", src, err))
+		}
 		if fi.IsDir() {
 			if err := copyTree(abs, target); err != nil {
 				return Classify(ExitCLI, inputRefused(receipt.InputUnreadable, fmt.Errorf("stage input dir %s: %w", src, err)))
@@ -863,7 +884,8 @@ func stageInputs(paths []string, dest string) error {
 // writeSecretsFile resolves every declared secret and writes the gateway
 // secrets file. A missing required secret ⇒ refuse before any container
 // starts, naming the variable (exit 11) — a
-// silently-degraded agent is the failure mode this exists to prevent. A
+// silently-degraded agent is the failure mode this exists to prevent. So is
+// a value the file cannot carry (secretLines). A
 // missing optional one (the manifest's optionalSecrets) is written empty
 // instead: the author said the run can do without it, the System Prompt
 // and the receipt say it went without, and the gateway sets the variable
@@ -891,14 +913,11 @@ func writeSecretsFile(p Params, path string) error {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var b strings.Builder
-	for _, k := range keys {
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(values[k])
-		b.WriteByte('\n')
+	lines, err := secretLines(p.Plan, keys, values)
+	if err != nil {
+		return err
 	}
-	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("write secrets file: %w", err))
 	}
 	return nil
@@ -1083,6 +1102,12 @@ func absentSecrets(plan *spec.Plan, values map[string]string) []string {
 		}
 	})
 	return slices.Sorted(maps.Keys(absent))
+}
+
+// grantedSecrets names the plan's own secrets, a declared server's aside,
+// less the absent ones: what the run was given.
+func grantedSecrets(plan *spec.Plan, absent []string) []string {
+	return slices.DeleteFunc(slices.Clone(plan.Secrets), func(name string) bool { return slices.Contains(absent, name) })
 }
 
 // withheldSecrets names the persistent agent's stored secrets that are off
@@ -1428,16 +1453,32 @@ func substituteAll(args []string, rep *strings.Replacer) []string {
 	return out
 }
 
-// readTask drains the task input (bounded: a task is an argument, not a
-// dataset — big inputs belong in the workspace) and records it in the
-// receipts.
-func readTask(r io.Reader, receiptsDir string) ([]byte, error) {
+// MaxTask is the longest task a run takes. A task is an argument, not a
+// dataset: a larger input is given to the run as a file.
+const MaxTask = 4 << 20
+
+// ReadTask drains a run's task input; a nil reader is the empty task. A task
+// over MaxTask is refused, never cut: an agent given part of its task answers
+// another question than the one asked.
+func ReadTask(r io.Reader) ([]byte, error) {
 	if r == nil {
 		return nil, nil
 	}
-	b, err := io.ReadAll(io.LimitReader(r, 4<<20))
+	b, err := io.ReadAll(io.LimitReader(r, MaxTask+1))
 	if err != nil {
 		return nil, Classify(ExitCLI, fmt.Errorf("read task input: %w", err))
+	}
+	if len(b) > MaxTask {
+		return nil, Classify(ExitUsage, fmt.Errorf("the task is over %s, the most a run takes: give the run a larger input as a file (--file) and keep the task to what to do with it", mib(MaxTask)))
+	}
+	return b, nil
+}
+
+// readTask is ReadTask, recording the task in the receipts.
+func readTask(r io.Reader, receiptsDir string) ([]byte, error) {
+	b, err := ReadTask(r)
+	if err != nil || r == nil {
+		return nil, err
 	}
 	_ = os.WriteFile(filepath.Join(receiptsDir, "task.txt"), b, 0o644)
 	return b, nil
@@ -1621,9 +1662,15 @@ var (
 )
 
 func (t *teardown) run() {
-	deadline := time.Now().Add(teardownStepsBudget)
+	ceiling := time.Now().Add(teardownStepsBudget)
 	for i := len(t.funcs) - 1; i >= 0; i-- {
-		ctx, cancel := context.WithTimeout(context.Background(), min(teardownStepBudget, time.Until(deadline)))
+		// The ceiling itself, not the time left until it, bounds the last
+		// steps: a deadline counted again from now would drift past it.
+		deadline := time.Now().Add(teardownStepBudget)
+		if ceiling.Before(deadline) {
+			deadline = ceiling
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		t.funcs[i](ctx)
 		cancel()
 	}

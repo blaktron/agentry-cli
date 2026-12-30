@@ -666,6 +666,36 @@ func TestDoctorRatesDeclaredServersAsTheGate(t *testing.T) {
 	}
 }
 
+// doctor reads the registry's two words for a version with no known
+// advisory alike, and warns of a status it does not know instead of
+// reporting it clean.
+func TestDoctorReportsNoAdvisoriesOnlyWhereTheRegistrySaidSo(t *testing.T) {
+	policyPath, _ := doctorFixture(t)
+	fr := newFakeRegistry(t)
+	fr.scans = map[string]string{
+		"@acme/now":    `{"status":"not_affected","advisories":[],"lastCheckedAt":"2026-12-29T12:00:00Z"}`,
+		"@acme/before": `{"status":"safe","advisories":[],"lastCheckedAt":"2026-12-29T12:00:00Z"}`,
+		"@acme/later":  `{"status":"cleared","advisories":[],"lastCheckedAt":"2026-12-29T12:00:00Z"}`,
+	}
+	dir := writeTree(t, skillFiles("servers", "capabilities:\n  mcpServers:\n"+
+		"    - npm: \"@acme/now\"\n      version: 1.0.0\n"+
+		"    - npm: \"@acme/before\"\n      version: 1.0.0\n"+
+		"    - npm: \"@acme/later\"\n      version: 1.0.0\n"))
+	out, _, _ := runCLI(t, nil, "doctor", "--local", dir, "--registry", fr.url(), "--policy", policyPath)
+	for _, want := range []string{
+		"ok    mcpServers.vulnerabilities npm:@acme/now@1.0.0: no known advisories as of 2026-12-29",
+		"ok    mcpServers.vulnerabilities npm:@acme/before@1.0.0: no known advisories as of 2026-12-29",
+		`warn  mcpServers.vulnerabilities npm:@acme/later@1.0.0: an answer this CLI does not know ("cleared") — a run proceeds; a newer agentry may know it`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "@acme/later@1.0.0: no known advisories") {
+		t.Errorf("an unknown status reported clean:\n%s", out)
+	}
+}
+
 // A model sign-in is checked in the model sign-in store, never as a key
 // variable: fail until one is kept, ok once it is, naming the vendor and
 // never the account.

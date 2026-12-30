@@ -22,6 +22,7 @@
 package build
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,9 +32,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/blaktron/agentry-cli/pkg/knowledge"
 	"github.com/blaktron/agentry-cli/pkg/plainpath"
@@ -130,9 +133,15 @@ type Result struct {
 	// Sources are the repositories and files the build fetched, each with
 	// what it resolved to; nil when the build was given none.
 	Sources []FetchedSource
+	// NothingNew is the Creator's own one line of why it wrote no page: it
+	// read the documents, and the pack held what they say already. The pack
+	// then has the line in its log and the documents among its sources, and
+	// Applied.Written names only sources it did not hold.
+	NothingNew string
 	// RunErr is the Creator run's own failure when the build applied what
 	// it wrote before it stopped (a budget, a timeout); the pack is valid,
-	// and a further build with the same documents continues it.
+	// and a further build given the same (the documents, the brief, or both)
+	// continues it.
 	RunErr error
 }
 
@@ -348,7 +357,8 @@ func Build(ctx context.Context, d dockerx.Client, o Options) (*Result, error) {
 	// Whatever the run wrote is applied, even when it stopped early: each
 	// page is checked on its own, and a pack that took some documents'
 	// pages is a valid pack a further build continues.
-	n, err := collect(filepath.Join(o.OutDir, "reports"), dec, docs, applyDir, runErr)
+	reports := filepath.Join(o.OutDir, "reports")
+	n, err := collect(reports, dec, docs, brief, applyDir, runErr)
 	if err != nil {
 		return res, engine.Classify(engine.ExitCLI, err)
 	}
@@ -356,12 +366,30 @@ func Build(ctx context.Context, d dockerx.Client, o Options) (*Result, error) {
 		if runErr != nil {
 			return res, runErr
 		}
-		return res, engine.Classify(engine.ExitHarness, errors.New("the Knowledge Creator wrote no page"))
+		// No page and a note that says why, over a pack that has pages: the
+		// Creator found nothing new. Without the note nothing tells that
+		// from a run that broke, and a new pack with no page is no pack.
+		if current != nil {
+			res.NothingNew = nothingNewNote(reports)
+		}
+		if res.NothingNew == "" {
+			return res, engine.Classify(engine.ExitHarness, errors.New("the Knowledge Creator wrote no page"))
+		}
+		if err := dropHeldSources(applyDir, o.PackDir); err != nil {
+			return res, engine.Classify(engine.ExitCLI, err)
+		}
 	}
 	applied, err := knowledge.Apply(o.PackDir, applyDir, knowledge.ApplyOptions{
 		Name: name, Now: o.Now, Creator: knowledge.Creator{CLI: o.Build, Model: o.Policy.Model.Name}, MaxBytes: limit,
+		WholeDeletes: res.NothingNew != "",
 	})
 	if err != nil {
+		if errors.Is(err, knowledge.ErrDeleteKept) {
+			// It said nothing was new and asked for removals the pack
+			// cannot take: its account of the pack is not one to go by.
+			res.NothingNew = ""
+			return res, engine.Classify(engine.ExitHarness, fmt.Errorf("the Knowledge Creator wrote no page: %w", err))
+		}
 		if errors.Is(err, knowledge.ErrTooLarge) {
 			return res, engine.Classify(engine.ExitBudget, err)
 		}
@@ -564,6 +592,21 @@ func task(name string, current *knowledge.Pack, docs []decode.Document, brief st
 	return b.String()
 }
 
+// partly is the log's sentence of a stopped build: what it was given (docs,
+// of which the one named brief is the brief) may be compiled only in part,
+// and giving it again continues.
+func partly(docs []decode.Document, brief string) string {
+	documents := slices.ContainsFunc(docs, func(d decode.Document) bool { return d.Name != brief })
+	switch {
+	case brief == "":
+		return "these documents may be only partly compiled, and a further add with them continues."
+	case documents:
+		return "these documents and the brief may be only partly compiled, and a further add with both continues."
+	default:
+		return "the brief may be only partly covered, and a further add with the same brief continues."
+	}
+}
+
 // collect gathers what the Creator wrote under reports/ and the documents
 // it read into applyDir with a changes.json: the pages it wrote, the page
 // removals and the note its own changes.json asked for, and every document
@@ -571,22 +614,15 @@ func task(name string, current *knowledge.Pack, docs []decode.Document, brief st
 // was written by the run, so it is read through an os.Root, regular files
 // only, within the pack's cap. It returns how many of the pages the run
 // wrote it kept: a page it also deleted is not counted.
-func collect(reports string, dec *decode.Result, docs []decode.Document, applyDir string, runErr error) (int, error) {
+func collect(reports string, dec *decode.Result, docs []decode.Document, brief, applyDir string, runErr error) (int, error) {
 	ch := knowledge.Changes{Schema: knowledge.ChangesSchema}
 	pages := 0
-	if _, err := os.Lstat(filepath.Join(reports, knowledge.WikiDir)); err == nil {
+	if _, err := os.Lstat(reports); err == nil {
 		root, err := os.OpenRoot(reports)
 		if err != nil {
 			return 0, err
 		}
 		defer func() { _ = root.Close() }()
-		// A link in the reports is never followed: a linked wiki/ fails
-		// the build, since there is no tree to take the pages from; a
-		// linked page is skipped, and a linked changes.json is not read,
-		// as if the Creator had not written them.
-		if err := plainpath.Dir(root, knowledge.WikiDir); err != nil {
-			return 0, fmt.Errorf("the Creator's reports: %w", err)
-		}
 		// The model removes pages and nothing else: sources/ is the
 		// build's, and holds the documents as given. A page it wrote and
 		// then deleted in the same run is deleted, not written, and a
@@ -602,42 +638,16 @@ func collect(reports string, dec *decode.Result, docs []decode.Document, applyDi
 			}
 			ch.Summary = own.Summary
 		}
-		err = fs.WalkDir(root.FS(), knowledge.WikiDir, func(rel string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() || !e.Type().IsRegular() || !strings.HasSuffix(rel, ".md") {
-				return err
-			}
-			if b := path.Base(rel); b == knowledge.IndexFile || rel == knowledge.WikiDir+"/"+knowledge.LogFile {
-				return nil // the apply step writes these
-			}
-			if deleted[rel] {
-				return nil // the Creator deleted it after writing it
-			}
-			fi, err := plainpath.File(root, rel)
-			if err != nil {
-				return nil //nolint:nilerr // a link on the way: skipped, never followed
-			}
-			if fi.Size() > knowledge.MaxBytes {
-				return fmt.Errorf("the Creator wrote %s past the pack's cap", rel)
-			}
-			body, err := fs.ReadFile(root.FS(), rel)
-			if err != nil {
-				return err
-			}
-			if len(body) > knowledge.MaxBytes {
-				return fmt.Errorf("the Creator wrote %s past %s, more than a page can be", rel, knowledge.FormatCap(knowledge.MaxBytes))
-			}
-			pages++
-			ch.Write = append(ch.Write, rel)
-			return writeOut(filepath.Join(applyDir, filepath.FromSlash(rel)), body)
-		})
+		written, err := collectPages(root, deleted, applyDir)
 		if err != nil {
 			return 0, err
 		}
+		pages, ch.Write = len(written), written
 	}
 	if runErr != nil {
-		// The log says so: the documents below were given to a run that
-		// did not finish, and may be only partly in the pages.
-		ch.Summary = strings.TrimSpace("The Creator run stopped before it finished (" + runErr.Error() + "); these documents may be only partly compiled, and a further add continues. " + ch.Summary)
+		// The log says so: what the run was given may be only partly in
+		// the pages.
+		ch.Summary = strings.TrimSpace("The Creator run stopped before it finished (" + runErr.Error() + "); " + partly(docs, brief) + " " + ch.Summary)
 	}
 	for _, doc := range docs {
 		ch.Documents = append(ch.Documents, doc.Name)
@@ -659,6 +669,98 @@ func collect(reports string, dec *decode.Result, docs []decode.Document, applyDi
 		return 0, err
 	}
 	return pages, writeOut(filepath.Join(applyDir, knowledge.ChangesFile), raw)
+}
+
+// collectPages copies the pages under the reports' wiki/ into applyDir, all
+// but those in deleted, and answers them. A link in the reports is never
+// followed: a linked wiki/ is an error, since there is no tree to take the
+// pages from; a linked page is skipped, as if the Creator had not written it.
+func collectPages(root *os.Root, deleted map[string]bool, applyDir string) ([]string, error) {
+	if _, err := root.Lstat(knowledge.WikiDir); err != nil {
+		return nil, nil //nolint:nilerr // the run wrote no page
+	}
+	if err := plainpath.Dir(root, knowledge.WikiDir); err != nil {
+		return nil, fmt.Errorf("the Creator's reports: %w", err)
+	}
+	var pages []string
+	err := fs.WalkDir(root.FS(), knowledge.WikiDir, func(rel string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || !e.Type().IsRegular() || !strings.HasSuffix(rel, ".md") {
+			return err
+		}
+		if b := path.Base(rel); b == knowledge.IndexFile || rel == knowledge.WikiDir+"/"+knowledge.LogFile {
+			return nil // the apply step writes these
+		}
+		if deleted[rel] {
+			return nil // the Creator deleted it after writing it
+		}
+		fi, err := plainpath.File(root, rel)
+		if err != nil {
+			return nil //nolint:nilerr // a link on the way: skipped, never followed
+		}
+		if fi.Size() > knowledge.MaxBytes {
+			return fmt.Errorf("the Creator wrote %s past the pack's cap", rel)
+		}
+		body, err := fs.ReadFile(root.FS(), rel)
+		if err != nil {
+			return err
+		}
+		if len(body) > knowledge.MaxBytes {
+			return fmt.Errorf("the Creator wrote %s past %s, more than a page can be", rel, knowledge.FormatCap(knowledge.MaxBytes))
+		}
+		pages = append(pages, rel)
+		return writeOut(filepath.Join(applyDir, filepath.FromSlash(rel)), body)
+	})
+	return pages, err
+}
+
+// nothingNewNote is the note of a run that wrote no page, from the
+// changes.json it left: its summary as one line, bounded. Empty when it left
+// none, or when it asked for a removal that is not a page's: only a run that
+// read the pack and says so found nothing new.
+func nothingNewNote(reports string) string {
+	root, err := os.OpenRoot(reports)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = root.Close() }()
+	own, ok := ownChanges(root)
+	if !ok || slices.ContainsFunc(own.Delete, func(rel string) bool { return !strings.HasPrefix(rel, knowledge.WikiDir+"/") }) {
+		return ""
+	}
+	note := strings.Join(strings.FieldsFunc(own.Summary, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }), " ")
+	if r := []rune(note); len(r) > maxNote {
+		note = string(r[:maxNote]) + "…"
+	}
+	return note
+}
+
+// maxNote bounds the Creator's note as the clients show it, in characters.
+const maxNote = 500
+
+// dropHeldSources takes out of the changes.json in applyDir the documents
+// the pack at packDir holds already, byte for byte: they are not written.
+func dropHeldSources(applyDir, packDir string) error {
+	p := filepath.Join(applyDir, knowledge.ChangesFile)
+	raw, err := os.ReadFile(p) //nolint:gosec // the apply step's input, which this build wrote
+	if err != nil {
+		return err
+	}
+	var ch knowledge.Changes
+	if err := json.Unmarshal(raw, &ch); err != nil {
+		return err
+	}
+	ch.Write = slices.DeleteFunc(ch.Write, func(rel string) bool {
+		given, err := os.ReadFile(filepath.Join(applyDir, filepath.FromSlash(rel))) //nolint:gosec // a document this build staged
+		if err != nil {
+			return false
+		}
+		held, err := os.ReadFile(filepath.Join(packDir, filepath.FromSlash(rel))) //nolint:gosec // the loaded pack's own copy
+		return err == nil && bytes.Equal(given, held)
+	})
+	if raw, err = json.MarshalIndent(ch, "", "  "); err != nil {
+		return err
+	}
+	return writeOut(p, raw)
 }
 
 // ownChanges reads the changes.json the Creator wrote, if it wrote one as

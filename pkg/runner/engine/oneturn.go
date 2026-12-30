@@ -55,6 +55,7 @@ func oneTurn(ctx context.Context, p Params, rw io.ReadWriteCloser, task []byte, 
 				}
 			}
 		}()
+		defer c.flushPieces()
 		record := func(ev adapter.Event) {
 			if len(ev.Raw) > 0 {
 				c.recordRaw(ev.Raw)

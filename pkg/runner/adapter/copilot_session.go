@@ -3,12 +3,12 @@ package adapter
 // The Copilot CLI driver: the runner's own JSON-RPC 2.0 client for Copilot
 // CLI's server mode over the agent container's attached stdio, framed as
 // LSP is (a Content-Length header, a blank line, the body). The messages
-// are copilot-sdk's (MIT, github/copilot-sdk go/v1.0.19, protocol version
-// 3: go/client.go, go/types.go, go/rpc/zrpc.go and
+// are copilot-sdk's (MIT, github/copilot-sdk go/v2.0.16, protocol version
+// 4: go/client.go, go/options.go, go/rpc/zrpc.go and
 // go/rpc/zsession_events.go); the SDK's own client starts the CLI as its
 // child, and the runner's container is the engine's to start, so the few
 // messages the run needs are spoken here. Measured against Copilot CLI
-// 1.0.95 with no account: connect answers protocol 3; session.create calls
+// 1.0.129 with no account: connect answers protocol 4; session.create calls
 // gitHubToken.getToken before it answers, then asks api.github.com for the
 // account's Copilot entitlement, and a token GitHub refuses fails
 // session.create with "GitHub token validation failed: … 401 Unauthorized".
@@ -76,6 +76,7 @@ type copilotSession struct {
 	events    chan Event
 	eventGate eventGate // orders sends against close(events)
 	readDone  chan struct{}
+	readErr   error // why the reader stopped before the output did; read once readDone is closed
 	closeOnce sync.Once
 	// workers are the goroutines that answer off the read loop (a token,
 	// an approval); Close waits for them before it closes events.
@@ -153,9 +154,13 @@ func (s *copilotSession) Start(ctx context.Context) error {
 		return err
 	}
 	if _, err := s.call(ctx, "session.options.update", map[string]any{
-		"sessionId": s.id(), "skipCustomInstructions": true, "customAgentsLocalOnly": true,
-		"coauthorEnabled": false, "manageScheduleEnabled": false,
-		"installedPlugins": []any{}, "includedBuiltinSkills": []any{},
+		"sessionId":    s.id(),
+		"instructions": map[string]any{"skipCustomInstructions": true},
+		"agents":       map[string]any{"localDiscoveryOnly": true},
+		"git":          map[string]any{"coauthorEnabled": false},
+		"tools":        map[string]any{"manageScheduleEnabled": false},
+		"plugins":      map[string]any{"installed": []any{}},
+		"skills":       map[string]any{"includedBuiltinSkills": []any{}},
 	}); err != nil {
 		return err
 	}
@@ -249,20 +254,24 @@ func (s *copilotSession) createParams() (map[string]any, error) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("copilot session: the plan's %s: %w", copilotSessionFile, err)
 	}
-	gw, ok := cfg.MCPServers[copilotGatewayServer]
-	if !ok || len(cfg.MCPServers) != 1 || gw.URL != spec.GatewayURL() {
+	gw, ok := cfg.MCP.Servers[copilotGatewayServer]
+	if !ok || len(cfg.MCP.Servers) != 1 || gw.URL != spec.GatewayURL() {
 		return nil, fmt.Errorf("copilot session: the plan's %s must name the run's gateway, %s, as its one MCP server", copilotSessionFile, spec.GatewayURL())
 	}
 	// What keeps the session to the gateway's tools and keeps its telemetry
 	// off is held here as well as in the plan, so a plan file can only add
 	// to it, never take it away (I1).
-	cfg.AvailableTools = []string{copilotAvailableTools}
-	cfg.RequestPermission, cfg.EnableSessionTelemetry = true, false
-	cfg.SkipCustomInstructions, cfg.EnableSkills, cfg.ToolSearch.Enabled, cfg.Memory.Enabled = true, false, false, false
+	cfg.Tools.AvailableTools = []string{copilotAvailableTools}
+	cfg.Permissions.Request, cfg.GitHub.TelemetryEnabled = true, false
+	cfg.Instructions.SkipCustomInstructions, cfg.Skills.Enabled, cfg.Tools.Search.Enabled, cfg.State.Memory.Enabled = true, false, false, false
+	cfg.GitHub.TokenProviderRegistrationID = ""
+	if s.opts.SignInToken != nil {
+		cfg.GitHub.TokenProviderRegistrationID = s.registrationID
+	}
 	if s.opts.GatewayToken != "" {
 		gw.Headers = map[string]string{"Authorization": "Bearer " + s.opts.GatewayToken}
 	}
-	cfg.MCPServers = map[string]copilotMCPServer{copilotGatewayServer: gw}
+	cfg.MCP.Servers = map[string]copilotMCPServer{copilotGatewayServer: gw}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, err
@@ -273,9 +282,6 @@ func (s *copilotSession) createParams() (map[string]any, error) {
 	}
 	params["sessionId"] = s.id()
 	params["systemMessage"] = map[string]any{"mode": "replace", "content": string(instruction)}
-	if s.opts.SignInToken != nil {
-		params["gitHubTokenProviderRegistrationId"] = s.registrationID
-	}
 	return params, nil
 }
 
@@ -361,7 +367,7 @@ func (s *copilotSession) Prompt(ctx context.Context, text string) (*Turn, error)
 	case <-ctx.Done():
 		return nil, fmt.Errorf("session.send: %w", ctx.Err())
 	case <-s.readDone:
-		return nil, errors.New("session.send: harness ended the session before answering")
+		return nil, endedEarly("session.send", s.readErr)
 	}
 }
 
@@ -452,7 +458,7 @@ func (s *copilotSession) call(ctx context.Context, method string, params any) (j
 	select {
 	case m, ok := <-ch:
 		if !ok {
-			return nil, fmt.Errorf("%s: harness ended the session before answering", method)
+			return nil, endedEarly(method, s.readErr)
 		}
 		if m.Error != nil {
 			return nil, &harnessRPCError{method: method, rpc: m.Error}
@@ -461,12 +467,12 @@ func (s *copilotSession) call(ctx context.Context, method string, params any) (j
 	case <-ctx.Done():
 		return nil, fmt.Errorf("%s: %w", method, ctx.Err())
 	case <-s.readDone:
-		return nil, fmt.Errorf("%s: harness ended the session before answering", method)
+		return nil, endedEarly(method, s.readErr)
 	}
 }
 
 // maxFrame bounds one frame from the harness.
-const maxFrame = 16 << 20
+const maxFrame = MaxLine
 
 // readFrame reads one Content-Length frame; io.EOF at a clean end.
 func readFrame(r *bufio.Reader) ([]byte, error) {
@@ -496,7 +502,10 @@ func readFrame(r *bufio.Reader) ([]byte, error) {
 		}
 		if strings.EqualFold(strings.TrimSpace(name), "Content-Length") {
 			n, err := strconv.Atoi(strings.TrimSpace(value))
-			if err != nil || n <= 0 || n > maxFrame {
+			if err == nil && n > maxFrame {
+				return nil, ErrLineTooLong
+			}
+			if err != nil || n <= 0 {
 				return nil, fmt.Errorf("a frame of %q bytes", value)
 			}
 			length = n
@@ -515,6 +524,9 @@ func (s *copilotSession) readLoop() {
 	for {
 		frame, err := readFrame(r)
 		if err != nil {
+			if errors.Is(err, ErrLineTooLong) {
+				s.readErr = err
+			}
 			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
 				s.emit(Event{Kind: EventOther, Text: "copilot session: " + err.Error()})
 			}

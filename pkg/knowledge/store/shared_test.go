@@ -77,7 +77,7 @@ func TestASharedPacksKeyIsNeverCached(t *testing.T) {
 	if s.Cached(e.ID()) {
 		t.Fatal("a shared pack reads as cached")
 	}
-	if !strings.Contains(e.KeyHolder(), "acme's organization key") {
+	if !strings.Contains(e.KeyHolder(), "keeps for acme; it opens the pack's key only for the organization's current members") {
 		t.Fatalf("KeyHolder = %q", e.KeyHolder())
 	}
 	// Signed out, it does not open: there is nothing on this machine that
@@ -100,9 +100,19 @@ func TestARemovedMemberCannotOpenASharedPack(t *testing.T) {
 		t.Fatalf("a member's open: %v", err)
 	}
 	reg.Remove("acme", "amy")
+	// The registry says only that it has no such pack; the store knows
+	// whose pack it is, and says what the person can act on. Opening it,
+	// exporting it and fetching it again say the same.
+	const gone = "you are no longer a member of acme, or it no longer shares this pack; the copy kept here cannot be opened"
 	_, err = open(t, s, "handbook")
 	if err == nil || !errors.Is(err, store.ErrRemoteNotFound) {
 		t.Fatalf("a removed member's open: %v", err)
+	}
+	if err.Error() != "knowledge pack handbook: "+gone {
+		t.Errorf("a removed member's open says %q", err)
+	}
+	if _, err := s.Export(ctx, "handbook", filepath.Join(t.TempDir(), "out")); !errors.Is(err, store.ErrRemoteNotFound) || !strings.Contains(err.Error(), gone) {
+		t.Errorf("a removed member's export says %q", err)
 	}
 	// The sealed copy is still here, and nothing that opens it is.
 	if _, err := os.Stat(filepath.Join(e.Dir, store.SealedFile)); err != nil {
@@ -112,8 +122,13 @@ func TestARemovedMemberCannotOpenASharedPack(t *testing.T) {
 		t.Fatalf("a shared pack's key reached the keychain: %v", w)
 	}
 	// Nor can they fetch another.
-	if _, err := s.DownloadShared(ctx, "acme", "handbook"); err == nil {
-		t.Fatal("a removed member downloaded the organization's pack")
+	if _, err := s.DownloadShared(ctx, "acme", "handbook"); err == nil || !strings.Contains(err.Error(), gone) {
+		t.Fatalf("a removed member's download of the organization's pack: %v", err)
+	}
+	// Someone who keeps no copy is told of none.
+	if _, err := newMachine(t, reg, "bob").store().DownloadShared(ctx, "acme", "handbook"); err == nil ||
+		!strings.Contains(err.Error(), "you are not a member of acme, or it does not share this pack") {
+		t.Fatalf("a stranger's download of the organization's pack: %v", err)
 	}
 }
 

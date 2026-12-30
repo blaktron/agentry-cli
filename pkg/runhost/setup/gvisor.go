@@ -21,11 +21,11 @@ import (
 // GVisorRelease is the gVisor release a runhost runs, the one Agentry's own
 // runhosts pin. Each architecture's archive is pinned by its SHA-512, so a
 // changed archive is refused whatever the download says of itself.
-const GVisorRelease = "20261102.0"
+const GVisorRelease = "20261229.0"
 
 var gvisorSHA512 = map[string]string{
-	"x86_64":  "3c400f72be459b57b99b1c4f69be96bcd67eef3caf2078e595fc98e688b6b9a3af7802646b3dde7da8a9aba96d34f86be303e0430c7868ab2d13becdd403c0c1",
-	"aarch64": "e829ca32eef36f4e960460a6dcb094d7945ab507e9bfe0275f09467ab9bfeb846528fddfd42349ad64bb4f5b02148e1065c06e573feb8f6a8b3f47efa30a7d2e",
+	"x86_64":  "c19e6bb8ea8620e19247f09d3132063739a71b20116aa942b401eb5b8a534c29dadb71b0218b6e0df3235a3b92e6e0486978a411404ecf0f24e16d8c8b5c9c9d",
+	"aarch64": "2185e086a6b6476d9aee09d43ba923436556d672069fef221a2e93accc0ea72d83652bb86d2a0bb7448d34743405e9681429481c08e7748408c2389cf8d38127",
 }
 
 // GVisorBaseURL is gVisor's release bucket.

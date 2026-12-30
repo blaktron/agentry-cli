@@ -61,7 +61,15 @@ type ApplyOptions struct {
 	// when zero (a build In Agentry's, and any caller that names none);
 	// MaxLocalBytes for a build on this computer.
 	MaxBytes int64
+	// WholeDeletes refuses the ingest, changing nothing, when a delete it
+	// asks for would be kept back (ErrDeleteKept), in place of applying the
+	// rest.
+	WholeDeletes bool
 }
+
+// ErrDeleteKept is an ingest with WholeDeletes set that asks to remove a
+// file a page that stays needs.
+var ErrDeleteKept = errors.New("it asks to remove a page the pack needs")
 
 func (o ApplyOptions) limit() int64 {
 	if o.MaxBytes > 0 {
@@ -180,6 +188,15 @@ func apply(packDir, outDir string, o ApplyOptions) (*Result, error) {
 	written, deleted := set(ch.Write), set(ch.Delete)
 	if err := settle(stageDir, stage, packRoot, written, deleted, res, o.limit()); err != nil {
 		return nil, err
+	}
+	if o.WholeDeletes && len(deleted) != len(ch.Delete) {
+		var kept []string
+		for _, rel := range ch.Delete {
+			if !deleted[rel] {
+				kept = append(kept, rel)
+			}
+		}
+		return nil, fmt.Errorf("%w: %s", ErrDeleteKept, strings.Join(kept, ", "))
 	}
 	if err := WriteIndex(stageDir, name); err != nil {
 		return nil, err

@@ -138,7 +138,9 @@ func TestResolveOutDir(t *testing.T) {
 }
 
 // TestTaskReaderPrecedence: --input file > piped stdin > TTY nil, and a
-// NAMED file that does not open fails loudly through the deferred reader.
+// NAMED file that does not open fails loudly through the deferred reader. A
+// named file is read and closed before the reader is handed on: what happens
+// to it afterwards does not reach the run, and nothing holds it open.
 func TestTaskReaderPrecedence(t *testing.T) {
 	taskFile := filepath.Join(t.TempDir(), "task.json")
 	if err := os.WriteFile(taskFile, []byte(`{"job":1}`), 0o644); err != nil {
@@ -148,6 +150,12 @@ func TestTaskReaderPrecedence(t *testing.T) {
 	cmd := stubCmd(t)
 	cmd.SetIn(strings.NewReader("piped"))
 	r := taskReader(cmd, taskFile)
+	if _, open := r.(io.Closer); open {
+		t.Errorf("the task's reader is a %T: the file is still open", r)
+	}
+	if err := os.WriteFile(taskFile, []byte(`{"job":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	got, err := readAll(r)
 	if err != nil || got != `{"job":1}` {
 		t.Errorf("--input wins: %q, %v", got, err)
@@ -171,9 +179,6 @@ func TestTaskReaderPrecedence(t *testing.T) {
 	prevTTY := stdinIsTTY
 	stdinIsTTY = func(in io.Reader) bool { _, ok := in.(*os.File); return ok }
 	t.Cleanup(func() { stdinIsTTY = prevTTY })
-	if !stdinIsTTY(devNull(t)) {
-		t.Skip("/dev/null is not a char device on this platform")
-	}
 	cmd = stubCmd(t)
 	cmd.SetIn(devNull(t))
 	if r := taskReader(cmd, ""); r != nil {
@@ -585,6 +590,50 @@ func TestRunNeedsTheEngineBeforeItInstallsAnything(t *testing.T) {
 	wantClassified(t, err, engine.ExitGateway)
 	if !strings.Contains(err.Error(), "build broke") || !regexp.MustCompile(`from embedded context[^\n]*\(first use\)… (\x1b\[31m)?failed(\x1b\[0m)? after \d`).MatchString(stderr) {
 		t.Errorf("a failed image install: %v\n%s", err, stderr)
+	}
+}
+
+// A task longer than a run takes is refused with a usage error naming the
+// limit, before an image is pulled or built or a container started: a task
+// file before the release is installed too.
+func TestRunRefusesATaskOverTheLimitBeforeItPullsAnything(t *testing.T) {
+	isolateEnv(t)
+	home, policyPath := isolateRunnerHome(t)
+	docker := &dockerx.Fake{}
+	newDockerClient = func() dockerx.Client { return docker }
+	long := strings.Repeat("x", engine.MaxTask+1)
+	taskFile := filepath.Join(t.TempDir(), "task.txt")
+	if err := os.WriteFile(taskFile, []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"run", "--local", repoPath(t, "testdata/runner/pure-text"), "--allow-unsigned", "--yes", "--policy", policyPath}
+	t.Chdir(t.TempDir())
+
+	_, _, err := runCLI(t, strings.NewReader(""), append(args, "--input", taskFile)...)
+	wantClassified(t, err, engine.ExitUsage)
+	if !strings.Contains(err.Error(), "the task is over 4 MiB") {
+		t.Errorf("a long task file: %v", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(home, "agents")); len(entries) != 0 {
+		t.Errorf("a refused task file installed %v", entries)
+	}
+	_, _, err = runCLI(t, strings.NewReader(long), args...)
+	wantClassified(t, err, engine.ExitUsage)
+	if !strings.Contains(err.Error(), "the task is over 4 MiB") {
+		t.Errorf("a long piped task: %v", err)
+	}
+	// Asking whether Docker answers is all either did with it.
+	for _, op := range docker.Ops() {
+		if op != "Available:" {
+			t.Errorf("a run whose task is refused did %s", op)
+		}
+	}
+	if _, err := os.Stat("agentry-out"); !os.IsNotExist(err) {
+		t.Errorf("a refused task left an output folder: %v", err)
+	}
+	// A preview reads no task.
+	if _, stderr, err := runCLI(t, strings.NewReader(long), append(args, "--plan")...); err != nil {
+		t.Errorf("--plan: %v\n%s", err, stderr)
 	}
 }
 

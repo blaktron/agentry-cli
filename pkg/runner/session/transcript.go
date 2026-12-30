@@ -12,6 +12,17 @@ import (
 // ends, as against a session a person talks to.
 const ModeAutonomous = "autonomous"
 
+// InTranscript says whether Transcript shows events of a kind: a session
+// keeps no other in memory for it.
+func InTranscript(k Kind) bool {
+	switch k {
+	case KindUserTurn, KindSteer, KindSteered, KindAssistantTurn, KindToolCall, KindPermissionGranted,
+		KindPermissionDenied, KindInputAdded, KindError, KindSessionEnd:
+		return true
+	}
+	return false
+}
+
 // Transcript renders a conversation for reading from its events, which are
 // already redacted. An autonomous run and a session read the same way; only
 // the closing line says which of the two ended.

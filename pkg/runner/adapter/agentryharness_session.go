@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -71,6 +70,7 @@ type harnessSession struct {
 	events    chan Event
 	eventGate eventGate
 	readDone  chan struct{}
+	readErr   error // why the reader stopped before the output did; read once readDone is closed
 	closeOnce sync.Once
 }
 
@@ -179,7 +179,7 @@ func (s *harnessSession) open(ctx context.Context, id string) (proto.Event, erro
 		case ev := <-answer:
 			return answered(ev)
 		default:
-			return proto.Event{}, errors.New("open: harness ended the session before answering")
+			return proto.Event{}, endedEarly("open", s.readErr)
 		}
 	}
 }
@@ -274,7 +274,7 @@ func (s *harnessSession) CompactConversation(ctx context.Context) error {
 		case ev := <-answer:
 			return answered(ev)
 		default:
-			return errors.New("compact: harness ended the session before answering")
+			return endedEarly("compact", s.readErr)
 		}
 	}
 }
@@ -315,7 +315,7 @@ func (s *harnessSession) Prompt(ctx context.Context, text string) (*Turn, error)
 		case <-ctx.Done():
 			return nil, fmt.Errorf("prompt: %w", ctx.Err())
 		case <-s.readDone:
-			return nil, errors.New("prompt: harness ended the session")
+			return nil, endedEarly("prompt", s.readErr)
 		}
 	}
 	t := &harnessTurn{done: make(chan struct{})}
@@ -343,6 +343,9 @@ func (s *harnessSession) Prompt(ctx context.Context, text string) (*Turn, error)
 			s.mu.Unlock()
 			if failure != "" {
 				return nil, errors.New(failure)
+			}
+			if s.readErr != nil {
+				return nil, endedEarly("prompt", s.readErr)
 			}
 			return nil, errors.New("prompt: harness ended the session before the turn ended")
 		}
@@ -441,8 +444,8 @@ func (s *harnessSession) emit(ev Event) { s.eventGate.send(s.events, ev) }
 // everything on as the engine's events.
 func (s *harnessSession) readLoop() {
 	defer close(s.readDone)
-	sc := bufio.NewScanner(s.rw)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	sc := Lines(s.rw)
+	defer func() { s.readErr = LinesErr(sc) }()
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {

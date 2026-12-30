@@ -8,7 +8,6 @@
 package engine
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -21,9 +20,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/compile"
 	"github.com/blaktron/agentry-cli/pkg/runner/decode"
@@ -278,10 +279,11 @@ type Params struct {
 
 	// Events, when set, receives the harness event stream as JSON lines
 	// while the run is live — the same lines the receipt's events.ndjson
-	// gets, redacted the same way. A driver tails this instead of parsing
-	// the narration (--events). It must not block, for the same reason
-	// OnUsage must not: it is written from the same goroutine, on the same
-	// terms as the receipt's own copy.
+	// gets, redacted the same way: a line of a reply that ends in what could
+	// be the start of a secret value comes with the line after it. A driver
+	// tails this instead of parsing the narration (--events). It must not
+	// block, for the same reason OnUsage must not: it is written from the
+	// same goroutine, on the same terms as the receipt's own copy.
 	Events io.Writer
 	// OnEvent, when set, receives each normalized harness event of an
 	// autonomous run while it is live, in order: the tool calls, each
@@ -565,6 +567,12 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	if err != nil {
 		return fail(env, redact, err)
 	}
+	// The task is read before anything is fetched or started, so one that
+	// is too long refuses the run here.
+	task, err := readTask(p.Task, rd.receiptsDir)
+	if err != nil {
+		return fail(env, redact, err)
+	}
 	// The input sources are fetched first, then everything is decoded
 	// before anything starts.
 	srcRuns, err := fetchSources(ctx, d, p, rd, td, runID)
@@ -573,10 +581,10 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	}
 	rd.sources = sourceIDs(srcRuns)
 	dec, err := decodeInputs(ctx, d, p, rd)
+	dec.lines(env.CapabilitiesEnforced)
 	if err != nil {
 		return fail(env, redact, err)
 	}
-	dec.lines(env.CapabilitiesEnforced)
 	sourceLines(env.CapabilitiesEnforced, srcRuns, dec)
 	secrets, err := secretValues(p)
 	if err != nil {
@@ -602,12 +610,9 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	// the System Prompt names them (spec.PHSecretsAbsent), and so does the
 	// receipt.
 	rd.secretsAbsent = absentSecrets(p.Plan, secrets)
+	rd.secretsGranted = grantedSecrets(p.Plan, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withAbsentNote(env.CapabilitiesEnforced, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withWithheldNote(env.CapabilitiesEnforced, withheldSecrets(p))
-	task, err := readTask(p.Task, rd.receiptsDir)
-	if err != nil {
-		return fail(env, redact, err)
-	}
 	task, taskSent, err := ownInstructionWhenEmpty(task, p.Plan, rd.workspace)
 	if err != nil {
 		return fail(env, redact, err)
@@ -645,6 +650,9 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	err = startInfra(ctx, d, p, rd, td, runID, token, rep, servedInto)
 	if line := modelHostsLine(rd.modelHosts); line != "" {
 		env.CapabilitiesEnforced["llm-proxy.hosts"] = line
+	}
+	if rd.refusedTools != "" {
+		env.CapabilitiesEnforced[refusedToolsKey] = rd.refusedTools
 	}
 	if err != nil {
 		env.CapabilitiesEnforced["daemon"] = daemonLine(rd)
@@ -694,16 +702,17 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	env.WindDown = rd.wind.record()
 
 	// The gateway's own log (tool-call log included, --log-calls) is
-	// part of the audit trail; collect before teardown kills it.
+	// part of the audit trail; collect before teardown kills it, whole:
+	// a log cut to its end would not say so.
 	// Collected under a context that survives an interrupt: the receipts
 	// are the point of tearing down cleanly.
 	keep := context.WithoutCancel(ctx)
-	if logs, lerr := d.Logs(keep, containerName(runID, "gateway"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := d.Logs(keep, containerName(runID, "gateway"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(rd.receiptsDir, "gateway.log"), []byte(redact.String(logs)), 0o644)
 	}
 	// The proxy's decisions (allow/deny per CONNECT) are the evidence of
 	// what left the run; collected the same way.
-	if logs, lerr := d.Logs(keep, containerName(runID, "proxy"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := d.Logs(keep, containerName(runID, "proxy"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(rd.receiptsDir, "proxy.log"), []byte(redact.String(logs)), 0o644)
 	}
 	// The calls ledger holds the agent's own end_blocked sentence: masked
@@ -1136,6 +1145,11 @@ func startInfra(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	}
 	code, perr := dockerx.RunForegroundUnder(ctx, d, probeSpec, "gateway's health probe", nil, listing, p.Stderr)
 	if perr != nil || code != 0 {
+		if logs, err := d.Logs(ctx, gwName, dockerx.LogsAll); err == nil {
+			if err := toolThatStoppedTheGateway(ctx, d, p, rd, runID, logs, listServerTools); err != nil {
+				return Classify(ExitGateway, err)
+			}
+		}
 		diag := gatewayDiagnostics(ctx, d, gwName)
 		if perr == nil {
 			perr = fmt.Errorf("gateway health probe failed (exit %d)", code)
@@ -1178,12 +1192,16 @@ func startInfra(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	if err := checkDeclaredServersStarted(logs, p.Plan.MCPServers); err != nil {
 		return Classify(ExitGateway, withRefusals(err, rd))
 	}
+	if err := checkSecretsFound(logs, p.Plan); err != nil {
+		return Classify(ExitGateway, err)
+	}
 	// A filter entry the gateway matched to nothing is a tool the contract
 	// granted and the run would lack; one that differs from a real name only
 	// in case stops the run here, naming the exact name.
 	if err := checkToolFilters(ctx, d, p, rd, runID, logs, listServerTools); err != nil {
 		return Classify(ExitGateway, withRefusals(err, rd))
 	}
+	rd.refusedTools = noteRefusedTools(p.Stderr, logs, p.Plan.MCPServers)
 	// The host link checks each target host's sign-in before it serves:
 	// a refusal stops the run here, with its reason.
 	if p.Plan.HostLink != nil {
@@ -1530,6 +1548,8 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	// draining, and so was killed.
 	case collector.panicErr != nil:
 		out.err = Classify(ExitCLI, collector.panicErr)
+	case collector.readErr != nil:
+		out.err = Classify(ExitHarness, collector.readErr)
 	// A plan limit is the outcome whatever the harness did next: it may
 	// exit 0 after saying so, and a run its plan refused is no success.
 	case collector.planLimit != nil:
@@ -1561,7 +1581,7 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 		if collector.harnessErrReported != "" {
 			detail = "\nharness error: " + collector.harnessErrReported + detail
 		}
-		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("agent exited %d%s", exit, detail)))
+		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("%s%s", p.exitWords(agentCtx, exit), detail)))
 		out.atCapacity = exitedAtCapacity(p, collector.harnessErrReported, stderrPath)
 		out.transient = exitedOnPassingFailure(p, collector.harnessErrReported, stderrPath)
 		out.loopExit = exitedOnLoop(p, collector.harnessErrReported, stderrPath)
@@ -1702,7 +1722,9 @@ type eventCollector struct {
 	dropImages bool
 	// redact masks the run's secret values out of each event line before
 	// it reaches the receipt; the line is parsed as the harness sent it.
+	// pieces does so for a value that streams over several lines.
 	redact     *redactor
+	pieces     *secretmask.Stream
 	maxTurns   int
 	overBudget func()
 	// maxCostUSD > 0 makes the harness's reported running cost a hard stop.
@@ -1785,6 +1807,8 @@ type eventCollector struct {
 	// would otherwise take the process down, and teardown is a defer in
 	// Run's own goroutine, which a dying goroutine never runs.
 	panicErr error
+	// readErr is why the harness's output could not be read to its end.
+	readErr error
 	// totTok accumulates a harness's context-token reports, for the
 	// harnesses that give a total without an input/output split.
 	totTok int64
@@ -1857,13 +1881,20 @@ func consumeGuarded(c *eventCollector, pr *io.PipeReader, onCancel func(error)) 
 			}
 		}()
 		c.consume(pr)
+		if c.readErr != nil {
+			// The harness is still writing to a pipe nobody reads.
+			_ = pr.CloseWithError(c.readErr)
+			if onCancel != nil {
+				onCancel(c.readErr)
+			}
+		}
 	}()
 	return done
 }
 
 func (c *eventCollector) consume(r io.Reader) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 8<<20)
+	defer c.flushPieces()
+	sc := adapter.Lines(r)
 	for sc.Scan() {
 		line := sc.Bytes()
 		c.recordRaw(line)
@@ -1871,15 +1902,50 @@ func (c *eventCollector) consume(r io.Reader) {
 			c.record(ev)
 		}
 	}
+	c.readErr = adapter.LinesErr(sc)
 	c.flushLiveText()
 }
 
 // recordRaw keeps one harness line in the events receipt, masked, and
-// hands it to the tee.
+// hands it to the tee. A line of a reply that ends in what could be the
+// start of a secret value waits for the next one, or for the end of the
+// message (endsMessage), so that a value streamed over several lines is
+// masked in each, however long the harness pauses between them.
 func (c *eventCollector) recordRaw(line []byte) {
 	if c.dropImages {
 		line = dropImages(line)
 	}
+	line = slices.Clone(line)
+	if c.pieces == nil {
+		c.pieces = c.redact.stream(0)
+	}
+	c.pieces.Add(nil, &line, func() { c.keepRaw(line) })
+}
+
+// flushPieces keeps the lines still waiting, at the end of a message.
+func (c *eventCollector) flushPieces() {
+	if c.pieces != nil {
+		c.pieces.Flush()
+	}
+}
+
+// endsMessage says that ev closes the message the harness was streaming, so
+// nothing that follows it goes on from a chunk before it.
+func endsMessage(ev adapter.Event) bool {
+	switch ev.Kind {
+	case adapter.EventAssistantText:
+		return !ev.Delta
+	case adapter.EventUsage:
+		return ev.Role == ""
+	case adapter.EventToolCall, adapter.EventToolResult, adapter.EventModelRetry, adapter.EventTurnEnding, adapter.EventTurnStopped,
+		adapter.EventError, adapter.EventPlanLimit, adapter.EventOutOfCredits, adapter.EventOrgPolicy:
+		return true
+	}
+	return false
+}
+
+// keepRaw writes one line to the receipt and the tee.
+func (c *eventCollector) keepRaw(line []byte) {
 	masked := append([]byte(c.redact.String(string(line))), '\n')
 	_, _ = c.events.Write(masked)
 	if c.tee != nil {
@@ -1893,6 +1959,9 @@ func (c *eventCollector) recordRaw(line []byte) {
 // record applies one normalized event: the turn and cost budgets, the
 // result text, the usage, the harness's error and a plan's limit.
 func (c *eventCollector) record(ev adapter.Event) {
+	if endsMessage(ev) {
+		c.flushPieces()
+	}
 	ev = c.pair(ev)
 	defer c.notifyEvent(ev)
 	c.figures.record(ev, c.redact.String)

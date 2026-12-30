@@ -87,6 +87,9 @@ func ParseKeys(data []byte) (*KeySet, error) {
 		if err := pub.UnmarshalText([]byte(strings.TrimSpace(e.PublicKey))); err != nil {
 			return nil, fmt.Errorf("key %q does not carry a minisign public key: %w", e.Name, err)
 		}
+		if pub.Algorithm() != minisign.EdDSA {
+			return nil, fmt.Errorf("key %q is not an EdDSA key, the only kind a release is signed with", e.Name)
+		}
 		k := key{name: e.Name, retired: e.Retired, pub: pub}
 		if want := strings.ToUpper(strings.TrimSpace(e.KeyID)); want != "" && want != k.id() {
 			return nil, fmt.Errorf("key %q says its id is %s but its public key's id is %s", e.Name, want, k.id())

@@ -1,6 +1,6 @@
 // Package copilottest is a fake Copilot CLI server mode for tests: the
 // JSON-RPC 2.0 server of `copilot --headless --stdio`, framed by
-// Content-Length, in the shapes Copilot CLI 1.0.95 answers with (recorded
+// Content-Length, in the shapes Copilot CLI 1.0.129 answers with (recorded
 // against the real binary with no account) and copilot-sdk go/v1.0.19
 // names. It asks for the session's token at session.create, as the real one
 // does, then plays a scripted turn per session.send, and lists its Models
@@ -135,17 +135,47 @@ func (s *Server) Serve(r io.Reader, w io.Writer) error {
 	}
 }
 
+// rootSettings are what a session's settings hold beside their groups, and
+// the groups, of those the driver sends.
+var rootSettings = []string{
+	"sessionId", "clientName", "model", "systemMessage",
+	"agents", "events", "experiments", "git", "github", "hooks", "instructions", "mcp", "permissions", "plugins", "skills", "state", "tools",
+}
+
+// ungrouped is a setting params holds outside its group, "" when there is
+// none. Copilot CLI refuses a session whose settings hold one that belongs
+// in a group.
+func ungrouped(params map[string]any) string {
+	for k := range params {
+		if !slices.Contains(rootSettings, k) {
+			return k
+		}
+	}
+	return ""
+}
+
+// registration is the token callback's registration in a session's settings.
+func registration(params map[string]any) string {
+	gh, _ := params["github"].(map[string]any)
+	id, _ := gh["tokenProviderRegistrationId"].(string)
+	return id
+}
+
 func (c *Conn) handle(id json.RawMessage, method string, params map[string]any) {
 	s := c.s
 	switch method {
 	case "connect":
-		c.reply(id, map[string]any{"ok": true, "protocolVersion": 3, "version": "1.0.95", "taskKinds": []string{"agent", "shell"}})
+		c.reply(id, map[string]any{"ok": true, "protocolVersion": 4, "version": "1.0.129", "taskKinds": []string{"agent", "shell"}})
 	case "session.create":
 		s.mu.Lock()
 		s.Create = params
 		s.mu.Unlock()
+		if stray := ungrouped(params); stray != "" {
+			c.fail(id, "Request session.create failed with message: "+stray+" is not a setting of the session's root")
+			return
+		}
 		c.sessionID, _ = params["sessionId"].(string)
-		c.regID, _ = params["gitHubTokenProviderRegistrationId"].(string)
+		c.regID = registration(params)
 		if c.regID == "" {
 			c.fail(id, "Request session.create failed with message: Not authenticated")
 			return
@@ -164,6 +194,10 @@ func (c *Conn) handle(id json.RawMessage, method string, params map[string]any) 
 		s.Resume = params
 		stored := slices.Contains(s.Stored, fmt.Sprint(params["sessionId"]))
 		s.mu.Unlock()
+		if stray := ungrouped(params); stray != "" {
+			c.fail(id, "Request session.resume failed with message: "+stray+" is not a setting of the session's root")
+			return
+		}
 		if s.ResumeError != "" {
 			c.fail(id, "Request session.resume failed with message: "+s.ResumeError)
 			return
@@ -173,7 +207,7 @@ func (c *Conn) handle(id json.RawMessage, method string, params map[string]any) 
 			return
 		}
 		c.sessionID, _ = params["sessionId"].(string)
-		c.regID, _ = params["gitHubTokenProviderRegistrationId"].(string)
+		c.regID = registration(params)
 		if c.regID != "" {
 			if tok := c.AskToken("initial"); tok["error"] != nil {
 				c.fail(id, "Request session.resume failed with message: GitHub token provider failed")
@@ -186,6 +220,10 @@ func (c *Conn) handle(id json.RawMessage, method string, params map[string]any) 
 		s.mu.Lock()
 		s.Options = params
 		s.mu.Unlock()
+		if stray := ungrouped(params); stray != "" {
+			c.fail(id, "Request session.options.update failed with message: "+stray+" is not a setting of the session's root")
+			return
+		}
 		c.reply(id, map[string]any{})
 	case "session.model.list":
 		if params["sessionId"] != c.sessionID || c.sessionID == "" {
@@ -302,7 +340,7 @@ func (c *Conn) AskPermission(requestID string, request map[string]any) map[strin
 	return <-ch
 }
 
-// ToolCall plays a gateway tool call as Copilot CLI 1.0.95 makes it: its
+// ToolCall plays a gateway tool call as Copilot CLI 1.0.129 makes it: its
 // start, the approval asked, and its completion when approved. The
 // permission request names the tool with its server's prefix
 // ("gateway-fs_read"). It returns the decision's kind.

@@ -74,7 +74,7 @@ func newUpdateServer(t *testing.T) *updateServer {
 	if err := pointAt(filepath.Join(runhostBinDir, "agentry"), filepath.Join(runhostCLIDir, "1.2.3", "agentry")); err != nil {
 		t.Fatal(err)
 	}
-	pub, priv, err := minisign.GenerateKey(rand.Reader)
+	pub, priv, err := minisign.GenerateEdDSAKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func (u *updateServer) current(t *testing.T) string {
 func TestARunhostInstallsOnlyASignedNewerReleaseForItsArchitecture(t *testing.T) {
 	u := newUpdateServer(t)
 	other := func() minisign.PrivateKey {
-		_, k, err := minisign.GenerateKey(rand.Reader)
+		_, k, err := minisign.GenerateEdDSAKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

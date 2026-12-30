@@ -221,6 +221,10 @@ func Workspace(dir string, o Options) (Report, error) {
 			return os.ReadFile(filepath.Join(dir, filepath.FromSlash(p))) //nolint:gosec // validated repo-relative path in the workspace
 		},
 	})
+	issues = withPersistentServers(m, issues)
+	if names := RunServers(m); names != "" && PersistentServers(m) == nil {
+		_, _ = fmt.Fprintf(errOut, "note: the MCP servers this declares (%s) are for its runs in its other modes. Installed as a persistent agent it is not given them: the person adds each to its roster with agentry agent configure --add-server.\n", names)
+	}
 	report.Manifest = Manifest{Namespace: m.Namespace, Name: m.Name, Version: m.Version, SchemaVersion: m.Major(), Modes: modeStrings(m.SupportedModes())}
 	var errCount, warnCount int
 	for _, issue := range issues {

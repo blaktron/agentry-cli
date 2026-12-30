@@ -146,7 +146,8 @@ func clearExecBits(dir string) error {
 // when the caller decoded the inputs itself or staged only its own files
 // (Params.Decoded, Params.TextInputs: every built-in), and otherwise a
 // decoder, which has decoded nothing when nothing was given, so a
-// session's first added file is decoded on its own.
+// session's first added file is decoded on its own. When AI Review refuses
+// the run it answers both, so the receipt says what AI Review was asked.
 func decodeInputs(ctx context.Context, d dockerx.Client, p Params, rd *runDirs) (*inputsDecoder, error) {
 	if err := clearExecBits(rd.inputs); err != nil {
 		return nil, Classify(ExitCLI, fmt.Errorf("stage the inputs with no execute bit: %w", err))
@@ -188,7 +189,7 @@ func decodeInputs(ctx context.Context, d dockerx.Client, p Params, rd *runDirs) 
 		return nil, err
 	}
 	if refusal != nil {
-		return nil, refusal.refusedRun()
+		return x, refusal.refusedRun()
 	}
 	x.before = merged(x.before, res)
 	return x, x.commit(entries)

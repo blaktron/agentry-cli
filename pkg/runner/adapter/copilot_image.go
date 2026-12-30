@@ -76,9 +76,9 @@ const (
 	// connect's editorName), as it is to Codex.
 	agentryClientName = codexClientName
 	// copilotProtocolVersion is the SDK protocol the driver speaks
-	// (copilot-sdk's sdk-protocol-version.json, 3 in go/v1.0.19; Copilot
-	// CLI 1.0.95 answers connect with 3).
-	copilotProtocolVersion = 3
+	// (copilot-sdk's sdk-protocol-version.json, 4 in go/v2.0.16; Copilot
+	// CLI 1.0.129 answers connect with 4).
+	copilotProtocolVersion = 4
 	// copilotImageUser is the image's own user, who owns a persistent
 	// agent's session store.
 	copilotImageUser = "copilot"
@@ -107,36 +107,99 @@ func (c *copilotImageAdapter) Name() string { return CopilotImageAdapterName }
 func (c *copilotImageAdapter) ModelSignIns() []string { return []string{policy.KeyKindCopilotSignIn} }
 
 // copilotSessionConfig is session.json: session.create's parameters as the
-// plan fixes them (copilot-sdk go/types.go createSessionRequest, and the
-// defaults of its ModeEmpty, go/mode_empty.go). The driver adds the
-// session's id, the token callback's registration, the instruction and the
-// gateway's bearer.
+// plan fixes them (copilot-sdk go/options.go, where each setting has its
+// group, and the defaults of its ModeEmpty, go/mode_empty.go). The driver
+// adds the session's id, the token callback's registration, the instruction
+// and the gateway's bearer. Copilot CLI refuses a session with a setting
+// outside its group.
 type copilotSessionConfig struct {
-	ClientName                         string                      `json:"clientName"`
-	Model                              string                      `json:"model"`
-	AvailableTools                     []string                    `json:"availableTools"`
-	MCPServers                         map[string]copilotMCPServer `json:"mcpServers"`
-	RequestPermission                  bool                        `json:"requestPermission"`
-	EnableSessionTelemetry             bool                        `json:"enableSessionTelemetry"`
-	SkipCustomInstructions             bool                        `json:"skipCustomInstructions"`
-	CustomAgentsLocalOnly              bool                        `json:"customAgentsLocalOnly"`
-	EnableSkills                       bool                        `json:"enableSkills"`
-	EnableFileHooks                    bool                        `json:"enableFileHooks"`
-	EnableHostGitOperations            bool                        `json:"enableHostGitOperations"`
-	EnableSessionStore                 bool                        `json:"enableSessionStore"`
-	EnableOnDemandInstructionDiscovery bool                        `json:"enableOnDemandInstructionDiscovery"`
-	EnableExperimentalMode             bool                        `json:"enableExperimentalMode"`
-	SkipEmbeddingRetrieval             bool                        `json:"skipEmbeddingRetrieval"`
-	EmbeddingCacheStorage              string                      `json:"embeddingCacheStorage"`
-	MCPOAuthTokenStorage               string                      `json:"mcpOAuthTokenStorage"`
-	EnvValueMode                       string                      `json:"envValueMode"`
-	Memory                             copilotEnabled              `json:"memory"`
-	ToolSearch                         copilotEnabled              `json:"toolSearch"`
-	Streaming                          bool                        `json:"streaming"`
-	InfiniteSessions                   copilotInfiniteSessions     `json:"infiniteSessions"`
+	ClientName   string              `json:"clientName"`
+	Model        string              `json:"model"`
+	Tools        copilotTools        `json:"tools"`
+	MCP          copilotMCP          `json:"mcp"`
+	Permissions  copilotPermissions  `json:"permissions"`
+	GitHub       copilotGitHub       `json:"github"`
+	Instructions copilotInstructions `json:"instructions"`
+	Agents       copilotAgents       `json:"agents"`
+	Skills       copilotEnabled      `json:"skills"`
+	Hooks        copilotHooks        `json:"hooks"`
+	Git          copilotGit          `json:"git"`
+	State        copilotState        `json:"state"`
+	Experiments  copilotExperiments  `json:"experiments"`
+	Events       copilotEvents       `json:"events"`
+}
+
+type copilotTools struct {
+	AvailableTools []string       `json:"availableTools"`
+	Search         copilotEnabled `json:"search"`
 	// LargeOutput is set only for a page past the copilot budget
 	// (copilotLargeOutputFor).
 	LargeOutput *copilotLargeOutput `json:"largeOutput,omitempty"`
+}
+
+type copilotMCP struct {
+	Servers           map[string]copilotMCPServer `json:"servers"`
+	OAuthTokenStorage string                      `json:"oauthTokenStorage"`
+	EnvValueMode      string                      `json:"envValueMode"`
+}
+
+type copilotPermissions struct {
+	Request bool `json:"request"`
+}
+
+type copilotGitHub struct {
+	TelemetryEnabled bool `json:"telemetryEnabled"`
+	// TokenProviderRegistrationID is the driver's to set, never the plan's.
+	TokenProviderRegistrationID string `json:"tokenProviderRegistrationId,omitempty"`
+}
+
+type copilotInstructions struct {
+	SkipCustomInstructions bool `json:"skipCustomInstructions"`
+	OnDemandDiscovery      bool `json:"onDemandDiscovery"`
+}
+
+type copilotAgents struct {
+	LocalDiscoveryOnly bool `json:"localDiscoveryOnly"`
+}
+
+type copilotHooks struct {
+	EnableRepositoryHooks bool `json:"enableRepositoryHooks"`
+}
+
+type copilotGit struct {
+	EnableHostGitOperations bool `json:"enableHostGitOperations"`
+}
+
+type copilotState struct {
+	EnableCrossSessionStore bool                     `json:"enableCrossSessionStore"`
+	SkipEmbeddingRetrieval  bool                     `json:"skipEmbeddingRetrieval"`
+	EmbeddingCacheStorage   string                   `json:"embeddingCacheStorage"`
+	Memory                  copilotEnabled           `json:"memory"`
+	InfiniteSessions        *copilotInfiniteSessions `json:"infiniteSessions,omitempty"`
+}
+
+type copilotExperiments struct {
+	EnableExperimentalMode bool `json:"enableExperimentalMode"`
+}
+
+type copilotEvents struct {
+	Streaming bool `json:"streaming"`
+}
+
+// newCopilotSessionConfig is the settings every session has, a run's and a
+// model list's: the MCP servers' tools and no other, and everything Copilot
+// CLI would add of its own off.
+func newCopilotSessionConfig(model string, servers map[string]copilotMCPServer) copilotSessionConfig {
+	return copilotSessionConfig{
+		ClientName:   agentryClientName,
+		Model:        model,
+		Tools:        copilotTools{AvailableTools: []string{copilotAvailableTools}},
+		MCP:          copilotMCP{Servers: servers, OAuthTokenStorage: "in-memory", EnvValueMode: "direct"},
+		Permissions:  copilotPermissions{Request: true},
+		Instructions: copilotInstructions{SkipCustomInstructions: true},
+		Agents:       copilotAgents{LocalDiscoveryOnly: true},
+		State:        copilotState{SkipEmbeddingRetrieval: true, EmbeddingCacheStorage: "in-memory"},
+	}
 }
 
 // copilotLargeOutput is when Copilot saves a tool result to a file and shows
@@ -217,23 +280,12 @@ func (c *copilotImageAdapter) Compile(in Input) (Result, error) {
 		return Result{}, err
 	}
 	instruction, resultKind := schemaInstruction(in.Instruction, in.SchemaJSON)
-	cfg, err := json.MarshalIndent(copilotSessionConfig{
-		ClientName:     agentryClientName,
-		Model:          model,
-		AvailableTools: []string{copilotAvailableTools},
-		MCPServers: map[string]copilotMCPServer{
-			copilotGatewayServer: {Type: "http", URL: in.GatewayURL, Tools: []string{"*"}},
-		},
-		RequestPermission:      true,
-		SkipCustomInstructions: true,
-		CustomAgentsLocalOnly:  true,
-		SkipEmbeddingRetrieval: true,
-		EmbeddingCacheStorage:  "in-memory",
-		MCPOAuthTokenStorage:   "in-memory",
-		EnvValueMode:           "direct",
-		InfiniteSessions:       copilotInfiniteSessions{Enabled: true, BackgroundCompactionThreshold: 0.90, BufferExhaustionThreshold: 0.95},
-		LargeOutput:            copilotLargeOutputFor(in.Model),
-	}, "", "  ")
+	sc := newCopilotSessionConfig(model, map[string]copilotMCPServer{
+		copilotGatewayServer: {Type: "http", URL: in.GatewayURL, Tools: []string{"*"}},
+	})
+	sc.State.InfiniteSessions = &copilotInfiniteSessions{Enabled: true, BackgroundCompactionThreshold: 0.90, BufferExhaustionThreshold: 0.95}
+	sc.Tools.LargeOutput = copilotLargeOutputFor(in.Model)
+	cfg, err := json.MarshalIndent(sc, "", "  ")
 	if err != nil {
 		return Result{}, err
 	}

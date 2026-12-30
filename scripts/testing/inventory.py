@@ -24,6 +24,7 @@ PURPOSES = {
     "internal/runreport": "Reads what a finished run did from its output folder: the model requests, the tools, the repeats, the conversation's size, the summaries and the notices, as text, as JSON and as a transcript",
     "internal/scriptedmodel": "A model server for tests: it plays a script of replies and failures as the Anthropic Messages API and as OpenAI-style Chat Completions, and records every request it receives",
     "internal/scriptedservice": "A model endpoint for live checks: a request that names a script by a marker is answered from it turn by turn, any other is passed through to a real model server, and a record of requests that holds no header or conversation",
+    "internal/secretmask": "A run's secret values found in what the run writes: in plain text, as JSON writes them, and in text a harness streams in pieces",
     "internal/storefile": "The file primitives the stores under the runner home share (the credential stores of pkg/runner/connection",
     "internal/version": "Carries the CLI's build-stamped version",
     "pkg/authflow": "The client half of browser sign-in: a one-shot loopback listener that receives a single-use CODE from the",

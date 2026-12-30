@@ -158,7 +158,7 @@ func (s *Supervisor) noteMissed() {
 					continue
 				}
 				s.logBeat(beatRecord{task: t, due: d.Last, outcome: beatMissed, reason: "the agent was not running", count: d.Count})
-				when := d.Last.In(zoneOf(t)).Format("Mon 2 Jan 15:04")
+				when := TaskTime(d.Last.In(zoneOf(t)), now)
 				if d.Count > 1 {
 					when = fmt.Sprintf("%d times, last %s", d.Count, when)
 				}
@@ -435,6 +435,16 @@ func zoneOf(t Task) *time.Location {
 	return loc
 }
 
+// TaskTime is a task's next or last time as a person or the agent is told
+// it, in at's own zone: the weekday, the day and the time, with the year
+// when it is not now's, so a time next year does not read as this year's.
+func TaskTime(at, now time.Time) string {
+	if at.Year() != now.In(at.Location()).Year() {
+		return at.Format("Mon 2 Jan 2006 15:04")
+	}
+	return at.Format("Mon 2 Jan 15:04")
+}
+
 // timeFrame tells an agent that keeps time the time now.
 func timeFrame(now time.Time) string {
 	zone := schedule.LocalZone()
@@ -617,7 +627,7 @@ func (s *Supervisor) answerTask(raw json.RawMessage, tool string) applink.Answer
 		if !on {
 			head = heartbeatOff + "\n\n"
 		}
-		return applink.Answer{Text: head + describeTasks(ts)}
+		return applink.Answer{Text: head + describeTasks(ts, s.now())}
 	}
 	if !on {
 		return applink.Answer{Text: heartbeatOff, IsError: true}
@@ -648,13 +658,13 @@ func (s *Supervisor) answerTask(raw json.RawMessage, tool string) applink.Answer
 	case applink.TaskRemove:
 		return applink.Answer{Text: "Removed " + t.ID + ", " + strconv.Quote(t.Name) + "."}
 	case applink.TaskAdd:
-		return applink.Answer{Text: "Registered " + describeTask(Tasks{Tasks: []Task{t}}.Listed(s.now())[0])}
+		return applink.Answer{Text: "Registered " + describeTask(Tasks{Tasks: []Task{t}}.Listed(s.now())[0], s.now())}
 	}
-	return applink.Answer{Text: "Saved " + describeTask(Tasks{Tasks: []Task{t}}.Listed(s.now())[0])}
+	return applink.Answer{Text: "Saved " + describeTask(Tasks{Tasks: []Task{t}}.Listed(s.now())[0], s.now())}
 }
 
 // describeTask is one task as the agent is told it.
-func describeTask(t Task) string {
+func describeTask(t Task, now time.Time) string {
 	loc := zoneOf(t)
 	b := new(strings.Builder)
 	fmt.Fprintf(b, "%s, %s: %q in %s, %s", t.ID, strconv.Quote(t.Name), t.Cron, t.Zone, t.State)
@@ -662,20 +672,20 @@ func describeTask(t Task) string {
 		fmt.Fprintf(b, ", next at %s", t.Next.In(loc).Format("Mon 2 Jan 2006 15:04"))
 	}
 	if !t.LastFire.IsZero() {
-		fmt.Fprintf(b, "; last fired %s, answered %s", t.LastFire.In(loc).Format("Mon 2 Jan 15:04"), strconv.Quote(t.LastResult))
+		fmt.Fprintf(b, "; last fired %s, answered %s", TaskTime(t.LastFire.In(loc), now), strconv.Quote(t.LastResult))
 	}
 	fmt.Fprintf(b, ". Instruction: %s", strconv.Quote(t.Instruction))
 	return b.String()
 }
 
 // describeTasks are the tasks, one a line.
-func describeTasks(ts []Task) string {
+func describeTasks(ts []Task, now time.Time) string {
 	if len(ts) == 0 {
 		return "You have no tasks."
 	}
 	lines := make([]string, 0, len(ts))
 	for _, t := range ts {
-		lines = append(lines, "- "+describeTask(t))
+		lines = append(lines, "- "+describeTask(t, now))
 	}
 	return strings.Join(lines, "\n")
 }

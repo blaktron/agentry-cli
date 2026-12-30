@@ -75,10 +75,10 @@ func TestACopilotSessionResumesTheStoredOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	resume := srv.Resumed()
-	gw := resume["mcpServers"].(map[string]any)["gateway"].(map[string]any)
+	gw := setting(resume, "mcp", "servers").(map[string]any)["gateway"].(map[string]any)
 	sys, _ := resume["systemMessage"].(map[string]any)
 	if resume["sessionId"] != "stored-1" || gw["headers"].(map[string]any)["Authorization"] != "Bearer gateway-bearer-0002" ||
-		sys["content"] != "You are a QuickAgent." || resume["gitHubTokenProviderRegistrationId"] == nil {
+		sys["content"] != "You are a QuickAgent." || setting(resume, "github", "tokenProviderRegistrationId") == nil {
 		t.Fatalf("session.resume %v", resume)
 	}
 	_, _, _, _, methods := srv.Snapshot()

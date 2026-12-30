@@ -144,8 +144,9 @@ func TestKnowledgeBuildOutputFormatJSON(t *testing.T) {
 				Name  string `json:"name"`
 				Pages int    `json:"pages"`
 			} `json:"manifest"`
-			Written []string `json:"written"`
-			Stopped string   `json:"stopped"`
+			Written    []string `json:"written"`
+			Stopped    string   `json:"stopped"`
+			NothingNew string   `json:"nothingNew"`
 		} `json:"knowledge"`
 	}
 	run := func(t *testing.T, b func(*cobra.Command, string, string, *knowledgeBuildOpts) (*build.Result, string, error), args ...string) (decoded, string, error) {
@@ -189,6 +190,21 @@ func TestKnowledgeBuildOutputFormatJSON(t *testing.T) {
 		wantClassified(t, err, engine.ExitBudget)
 		if d.ExitClass != "budget" || d.Knowledge == nil || d.Knowledge.Stopped == "" || d.Knowledge.Manifest.Pages != 1 {
 			t.Fatalf("envelope = %+v knowledge %+v", d, d.Knowledge)
+		}
+	})
+	t.Run("a build that found nothing new is ok, and says why", func(t *testing.T) {
+		b := builder(creatorEnv("ok", 0), nil, nil)
+		d, _, err := run(t, func(cmd *cobra.Command, dir, name string, o *knowledgeBuildOpts) (*build.Result, string, error) {
+			res, out, err := b(cmd, dir, name, o)
+			res.NothingNew, res.Applied.Written = "every claim is already in the pack", nil
+			return res, out, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Status != "ok" || d.ExitClass != "ok" || d.Knowledge == nil || d.Knowledge.NothingNew != "every claim is already in the pack" ||
+			d.Knowledge.Written == nil || len(d.Knowledge.Written) != 0 {
+			t.Fatalf("envelope = %+v knowledge %+v, want ok, the note and an empty list", d, d.Knowledge)
 		}
 	})
 	t.Run("a build that failed after the run says so over the run's ok", func(t *testing.T) {
@@ -245,6 +261,41 @@ func TestKnowledgeBuildOutputFormatJSON(t *testing.T) {
 		_, _, err := runCLI(t, nil, "knowledge", "create", "notes", "--dir", filepath.Join(t.TempDir(), "n"), "--file", doc, "--policy", policyPath, "--output-format", "yaml")
 		wantClassified(t, err, engine.ExitUsage)
 	})
+}
+
+// A build that stopped short says what continues it: the documents, the
+// brief, or both, by the flags that gave them.
+func TestAStoppedKnowledgeBuildNamesWhatContinuesIt(t *testing.T) {
+	isolateEnv(t)
+	doc, brief := filepath.Join(t.TempDir(), "notes.md"), filepath.Join(t.TempDir(), "brief.txt")
+	for f, text := range map[string]string{doc: "# notes\n", brief: "Cold-chain alarms."} {
+		if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := knowledgeBuilder
+	t.Cleanup(func() { knowledgeBuilder = prev })
+	knowledgeBuilder = func(_ *cobra.Command, dir, name string, _ *knowledgeBuildOpts) (*build.Result, string, error) {
+		made := layDownTestPack(t, name, dir)
+		return &build.Result{Applied: &knowledge.Result{Manifest: made}, RunErr: engine.Classify(engine.ExitBudget, errors.New("the turn budget is spent"))}, "", nil
+	}
+	for _, c := range []struct {
+		want string
+		args []string
+	}{
+		{"with the same documents (--file) to continue.", []string{"--file", doc}},
+		{"with the same documents (--file, --repo, --url) to continue.", []string{"--file", doc, "--repo", "https://git.example/a/b", "--url", "https://files.example/a.pdf"}},
+		{"with the same brief (--brief) to continue.", []string{"--brief", "Cold-chain alarms."}},
+		{"with the same brief (--brief-file) to continue.", []string{"--brief-file", brief}},
+		{"with the same documents (--file) and the same brief (--brief) to continue.", []string{"--file", doc, "--brief", "Cold-chain alarms."}},
+	} {
+		dir := filepath.Join(t.TempDir(), "notes")
+		_, stderr, err := runCLI(t, nil, append([]string{"knowledge", "create", "notes", "--dir", dir}, c.args...)...)
+		wantClassified(t, err, engine.ExitBudget)
+		if !strings.Contains(stderr, "run `agentry knowledge add "+dir+"` "+c.want) {
+			t.Errorf("%v: stderr lacks %q:\n%s", c.args, c.want, stderr)
+		}
+	}
 }
 
 // runexecLastJSONObject finds an envelope in stdout as a sandbox host's

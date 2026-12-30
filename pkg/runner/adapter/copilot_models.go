@@ -9,7 +9,7 @@ package adapter
 // The order: connect; session.create with no MCP server at all, the token
 // reaching Copilot CLI through the session's token callback as a run's does
 // (spec.ModelSignInCallback); session.model.list. Measured against Copilot
-// CLI 1.0.95 with no account: the flat models.list authenticates only with a
+// CLI 1.0.129 with no account: the flat models.list authenticates only with a
 // token passed in its own parameters ("Not authenticated" without one), and
 // takes no callback, so the list is the session's.
 
@@ -141,19 +141,9 @@ func (s *copilotSession) listModels(ctx context.Context) ([]CopilotModel, error)
 // no MCP server, no tool and the token callback's registration. No turn is
 // ever sent on it.
 func (s *copilotSession) listSessionParams() (map[string]any, error) {
-	b, err := json.Marshal(copilotSessionConfig{
-		ClientName:             agentryClientName,
-		Model:                  "auto",
-		AvailableTools:         []string{copilotAvailableTools},
-		MCPServers:             map[string]copilotMCPServer{},
-		RequestPermission:      true,
-		SkipCustomInstructions: true,
-		CustomAgentsLocalOnly:  true,
-		SkipEmbeddingRetrieval: true,
-		EmbeddingCacheStorage:  "in-memory",
-		MCPOAuthTokenStorage:   "in-memory",
-		EnvValueMode:           "direct",
-	})
+	cfg := newCopilotSessionConfig("auto", map[string]copilotMCPServer{})
+	cfg.GitHub.TokenProviderRegistrationID = s.registrationID
+	b, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -162,6 +152,5 @@ func (s *copilotSession) listSessionParams() (map[string]any, error) {
 		return nil, err
 	}
 	params["sessionId"] = s.id()
-	params["gitHubTokenProviderRegistrationId"] = s.registrationID
 	return params, nil
 }

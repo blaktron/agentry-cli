@@ -46,6 +46,11 @@ const (
 	// the same bytes whichever they are. Unlike the others it stands for
 	// text, never a path, an id or an address.
 	PHSecretsAbsent = "@@RUN_SECRETS_ABSENT@@"
+	// PHSecretsGranted is the list of the release's own secrets this run was
+	// given, by name ("none" when it was given none of them), for the System
+	// Prompt of a release that marks one of them optional. Text, like
+	// PHSecretsAbsent.
+	PHSecretsGranted = "@@RUN_SECRETS_GRANTED@@"
 	// PHRunMode is the run's mode, "autonomous" or "interactive", for the
 	// System Prompt: a release's two plans carry one instruction, so the text
 	// guides both modes and only the run says which one it is. Text, like

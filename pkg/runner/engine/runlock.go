@@ -155,6 +155,14 @@ func runDirsAt(root string) *runDirs {
 // runs it swept, every one proven dead: by its free lock and its record, or
 // by deadRuns.
 func sweepRunDirs(runRoot, runnerHome string, deadRuns map[string]bool, stderr io.Writer) []string {
+	return sweepRunDirsAnd(runRoot, runnerHome, deadRuns, func(string) bool { return true }, stderr)
+}
+
+// sweepRunDirsAnd is sweepRunDirs, calling release for each dead run once its
+// sensitive files are gone and before its directory is: what removes the
+// rest of the run, reporting whether all of it went. The directory and its
+// lock stay when it did not, for the next sweep to find.
+func sweepRunDirsAnd(runRoot, runnerHome string, deadRuns map[string]bool, release func(run string) bool, stderr io.Writer) []string {
 	if runRoot == "" {
 		return nil
 	}
@@ -174,7 +182,7 @@ func sweepRunDirs(runRoot, runnerHome string, deadRuns map[string]bool, stderr i
 			continue
 		}
 		dir := filepath.Join(runs, e.Name())
-		ok, still := sweepRunDir(dir, runnerHome, deadRuns[e.Name()])
+		ok, still := sweepRunDir(dir, runnerHome, deadRuns[e.Name()], release)
 		if ok {
 			swept = append(swept, e.Name())
 		}
@@ -237,7 +245,7 @@ func RunsInUse(runRoot string) []string {
 // runnerHome is the runner home, under whose s/ directory the run's podman
 // API service, if it had one, put its socket; runRoot, where the run
 // directories live, is another place.
-func sweepRunDir(dir, runnerHome string, deadByContainers bool) (bool, []string) {
+func sweepRunDir(dir, runnerHome string, deadByContainers bool, release func(run string) bool) (bool, []string) {
 	lockPath := filepath.Join(dir, RunLockFile)
 	fi, err := os.Lstat(lockPath)
 	switch {
@@ -246,7 +254,9 @@ func sweepRunDir(dir, runnerHome string, deadByContainers bool) (bool, []string)
 			return false, nil
 		}
 		StopLeftPodmanService(dir, runnerHome, filepath.Base(dir))
-		return true, removeSensitiveFiles(dir)
+		left := removeSensitiveFiles(dir)
+		release(filepath.Base(dir))
+		return true, left
 	case err != nil || !fi.Mode().IsRegular():
 		return false, nil
 	}
@@ -269,13 +279,14 @@ func sweepRunDir(dir, runnerHome string, deadByContainers bool) (bool, []string)
 	}
 	StopLeftPodmanService(dir, runnerHome, filepath.Base(dir))
 	left := removeSensitiveFiles(dir)
+	over := release(filepath.Base(dir))
 	// The lock goes before the directory: on Windows neither can be
 	// deleted while it is open. A run that takes it in between finds the
 	// same dead run, and removes the same files.
 	_ = unlockFile(f)
 	_ = f.Close()
 	switch {
-	case len(left) > 0:
+	case len(left) > 0 || !over:
 		// What stands keeps the lock and its record, so the next sweep
 		// tries it again.
 	case rec.Keep:
