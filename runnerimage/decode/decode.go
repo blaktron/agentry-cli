@@ -200,7 +200,8 @@ const (
 // Limits bound a decode; zero values take the defaults.
 type Limits struct {
 	// MaxFiles refuses the files past this many (default 2,000, a release
-	// archive's own cap).
+	// archive's own cap). The files inside .git folders count apart, against
+	// as many again (CapPool).
 	MaxFiles int
 	// ScratchDir is where a decoder writes before its text is cut to size
 	// and copied out, so no more than MaxOutputBytes of a file's text ever
@@ -238,7 +239,8 @@ type Limits struct {
 	// and only its executable and binary risky files are checked by ClamAV
 	// (SourceRisky); the rest say so (UncheckedNotRisky).
 	Sources []string
-	// SourceMaxFiles is each source's cap (default 20,000).
+	// SourceMaxFiles is each source's cap (default 20,000), with the files
+	// inside .git folders apart as MaxFiles has them.
 	SourceMaxFiles int
 	// ExecutablesOnly checks only the executables among every file, an
 	// upload's and a source's alike (ExecutableRisky); the rest say so
@@ -375,12 +377,15 @@ type decoder struct {
 	out    string
 	unpack string
 	// seen counts the files and members taken against each pool's cap,
-	// by pool (poolOf); budget is what archives may still unpack; seq
+	// by pool (CapPool); budget is what archives may still unpack; seq
 	// names each archive's unpack directory.
 	seen   map[string]int
 	budget int64
-	seq    int
-	files  []File
+	// readPast is what was read of the archives' members that were passed
+	// over, against a bound the size of the budget.
+	readPast int64
+	seq      int
+	files    []File
 	// targets are the files the malware check reads; pending the files
 	// left to decode once it has, each holding its place in files.
 	targets []scanTarget
@@ -391,19 +396,40 @@ type decoder struct {
 	afterCheck func()
 }
 
-// poolOf is the cap a file counts against: its input source's, by the
-// source's folder, or the uploads', "".
-func (d *decoder) poolOf(rel string) string {
-	if !InSource(rel, d.lim.Sources) {
-		return ""
+// repositoryPool ends the name of a pool of files inside .git folders. No
+// folder's name holds a "/", so it is no source's pool.
+const repositoryPool = "/.git"
+
+// CapPool is the pool whose file cap the file at a report path counts
+// against: its input source's, by the source's folder, or the uploads', "";
+// and in each, the files inside .git folders in a pool of their own, with a
+// cap of the same size. A clone holds more files under .git than in its
+// working tree, and .git sorts first and comes first in an archive: in one
+// pool, the files a run reads least would leave no room for those it was
+// given to read. A pool of its own does that whatever order an archive holds
+// its members in, which reading .git last could not without unpacking a
+// stream twice. The host holds a report's members to the same pools.
+func CapPool(rel string, sources []string) string {
+	pool := ""
+	if InSource(rel, sources) {
+		pool, _, _ = strings.Cut(rel, "/")
 	}
-	first, _, _ := strings.Cut(rel, "/")
-	return first
+	if InRepository(rel) {
+		pool += repositoryPool
+	}
+	return pool
 }
+
+// SourcePool says whether a pool is an input source's rather than the
+// uploads'.
+func SourcePool(pool string) bool { return strings.TrimSuffix(pool, repositoryPool) != "" }
+
+// poolOf is the pool a file of this decode counts against.
+func (d *decoder) poolOf(rel string) string { return CapPool(rel, d.lim.Sources) }
 
 // capOf is a pool's cap.
 func (d *decoder) capOf(pool string) int {
-	if pool == "" {
+	if !SourcePool(pool) {
 		return d.lim.MaxFiles
 	}
 	if d.lim.SourceMaxFiles <= 0 {

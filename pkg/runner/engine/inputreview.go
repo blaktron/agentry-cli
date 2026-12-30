@@ -145,6 +145,9 @@ type reviewCounts struct {
 	// calls counts every call, retries counts those asked again.
 	texts, calls, retries, requests int
 	bytes                           int64
+	// flagged counts the texts AI Review flagged, for each of which the run
+	// or the added file was refused.
+	flagged int
 	// withheld are the inputs past MaxInputReviewText or
 	// MaxInputReviewCalls, not asked about.
 	withheld []string
@@ -404,6 +407,7 @@ func (r *inputReview) review(ctx context.Context, all []reviewText, added bool) 
 		}
 	}
 
+	counts.flagged = len(flagged)
 	r.record(counts, model, set, added)
 
 	switch {
@@ -490,6 +494,7 @@ func (r *inputReview) record(c reviewCounts, model, set string, added bool) {
 	into.retries += c.retries
 	into.requests += c.requests
 	into.bytes += c.bytes
+	into.flagged += c.flagged
 	into.withheld = append(into.withheld, c.withheld...)
 }
 
@@ -767,7 +772,11 @@ func (c reviewCounts) say() string {
 	if c.retries > 0 {
 		calls = fmt.Sprintf("%d call(s), %d of them asked again after AI Review could not answer", c.calls, c.retries)
 	}
-	out := fmt.Sprintf("%d text(s), %s, in %s and %d judge request(s), none flagged", c.texts, sizeWord(c.bytes), calls, c.requests)
+	flagged := "none flagged"
+	if c.flagged > 0 {
+		flagged = fmt.Sprintf("%d flagged and refused", c.flagged)
+	}
+	out := fmt.Sprintf("%d text(s), %s, in %s and %d judge request(s), %s", c.texts, sizeWord(c.bytes), calls, c.requests, flagged)
 	if len(c.withheld) > 0 {
 		out += fmt.Sprintf("; %d file(s) withheld unread, past what AI Review reads of a run (at most %d MiB of text, in at most %d calls): %s",
 			len(c.withheld), MaxInputReviewText>>20, MaxInputReviewCalls, joinNamed(c.withheld))

@@ -318,15 +318,36 @@ func TestTheSweepStopsADeadRunsPodmanService(t *testing.T) {
 	write(podmanServiceRecord{PID: svc.Process.Pid, Start: start + 7, Socket: home + "/s/x/../" + runID + "-podman.sock"})
 	StopLeftPodmanService(dir, home, runID)
 	gone(sock, record)
-	// A record with no pid is no record of a service: nothing is touched.
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
+	// A record that names no process: the dead run's socket and the record
+	// go, and no process is signalled. A signal to pid 0 or a negative one
+	// would reach a whole process group, this test's own for 0.
+	for _, pid := range []int{0, -1, -svc.Process.Pid} {
+		if err := os.WriteFile(sock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		write(podmanServiceRecord{PID: pid, Start: start, Socket: sock})
+		StopLeftPodmanService(dir, home, runID)
+		gone(sock, record)
+		if !alive(svc.Process.Pid) || svcEnded() {
+			t.Fatalf("a record with pid %d ended a process", pid)
+		}
 	}
-	write(podmanServiceRecord{PID: 0, Start: start, Socket: sock})
-	StopLeftPodmanService(dir, home, runID)
-	kept(sock)
-	kept(record)
-	_ = os.Remove(record)
+	// A record that does not parse goes too, and nothing it says is acted
+	// on, the parts that would parse alone included.
+	for _, body := range []string{"", "{", "not a record", `{"pid":"x","socket":"` + sock + `"}`} {
+		if err := os.WriteFile(sock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(record, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		StopLeftPodmanService(dir, home, runID)
+		gone(record)
+		kept(sock)
+		if !alive(svc.Process.Pid) || svcEnded() {
+			t.Fatalf("the record %q ended a process", body)
+		}
+	}
 	_ = os.Remove(sock)
 	// A run id that is not a plain name is refused before the record is read.
 	if err := os.WriteFile(sock, nil, 0o600); err != nil {

@@ -25,7 +25,8 @@ Particularly interesting here:
 - **Credential handling** — a token or session id written to a log, a
   receipt, an export or a profile it should not be in.
 
-Malicious content on a registry is reported to that registry, not here. A
-signed-in account posts the report to
-`POST /api/v1/agents/{ns}/{name}/abuse-reports`; without an account, email the
-security address that instance's operator publishes.
+Malicious content on a registry is reported to that registry, not here. For
+Agentry's hosted registry, email **abuse@secureagentry.net** with the
+QuickAgent's name and version, or post the report signed in, to
+`POST /api/v1/agents/{ns}/{name}/abuse-reports`. For a self-hosted one, write
+to the address its operator publishes.

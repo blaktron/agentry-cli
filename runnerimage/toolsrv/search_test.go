@@ -575,6 +575,35 @@ func TestACallsGlobNeverBringsGitBack(t *testing.T) {
 	}
 }
 
+// TestGrepSearchesWhatACallNames: a search of a folder leaves out .git and a
+// file over the size cap beneath it, and a call whose path is one of them,
+// or is inside .git, searches it, as grep's description says.
+func TestGrepSearchesWhatACallNames(t *testing.T) {
+	s := searchServer(t, scratchSpec(t), realRipgrep(t))
+	d := s.spec.ScratchDir
+	mustWrite(t, filepath.Join(d, "a.txt"), []byte("invoice\n"))
+	mustWrite(t, filepath.Join(d, "repo", ".git", "config"), []byte("invoice\n"))
+	big := append([]byte("invoice\n"), bytes.Repeat([]byte("a line of a large file\n"), 9<<20/23)...)
+	mustWrite(t, filepath.Join(d, "big.log"), big)
+	if len(big) <= 8<<20 {
+		t.Fatalf("the large file is %d bytes, within the cap", len(big))
+	}
+	for p, want := range map[string]string{
+		d:                       d + "/a.txt",
+		d + "/repo":             "no file in scratch matches",
+		d + "/big.log":          d + "/big.log",
+		d + "/repo/.git":        d + "/repo/.git/config",
+		d + "/repo/.git/config": d + "/repo/.git/config",
+	} {
+		if got, isErr := grepCall(t, s, map[string]any{"pattern": "invoice", "path": p}); isErr || got != want {
+			t.Errorf("path %s: (%q, %v), want %q", p, got, isErr, want)
+		}
+	}
+	if desc := s.grepDescription(); !strings.Contains(desc, ".git, and files over 8 MiB outside your inputs, only when path names them.") {
+		t.Errorf("the description does not say so: %s", desc)
+	}
+}
+
 // TestAPacksManifestIsNotAnAnswer: the runner's record of a pack is not a
 // page knowledge_read opens, so no search answers with it.
 func TestAPacksManifestIsNotAnAnswer(t *testing.T) {

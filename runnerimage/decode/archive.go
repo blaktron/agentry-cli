@@ -23,6 +23,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -51,7 +52,7 @@ const (
 	WhyUnreadable Why = "unreadable"
 	// WhyTooDeep: an archive nested deeper than the limit is not unpacked.
 	WhyTooDeep Why = "too-deep"
-	// WhyTooMany: unpacking stopped at the file cap.
+	// WhyTooMany: the file cap was reached before every member was unpacked.
 	WhyTooMany Why = "too-many"
 	// WhyTooLarge: unpacking stopped at the unpacked-bytes budget.
 	WhyTooLarge Why = "too-large"
@@ -171,9 +172,16 @@ type unpacker struct {
 	named map[string]int
 	// stop is why unpacking stopped before the archive's end, if it did.
 	stop Why
-	// pool is the cap the archive's members count against (poolOf).
-	pool string
+	// rel is the archive's report path, which with a member's name says the
+	// cap the member counts against (poolOf).
+	rel string
+	// passed counts the members inside .git folders passed over at their
+	// cap.
+	passed int
 }
+
+// pool is the cap a member counts against.
+func (u *unpacker) pool(name string) string { return u.d.poolOf(u.rel + "/" + name) }
 
 // record adds a member under its name, or marks the one already there a
 // conflict and removes what was written for it.
@@ -192,20 +200,26 @@ func (u *unpacker) record(m member) {
 // add records a member that is not written, counting it against the cap.
 // It answers false when the cap was reached, and unpacking stops.
 func (u *unpacker) add(name string, why Why) bool {
-	if !u.count() {
-		return false
+	if !u.count(name) {
+		return u.stop == ""
 	}
 	u.record(member{name: name, why: why})
 	return true
 }
 
-// count takes one member from the file cap, or stops at it.
-func (u *unpacker) count() bool {
-	if !u.d.take(u.pool) {
-		u.stop = WhyTooMany
-		return false
+// count takes one member from its file cap, or answers false at it. At the
+// cap unpacking stops, but not at the .git folders' own: the members after
+// one that is passed over there may be the files to read.
+func (u *unpacker) count(name string) bool {
+	if u.d.take(u.pool(name)) {
+		return true
 	}
-	return true
+	if InRepository(u.rel + "/" + name) {
+		u.passed++
+	} else {
+		u.stop = WhyTooMany
+	}
+	return false
 }
 
 // dir makes a directory the archive names; a clash is left to the members
@@ -223,8 +237,8 @@ func (u *unpacker) file(name string, r io.Reader) bool {
 	if name == "." {
 		return true
 	}
-	if !u.count() {
-		return false
+	if !u.count(name) {
+		return u.stop == ""
 	}
 	if _, dup := u.named[name]; dup {
 		u.record(member{name: name})
@@ -288,11 +302,8 @@ func (d *decoder) unpackInto(ctx context.Context, src, dir, rel string, kind con
 		return nil, WhyDamaged, false
 	}
 	defer func() { _ = root.Close() }()
-	u := &unpacker{d: d, root: root, named: map[string]int{}, pool: d.poolOf(rel)}
-	if d.seen == nil {
-		d.seen = map[string]int{}
-	}
-	seen := d.seen[u.pool]
+	u := &unpacker{d: d, root: root, named: map[string]int{}, rel: rel}
+	seen := maps.Clone(d.seen)
 	var why Why
 	switch kind.archive {
 	case formatZip:
@@ -305,11 +316,14 @@ func (d *decoder) unpackInto(ctx context.Context, src, dir, rel string, kind con
 		why = u.libarchive(ctx, src)
 	}
 	if why == WhyUnsafePath {
-		d.seen[u.pool] = seen
+		d.seen = seen
 		return nil, WhyUnsafePath, false
 	}
 	if u.stop != "" {
 		why = u.stop
+	}
+	if why == "" && u.passed > 0 {
+		why = WhyTooMany
 	}
 	if why != "" && len(u.members) == 0 && why != WhyTooMany && why != WhyTooLarge {
 		return nil, why, false
@@ -383,7 +397,10 @@ func (u *unpacker) tarFile(src string) Why {
 }
 
 // tar reads a tar stream member by member, checking each header before its
-// data. A stream that fails partway answers onError.
+// data. A stream that fails partway answers onError. A member passed over is
+// still read through to reach the next, so what is read that way is bounded
+// as what is unpacked is: a small compressed stream can hold any number of
+// such bytes.
 func (u *unpacker) tar(tr *tar.Reader, onError Why) Why {
 	for {
 		h, err := tr.Next()
@@ -397,6 +414,7 @@ func (u *unpacker) tar(tr *tar.Reader, onError Why) Why {
 		if !ok {
 			return WhyUnsafePath
 		}
+		passed := u.passed
 		switch h.Typeflag {
 		case tar.TypeDir:
 			u.dir(name)
@@ -410,8 +428,17 @@ func (u *unpacker) tar(tr *tar.Reader, onError Why) Why {
 		if !ok {
 			return ""
 		}
+		if u.passed > passed {
+			if u.d.readPast += tarBlock + h.Size; u.d.readPast > u.d.lim.MaxUnpackedBytes {
+				u.stop = WhyTooLarge
+				return ""
+			}
+		}
 	}
 }
+
+// tarBlock is the least a member takes of a tar stream: its header.
+const tarBlock = 512
 
 // streamSuffixes are the compressed-stream suffixes a lone member's name
 // drops: report.docx.gz holds report.docx.
@@ -437,7 +464,7 @@ func (u *unpacker) stream(ctx context.Context, src, rel string) Why {
 	if lone && why != "" && u.stop == "" {
 		for _, m := range u.members {
 			_ = u.root.Remove(m.name)
-			u.d.seen[u.pool]--
+			u.d.seen[u.pool(m.name)]--
 		}
 		u.members = nil
 	}
