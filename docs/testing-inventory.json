@@ -8905,6 +8905,7 @@
             "TestARunThatWindsDownIsToldItsLimits",
             "TestTheLimitsAreSaidInOneSentence",
             "TestTheLastAskComesBeforeTheLimitWithItsOwnAllowance",
+            "TestAWindDownsMessagesWaitForTheirTimesAndAreRecordedFirst",
             "TestARunToldToFinishIsNotAskedAboutItsOpenSteps",
             "TestAHarnessStartedAgainIsNotToldTwice",
             "TestAnAnswerToTheLastAskWithAnOpenStepIsATimeout",
