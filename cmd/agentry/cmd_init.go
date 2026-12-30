@@ -90,7 +90,7 @@ func runInit(cmd *cobra.Command, dir, modesFlag, name, namespace string) error {
 		name = filepath.Base(absDir)
 	}
 	if !manifest.ValidName(name) {
-		return fmt.Errorf("agent name %q is invalid (lowercase [a-z0-9-], 1-64 chars); pass --name", name)
+		return fmt.Errorf("agent name %q is invalid (lowercase [a-z0-9-], 1-%d chars); pass --name", name, manifest.MaxNameLength)
 	}
 	if namespace == "" {
 		namespace = defaultNamespace()

@@ -283,7 +283,8 @@
             "TestInitFromSkillWithAnswers",
             "TestAskCapabilitiesUsesHintsAsDefaults",
             "TestInitFromServerJSON",
-            "TestInitFromGuards"
+            "TestInitFromGuards",
+            "TestInitTakesANameOfTheManifestsLength"
           ],
           "fuzz": [],
           "benchmarks": [],
