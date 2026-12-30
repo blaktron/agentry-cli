@@ -311,6 +311,69 @@ func TestStreamLetsGoByItself(t *testing.T) {
 	}
 }
 
+// Without a limit an entry waits for what follows, however long that takes,
+// and nothing of the value is ever out; the end of the message lets go what
+// began no value.
+func TestStreamWithoutALimitWaitsForWhatFollows(t *testing.T) {
+	const v = "ghp_abcdefghijklmnop"
+	for start := 1; start < len(v); start++ {
+		s, add, out := stream(v)
+		s.Limit = 0
+		at := time.Unix(0, 0)
+		s.now = func() time.Time { return at }
+		s.Watch(func() { t.Error("there is no limit to watch") })
+		add(replyLine("key " + v[:start]))
+		s.Watch(func() { t.Error("there is no limit to watch") })
+		at = at.Add(time.Hour)
+		if len(*out) != 0 {
+			t.Fatalf("%q: let go before the next entry", v[:start])
+		}
+		add(replyLine(v[start:] + ", not gh"))
+		if got := replyText(*out); len(*out) != 1 || got != "key [redacted]" {
+			t.Fatalf("%q: %d entries, %q", v[:start], len(*out), got)
+		}
+		s.Flush()
+		if got := replyText(*out); len(*out) != 2 || got != "key [redacted], not gh" {
+			t.Fatalf("%q: at the end %d entries, %q", v[:start], len(*out), got)
+		}
+	}
+}
+
+// An entry with no piece of a reply in it, or none at all, stands between two
+// pieces of a value and keeps its place; the next piece of another reply
+// ends the first one.
+func TestStreamFollowsAValueAcrossWhatStandsBetween(t *testing.T) {
+	const v = "ghp_abcdefghijklmnop"
+	for name, between := range map[string]string{"a count": `{"type":"usage","id":"call_9g","total":12}`, "no JSON": "a warning"} {
+		for _, release := range []bool{false, true} {
+			s, add, out := stream(v)
+			s.Limit = 0
+			add(replyLine("key ghp"))
+			if release {
+				s.Release()
+			}
+			add(between)
+			if want := map[bool]int{false: 0, true: 2}[release]; len(*out) != want {
+				t.Fatalf("%s, released %v: %d entries out before the next piece, want %d", name, release, len(*out), want)
+			}
+			add(replyLine(v[3:] + "."))
+			want := []string{replyLine("key [redacted]"), between, replyLine(".")}
+			if release {
+				want = []string{replyLine("key ghp"), between, replyLine("[redacted].")}
+			}
+			if !slices.Equal(*out, want) {
+				t.Errorf("%s, released %v:\n%q\nwant\n%q", name, release, *out, want)
+			}
+		}
+	}
+	_, add, out := stream(v)
+	add(replyLine("key ghp"))
+	add(`{"type":"reasoning","delta":"so"}`)
+	if want := []string{replyLine("key ghp"), `{"type":"reasoning","delta":"so"}`}; !slices.Equal(*out, want) {
+		t.Errorf("another reply's piece left\n%q\nwant\n%q", *out, want)
+	}
+}
+
 // An entry's own text and the line behind it are masked alike.
 func TestStreamMasksTheTextAndItsLine(t *testing.T) {
 	const v = "ghp_abcdefghijklmnop"

@@ -96,14 +96,17 @@ func (r *redactor) add(v string) {
 }
 
 // pieceHold is how long an event that ends in what could be the start of a
-// value waits for the next one: longer than the gap between a reply's
-// pieces, and too short for a person to miss the piece.
+// value waits for the next one before it is shown to a person watching:
+// longer than the gap between a reply's pieces, and too short for them to
+// miss the piece. The receipts have no such limit: however long the harness
+// pauses, they take the event once what follows has decided.
 var pieceHold = 250 * time.Millisecond
 
 // stream masks the values that arrive in pieces, over the events of one
-// harness: each entry is still masked with String as it leaves.
-func (r *redactor) stream() *secretmask.Stream {
-	return &secretmask.Stream{Mask: redactedMask, Limit: pieceHold, Values: func() []string {
+// harness: each entry is still masked with String as it leaves. limit is how
+// long an entry can wait for the next one; zero is until that decides.
+func (r *redactor) stream(limit time.Duration) *secretmask.Stream {
+	return &secretmask.Stream{Mask: redactedMask, Limit: limit, Values: func() []string {
 		if r == nil {
 			return nil
 		}

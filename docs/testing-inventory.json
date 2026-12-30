@@ -3021,6 +3021,8 @@
             "TestStreamHoldsNothingWithoutAStartOfAValue",
             "TestStreamHoldsAnEntryForTheLimitAtMost",
             "TestStreamLetsGoByItself",
+            "TestStreamWithoutALimitWaitsForWhatFollows",
+            "TestStreamFollowsAValueAcrossWhatStandsBetween",
             "TestStreamMasksTheTextAndItsLine"
           ],
           "fuzz": [],
@@ -8618,7 +8620,9 @@
             "TestChunksLeaveAtOnceWhateverTheRunsToken",
             "TestASplitValueIsMaskedInEverySpelling",
             "TestAChunkNeverWaitsForGood",
-            "TestARunsLineNeverWaitsForGood",
+            "TestAPauseInsideAValueLeavesNoPieceInARunsFiles",
+            "TestAPauseInsideAValueLeavesNoPieceInASessionsFiles",
+            "TestAToolsResultNeverWaits",
             "TestChunksThatWaitKeepTheirOrder"
           ],
           "fuzz": [],

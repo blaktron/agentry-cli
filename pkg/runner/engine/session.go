@@ -148,6 +148,9 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 		// writes under s.mu and skips a nil file, so a later write is
 		// dropped, never made to a closed file.
 		s.mu.Lock()
+		if s.kept != nil {
+			s.kept.Flush()
+		}
 		if s.eventsFile != nil {
 			_ = s.eventsFile.Close()
 			s.eventsFile = nil
@@ -367,10 +370,11 @@ type liveSession struct {
 	start  time.Time
 	runID  string
 	redact *redactor
-	// pieces masks a value that streams over several events; ready are the
-	// events it has let go, for the emit under way to send. Both under mu.
-	pieces *secretmask.Stream
-	ready  []session.Event
+	// pieces and kept mask a value that streams over several events, for
+	// the consumer and for the receipt (emitAs); ready are the events pieces
+	// has let go, for the emit under way to send. All under mu.
+	pieces, kept *secretmask.Stream
+	ready        []session.Event
 
 	budgets spec.SessionBudgets
 
@@ -1443,8 +1447,9 @@ func (s *liveSession) handle(ev adapter.Event) {
 		}
 	case adapter.EventToolResult:
 		// A session's transcript keeps the result's raw line; its text
-		// says only what the event is, never what the tool returned.
-		s.emit(session.Event{Kind: session.KindOther, Text: string(ev.Kind), Raw: ev.Raw})
+		// says only what the event is, never what the tool returned. The
+		// result is whole.
+		s.emitAs(session.Event{Kind: session.KindOther, Text: string(ev.Kind), Raw: ev.Raw}, partWhole)
 	case adapter.EventPermissionGranted:
 		s.emit(session.Event{Kind: session.KindPermissionGranted, Text: ev.Text, Raw: ev.Raw})
 	case adapter.EventPermissionDenied:
@@ -1614,12 +1619,46 @@ func (s *liveSession) watch() {
 	}
 }
 
-// emit records an event (redacted) and delivers it to the consumer. A
-// streamed chunk that ends in what could be the start of a secret value
-// waits for the event after it, for pieceHold at most, so that a value
-// streamed over several chunks is masked in each; every other event leaves
-// at once, behind the chunks that waited.
-func (s *liveSession) emit(ev session.Event) {
+// emit records an event (redacted) and delivers it to the consumer.
+func (s *liveSession) emit(ev session.Event) { s.emitAs(ev, partOf(ev.Kind)) }
+
+// part is how an event stands to the reply the harness is streaming.
+type part int
+
+const (
+	// partWhole ends the reply, or is no part of one: nothing after it goes
+	// on from a chunk before it.
+	partWhole part = iota
+	// partPiece can hold a piece of the reply, of the model's reasoning or
+	// of a call's arguments.
+	partPiece
+	// partAside is said by someone else, at any moment of the reply.
+	partAside
+)
+
+// partOf is the part an event of a kind has.
+func partOf(k session.Kind) part {
+	switch k {
+	case session.KindAssistantText, session.KindOther:
+		// KindOther is where the harness's reasoning and the pieces of a
+		// call's arguments pass, in Raw.
+		return partPiece
+	case session.KindSteer, session.KindInputAdded, session.KindOverseer, session.KindNotice, session.KindQuestion, session.KindTell:
+		return partAside
+	}
+	return partWhole
+}
+
+// emitAs is emit for an event whose part its kind alone does not say.
+//
+// A secret value the harness streams in pieces is masked in each. The
+// receipt takes its events from kept, where a piece that ends in what could
+// be the start of a value waits, and what came after it behind it, until the
+// next piece or the end of the reply decides. The consumer takes them from
+// pieces, where one waits for pieceHold at most, since someone may be
+// reading; every event that is no piece leaves at once, behind the pieces
+// that waited.
+func (s *liveSession) emitAs(ev session.Event, as part) {
 	ev.Time = time.Now().UTC()
 	if len(ev.Raw) > 0 && s.p.Plan.Capabilities.Desktop.HasComputerUse() {
 		ev.Raw = dropImages(ev.Raw)
@@ -1635,17 +1674,34 @@ func (s *liveSession) emit(ev session.Event) {
 		s.lastActivity = time.Now()
 	}
 	if s.pieces == nil {
-		s.pieces = s.redact.stream()
+		s.pieces, s.kept = s.redact.stream(pieceHold), s.redact.stream(0)
 	}
-	// KindOther is where the harness's reasoning and the pieces of a
-	// call's arguments pass, in Raw.
-	if ev.Kind == session.KindAssistantText || ev.Kind == session.KindOther {
-		s.pieces.Add(&ev.Text, (*[]byte)(&ev.Raw), func() { s.ready = append(s.ready, ev) })
-	} else {
+	shown, kept := ev, ev
+	show, keep := func() { s.ready = append(s.ready, shown) }, func() { s.record(kept) }
+	switch as {
+	case partPiece:
+		s.pieces.Add(ownText(&shown), (*[]byte)(&shown.Raw), show)
+		s.kept.Add(ownText(&kept), (*[]byte)(&kept.Raw), keep)
+	case partAside:
+		s.pieces.Release()
+		show()
+		s.kept.Add(nil, nil, keep)
+	default:
 		s.pieces.Flush()
-		s.ready = append(s.ready, ev)
+		show()
+		s.kept.Flush()
+		keep()
 	}
 	s.sendReady()
+}
+
+// ownText is the text of an event that is itself a piece of the reply: any
+// other says in its text what it is.
+func ownText(ev *session.Event) *string {
+	if ev.Kind == session.KindAssistantText {
+		return &ev.Text
+	}
+	return nil
 }
 
 // letGoPieces sends the chunks that have waited long enough for an event
@@ -1658,14 +1714,14 @@ func (s *liveSession) letGoPieces() {
 	s.sendReady()
 }
 
-// sendReady records and delivers the events that are ready. emitMu and mu
-// are held; mu is released before the first send.
+// sendReady delivers the events that are ready, masked. emitMu and mu are
+// held; mu is released before the first send.
 func (s *liveSession) sendReady() {
 	s.pieces.Watch(s.letGoPieces)
 	ready := s.ready
 	s.ready = nil
 	for i := range ready {
-		s.record(&ready[i])
+		s.mask(&ready[i])
 	}
 	s.mu.Unlock()
 	// Ordered against End's close of the channel: a send that loses the
@@ -1684,17 +1740,22 @@ func (s *liveSession) sendReady() {
 	}
 }
 
-// record masks one event and keeps it in the events receipt and, when the
-// transcript shows it, in the log, without the harness's line: a tool's
-// results would otherwise fill the memory of a long session. mu is held.
-func (s *liveSession) record(ev *session.Event) {
+// mask masks the values that are whole in one event.
+func (s *liveSession) mask(ev *session.Event) {
 	ev.Text = s.redact.String(ev.Text)
 	ev.Detail = s.redact.String(ev.Detail)
 	if len(ev.Raw) > 0 {
 		ev.Raw = json.RawMessage(s.redact.String(string(ev.Raw)))
 	}
+}
+
+// record keeps one event, masked, in the events receipt and, when the
+// transcript shows it, in the log, without the harness's line: a tool's
+// results would otherwise fill the memory of a long session. mu is held.
+func (s *liveSession) record(ev session.Event) {
+	s.mask(&ev)
 	if session.InTranscript(ev.Kind) {
-		line := *ev
+		line := ev
 		line.Raw = nil
 		s.log = append(s.log, line)
 	}

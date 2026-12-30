@@ -15,16 +15,20 @@ import (
 // whole. An entry whose text ends in what could be the start of a value is
 // held until the entries after it say whether it was, and is then passed on
 // with its piece of the value masked. Every other entry passes at once, and
-// entries leave in the order they came.
+// entries leave in the order they came. Only the text a reply streams in
+// holds one (pieceKeys): a name or a version beside it that happens to end
+// like the start of a value does not.
 //
-// Someone may be watching, so an entry is held for Limit at most, and only
-// for the text a reply streams in (pieceKeys): a name or a version beside it
-// that happens to end like the start of a value holds nothing. A start that
-// is let go is still followed, so the rest of its value is masked.
+// Limit is for a reader who watches a reply grow: an entry is held for so
+// long at most (Release), and a start that is let go is still followed, so
+// the rest of its value is masked. What is written down has no Limit, and an
+// entry waits until what follows decides.
 //
-// Pieces are followed per place: a piece goes on from the entry before it
-// only at the same key of the same shape of line. A value that is whole in
-// one entry is left to the caller, which masks each entry as it leaves.
+// Pieces are followed per place: a piece goes on from the last entry with a
+// piece in it, at the same key of the same shape of line. An entry without
+// one (a count, a notice) can stand between two pieces of a value. A value
+// that is whole in one entry is left to the caller, which masks each entry
+// as it leaves.
 //
 // A Stream is not safe for concurrent use: the caller's lock covers every
 // call, the one Watch makes later included.
@@ -34,7 +38,8 @@ type Stream struct {
 	Values func() []string
 	// Mask is what a value is replaced by.
 	Mask string
-	// Limit is how long an entry can be held.
+	// Limit is how long an entry can be held; zero is until what follows
+	// decides, or the message ends (Flush).
 	Limit time.Duration
 
 	held  []*entry
@@ -108,6 +113,14 @@ func (s *Stream) Add(own *string, line *[]byte, out func()) {
 			tails[t.place] = next
 		}
 	}
+	if !slices.ContainsFunc(e.texts, func(t *text) bool { return t.holds }) {
+		// No piece of a reply: those before it still wait for the next one.
+		for place, t := range s.tails {
+			if t.pieces[0].of.holds {
+				tails[place] = t
+			}
+		}
+	}
 	s.tails = tails
 	s.held = append(s.held, e)
 	s.release(false)
@@ -122,9 +135,11 @@ func (s *Stream) Flush() {
 
 // Watch calls do, on a goroutine of its own, when the entries held now have
 // waited for Limit; do takes the caller's lock and calls LetGo. It is called
-// after each Add, Flush and LetGo, and each call replaces the one before.
+// after each Add, Flush, Release and LetGo, and each call replaces the one
+// before. A Stream without a Limit has nothing to watch.
 func (s *Stream) Watch(do func()) {
 	switch {
+	case s.Limit == 0:
 	case len(s.held) == 0:
 		if s.timer != nil {
 			s.timer.Stop()
@@ -136,13 +151,18 @@ func (s *Stream) Watch(do func()) {
 	}
 }
 
-// LetGo passes on the entries held, once the first of them has waited for
-// Limit. A start of a value that is long enough to be known for one goes
-// masked, and a shorter one as it is.
+// LetGo releases the entries held, once the first of them has waited for
+// Limit.
 func (s *Stream) LetGo() {
-	if len(s.held) == 0 || s.left() > 0 {
-		return
+	if len(s.held) > 0 && s.left() <= 0 {
+		s.Release()
 	}
+}
+
+// Release passes on every entry still held in the middle of a message. A
+// start of a value that is long enough to be known for one goes masked, and
+// a shorter one as it is; either is still followed.
+func (s *Stream) Release() {
 	for _, t := range s.tails {
 		if len(t.s) < knownStart || !t.pieces[0].of.holds {
 			continue

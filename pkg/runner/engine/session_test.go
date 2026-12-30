@@ -126,6 +126,9 @@ type fakeHarness struct {
 	exitErr error
 	// answer, when set, is the reply to a prompt in place of the echo.
 	answer func(text string) string
+	// inPieces, when set, sends the reply to a prompt itself, a chunk a call
+	// of send.
+	inPieces func(send func(chunk string))
 	// loadSession advertises session/load, which replays a stored
 	// conversation and continues it; loadFails answers it with an error.
 	loadSession, loadFails bool
@@ -274,7 +277,14 @@ func (h *fakeHarness) handler(_ context.Context, r dockerx.RunSpec, stdin io.Rea
 			if h.answer != nil {
 				reply = h.answer(text)
 			}
-			write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "s1", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": reply}}}})
+			send := func(chunk string) {
+				write(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "s1", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": chunk}}}})
+			}
+			if h.inPieces != nil {
+				h.inPieces(send)
+			} else {
+				send(reply)
+			}
 			result := map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}}
 			if h.bareResult {
 				delete(result, "usage")

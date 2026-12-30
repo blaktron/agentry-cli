@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/blaktron/agentry-cli/internal/secretmask"
+	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/compile"
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
 	"github.com/blaktron/agentry-cli/pkg/runner/session"
@@ -441,39 +442,188 @@ func TestAChunkNeverWaitsForGood(t *testing.T) {
 	}
 }
 
-// A driver that reads a run's lines as they come has one that waited while
-// the harness is still busy.
-func TestARunsLineNeverWaitsForGood(t *testing.T) {
-	holdPieces(t, 10*time.Millisecond)
+// A harness that pauses inside a value for longer than a person is kept
+// waiting leaves no piece of it in any file of the run. What came before the
+// piece is written during the pause, and so is a line that ends like the
+// start of a value once its message is over.
+func TestAPauseInsideAValueLeavesNoPieceInARunsFiles(t *testing.T) {
+	holdPieces(t, time.Millisecond)
 	p, f, _ := toolRunFake(t)
-	seen := make(chan string, 8)
-	p.Events = writerFunc(func(b []byte) (int, error) { seen <- string(b); return len(b), nil })
-	f.Foreground["-agent"] = &dockerx.FakeForeground{Handler: func(_ context.Context, _ dockerx.RunSpec, _ io.Reader, stdout, _ io.Writer) (int, error) {
-		_, _ = io.WriteString(stdout, `{"type":"agent_choice","content":"the key is sekret"}`+"\n")
-		select {
-		case got := <-seen:
-			if got != `{"type":"agent_choice","content":"the key is [redacted]"}`+"\n" {
-				t.Errorf("the line arrived as %q", got)
-			}
-		case <-time.After(30 * time.Second):
-			t.Error("the line waited for the next one for good")
+	live := filepath.Join(t.TempDir(), "live.ndjson")
+	tee, err := os.Create(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tee.Close() }()
+	p.Events = tee
+	receipts := filepath.Join(p.OutDir, "receipts", "events.ndjson")
+	paused := func(want string) {
+		t.Helper()
+		for _, file := range []string{receipts, live} {
+			waitForFile(t, file, want)
 		}
-		_, _ = io.WriteString(stdout, `{"type":"agent_choice","content":"-value-1234."}`+"\n")
+		// Long past the hold, nothing has joined it.
+		time.Sleep(50 * pieceHold)
+		for _, file := range []string{receipts, live} {
+			if got := fileText(file); got != want {
+				t.Errorf("during the pause %s holds\n%s\nwant\n%s", filepath.Base(file), got, want)
+			}
+		}
+	}
+	chunk := func(text string) string { return `{"type":"agent_choice","content":"` + text + `"}` + "\n" }
+	const usage = `{"type":"token_usage","usage":{"input_tokens":10,"output_tokens":4}}` + "\n"
+	f.Foreground["-agent"] = &dockerx.FakeForeground{Handler: func(_ context.Context, _ dockerx.RunSpec, _ io.Reader, stdout, _ io.Writer) (int, error) {
+		say := func(line string) { _, _ = io.WriteString(stdout, line) }
+		say(chunk("almost se") + usage)
+		paused(chunk("almost se") + usage)
+		say(chunk("The key is ") + chunk("sek"))
+		paused(chunk("almost se") + usage + chunk("The key is "))
+		say(`{"type":"note","name":"a line between"}` + "\n" + chunk("ret-value") + chunk("-1234."))
 		return 0, nil
 	}}
 	env, err := Run(context.Background(), f, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	kept, _ := os.ReadFile(filepath.Join(env.Receipts.Dir, "events.ndjson"))
-	if want := `{"type":"agent_choice","content":"the key is [redacted]"}` + "\n" + `{"type":"agent_choice","content":"."}` + "\n"; string(kept) != want {
-		t.Errorf("the receipt holds\n%s\nwant\n%s", kept, want)
+	want := chunk("almost se") + usage + chunk("The key is ") + chunk("[redacted]") + `{"type":"note","name":"a line between"}` + "\n" + chunk("") + chunk(".")
+	for _, file := range []string{receipts, live} {
+		if got := fileText(file); got != want {
+			t.Errorf("%s holds\n%s\nwant\n%s", filepath.Base(file), got, want)
+		}
+	}
+	if string(env.Result) != `"The key is [redacted]."` {
+		t.Errorf("result %s", env.Result)
+	}
+	noPieceIn(t, p.OutDir, "sek", "ret-value")
+}
+
+// The same pause in a session shows the person the reply so far, and leaves
+// no piece in any of the session's files. An event that is no part of the
+// reply reaches the person at once and does not make the value two.
+func TestAPauseInsideAValueLeavesNoPieceInASessionsFiles(t *testing.T) {
+	holdPieces(t, time.Millisecond)
+	s, h, p, _ := startFixture(t)
+	get, done := collect(s)
+	receipts := filepath.Join(p.OutDir, "receipts", "events.ndjson")
+	shown := func(want string) {
+		t.Helper()
+		var got strings.Builder
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			got.Reset()
+			for _, ev := range get() {
+				switch ev.Kind {
+				case session.KindAssistantText:
+					got.WriteString(ev.Text)
+				case session.KindInputAdded:
+					got.WriteString("<" + ev.Path + ">")
+				}
+			}
+			if got.String() == want {
+				return
+			}
+		}
+		t.Errorf("the person was shown %q, want %q", got.String(), want)
+	}
+	input := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(input, []byte("some notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.inPieces = func(send func(string)) {
+		send("The key is ")
+		send("sek")
+		shown("The key is sek")
+		waitForFile(t, receipts, `"text":"The key is "`)
+		if err := s.AddInput(context.Background(), input); err != nil {
+			t.Error(err)
+		}
+		shown("The key is sek</inputs/notes.txt>")
+		send("ret-value")
+		send("-1234.")
+	}
+	if err := s.Send(context.Background(), "what is the key?"); err != nil {
+		t.Fatal(err)
+	}
+	env, err := s.End(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	shown("The key is sek</inputs/notes.txt>[redacted].")
+	var kept []string
+	for _, l := range strings.Split(strings.TrimSpace(fileText(receipts)), "\n") {
+		var ev session.Event
+		if err := json.Unmarshal([]byte(l), &ev); err != nil {
+			t.Fatal(err)
+		}
+		switch ev.Kind {
+		case session.KindAssistantText, session.KindInputAdded, session.KindAssistantTurn:
+			kept = append(kept, string(ev.Kind)+"|"+ev.Text+ev.Path)
+		}
+	}
+	if want := []string{"assistant_text|The key is ", "assistant_text|[redacted]", "input_added|notes.txt/inputs/notes.txt", "assistant_text|", "assistant_text|.",
+		"assistant_turn|The key is [redacted]."}; !slices.Equal(kept, want) {
+		t.Errorf("the receipt holds\n%s\nwant\n%s", strings.Join(kept, "\n"), strings.Join(want, "\n"))
+	}
+	if env.Status != "ok" {
+		t.Errorf("status %q", env.Status)
+	}
+	noPieceIn(t, p.OutDir, "sek", "ret-value")
+}
+
+// A tool's result is whole: one that ends like the start of a value waits
+// for nothing, in the receipt or on its way to the person.
+func TestAToolsResultNeverWaits(t *testing.T) {
+	holdPieces(t, time.Minute)
+	s := bareSession("", "sekret-value-1234")
+	path := filepath.Join(t.TempDir(), "events.ndjson")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = file.Close() }()
+	s.eventsFile = file
+	s.handle(adapter.Event{Kind: adapter.EventToolResult, Raw: json.RawMessage(`{"type":"tool_result","text":"a list of files"}`)})
+	if len(s.events) != 1 || !strings.Contains(fileText(path), "a list of files") {
+		t.Errorf("%d events shown, and the receipt holds %q", len(s.events), fileText(path))
 	}
 }
 
-type writerFunc func([]byte) (int, error)
+func fileText(path string) string {
+	b, _ := os.ReadFile(path)
+	return string(b)
+}
 
-func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
+// waitForFile waits until a file holds want.
+func waitForFile(t *testing.T, path, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if strings.Contains(fileText(path), want) {
+			return
+		}
+	}
+	t.Errorf("%s holds\n%s\nwhich lacks\n%s", filepath.Base(path), fileText(path), want)
+}
+
+// noPieceIn fails for each file under dir that holds one of pieces.
+func noPieceIn(t *testing.T, dir string, pieces ...string) {
+	t.Helper()
+	files := 0
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		files++
+		for _, piece := range pieces {
+			if text := fileText(path); strings.Contains(text, piece) {
+				t.Errorf("%s holds %q:\n%s", path, piece, text)
+			}
+		}
+		return nil
+	})
+	if err != nil || files == 0 {
+		t.Errorf("read %d files: %v", files, err)
+	}
+}
 
 // Chunks keep their order whoever lets them go: one that waited is sent by
 // the next event's emit, which can be another goroutine's, or by itself.

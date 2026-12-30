@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/blaktron/agentry-cli/internal/secretmask"
@@ -280,10 +279,11 @@ type Params struct {
 
 	// Events, when set, receives the harness event stream as JSON lines
 	// while the run is live — the same lines the receipt's events.ndjson
-	// gets, redacted the same way. A driver tails this instead of parsing
-	// the narration (--events). It must not block, for the same reason
-	// OnUsage must not: it is written from the same goroutine, on the same
-	// terms as the receipt's own copy.
+	// gets, redacted the same way: a line of a reply that ends in what could
+	// be the start of a secret value comes with the line after it. A driver
+	// tails this instead of parsing the narration (--events). It must not
+	// block, for the same reason OnUsage must not: it is written from the
+	// same goroutine, on the same terms as the receipt's own copy.
 	Events io.Writer
 	// OnEvent, when set, receives each normalized harness event of an
 	// autonomous run while it is live, in order: the tool calls, each
@@ -1723,13 +1723,8 @@ type eventCollector struct {
 	// redact masks the run's secret values out of each event line before
 	// it reaches the receipt; the line is parsed as the harness sent it.
 	// pieces does so for a value that streams over several lines.
-	redact *redactor
-	pieces *secretmask.Stream
-	// rawMu guards pieces and what it writes, which a line that waited too
-	// long reaches on a goroutine of its own; latePanic is what the tee
-	// panicked with there, for the reader's goroutine to end the run on.
-	rawMu      sync.Mutex
-	latePanic  any
+	redact     *redactor
+	pieces     *secretmask.Stream
 	maxTurns   int
 	overBudget func()
 	// maxCostUSD > 0 makes the harness's reported running cost a hard stop.
@@ -1913,53 +1908,40 @@ func (c *eventCollector) consume(r io.Reader) {
 
 // recordRaw keeps one harness line in the events receipt, masked, and
 // hands it to the tee. A line of a reply that ends in what could be the
-// start of a secret value waits for the next one, for pieceHold at most, so
-// that a value streamed over several lines is masked in each.
+// start of a secret value waits for the next one, or for the end of the
+// message (endsMessage), so that a value streamed over several lines is
+// masked in each, however long the harness pauses between them.
 func (c *eventCollector) recordRaw(line []byte) {
 	if c.dropImages {
 		line = dropImages(line)
 	}
 	line = slices.Clone(line)
-	c.rawMu.Lock()
-	defer c.rawMu.Unlock()
-	c.rethrow()
 	if c.pieces == nil {
-		c.pieces = c.redact.stream()
+		c.pieces = c.redact.stream(0)
 	}
 	c.pieces.Add(nil, &line, func() { c.keepRaw(line) })
-	c.pieces.Watch(c.letGoPieces)
 }
 
-// letGoPieces keeps the lines that have waited long enough.
-func (c *eventCollector) letGoPieces() {
-	c.rawMu.Lock()
-	defer c.rawMu.Unlock()
-	defer func() {
-		if r := recover(); r != nil {
-			c.latePanic = r
-		}
-	}()
-	c.pieces.LetGo()
-	c.pieces.Watch(c.letGoPieces)
-}
-
-// rethrow panics with what the tee panicked with on another goroutine.
-func (c *eventCollector) rethrow() {
-	if r := c.latePanic; r != nil {
-		c.latePanic = nil
-		panic(r)
-	}
-}
-
-// flushPieces keeps the lines still waiting, at the end of the stream.
+// flushPieces keeps the lines still waiting, at the end of a message.
 func (c *eventCollector) flushPieces() {
-	c.rawMu.Lock()
-	defer c.rawMu.Unlock()
 	if c.pieces != nil {
 		c.pieces.Flush()
-		c.pieces.Watch(c.letGoPieces)
 	}
-	c.rethrow()
+}
+
+// endsMessage says that ev closes the message the harness was streaming, so
+// nothing that follows it goes on from a chunk before it.
+func endsMessage(ev adapter.Event) bool {
+	switch ev.Kind {
+	case adapter.EventAssistantText:
+		return !ev.Delta
+	case adapter.EventUsage:
+		return ev.Role == ""
+	case adapter.EventToolCall, adapter.EventToolResult, adapter.EventModelRetry, adapter.EventTurnEnding, adapter.EventTurnStopped,
+		adapter.EventError, adapter.EventPlanLimit, adapter.EventOutOfCredits, adapter.EventOrgPolicy:
+		return true
+	}
+	return false
 }
 
 // keepRaw writes one line to the receipt and the tee.
@@ -1977,6 +1959,9 @@ func (c *eventCollector) keepRaw(line []byte) {
 // record applies one normalized event: the turn and cost budgets, the
 // result text, the usage, the harness's error and a plan's limit.
 func (c *eventCollector) record(ev adapter.Event) {
+	if endsMessage(ev) {
+		c.flushPieces()
+	}
 	ev = c.pair(ev)
 	defer c.notifyEvent(ev)
 	c.figures.record(ev, c.redact.String)
