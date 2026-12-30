@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/blaktron/agentry-cli/internal/secretmask"
@@ -1722,8 +1723,13 @@ type eventCollector struct {
 	// redact masks the run's secret values out of each event line before
 	// it reaches the receipt; the line is parsed as the harness sent it.
 	// pieces does so for a value that streams over several lines.
-	redact     *redactor
-	pieces     *secretmask.Stream
+	redact *redactor
+	pieces *secretmask.Stream
+	// rawMu guards pieces and what it writes, which a line that waited too
+	// long reaches on a goroutine of its own; latePanic is what the tee
+	// panicked with there, for the reader's goroutine to end the run on.
+	rawMu      sync.Mutex
+	latePanic  any
 	maxTurns   int
 	overBudget func()
 	// maxCostUSD > 0 makes the harness's reported running cost a hard stop.
@@ -1906,25 +1912,54 @@ func (c *eventCollector) consume(r io.Reader) {
 }
 
 // recordRaw keeps one harness line in the events receipt, masked, and
-// hands it to the tee. A line that ends in what could be the start of a
-// secret value waits for the next one, so that a value streamed over
-// several lines is masked in each.
+// hands it to the tee. A line of a reply that ends in what could be the
+// start of a secret value waits for the next one, for pieceHold at most, so
+// that a value streamed over several lines is masked in each.
 func (c *eventCollector) recordRaw(line []byte) {
 	if c.dropImages {
 		line = dropImages(line)
 	}
 	line = slices.Clone(line)
+	c.rawMu.Lock()
+	defer c.rawMu.Unlock()
+	c.rethrow()
 	if c.pieces == nil {
 		c.pieces = c.redact.stream()
 	}
 	c.pieces.Add(nil, &line, func() { c.keepRaw(line) })
+	c.pieces.Watch(c.letGoPieces)
+}
+
+// letGoPieces keeps the lines that have waited long enough.
+func (c *eventCollector) letGoPieces() {
+	c.rawMu.Lock()
+	defer c.rawMu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			c.latePanic = r
+		}
+	}()
+	c.pieces.LetGo()
+	c.pieces.Watch(c.letGoPieces)
+}
+
+// rethrow panics with what the tee panicked with on another goroutine.
+func (c *eventCollector) rethrow() {
+	if r := c.latePanic; r != nil {
+		c.latePanic = nil
+		panic(r)
+	}
 }
 
 // flushPieces keeps the lines still waiting, at the end of the stream.
 func (c *eventCollector) flushPieces() {
+	c.rawMu.Lock()
+	defer c.rawMu.Unlock()
 	if c.pieces != nil {
 		c.pieces.Flush()
+		c.pieces.Watch(c.letGoPieces)
 	}
+	c.rethrow()
 }
 
 // keepRaw writes one line to the receipt and the tee.

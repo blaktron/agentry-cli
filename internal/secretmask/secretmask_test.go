@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 func mask(s string, spellings []string) string {
@@ -57,9 +60,12 @@ func TestSpellingsCoverAValueInsideJSON(t *testing.T) {
 	}
 }
 
+// stream is a Stream on a clock of its own, which stands still, with a func
+// that sends it a line and the lines that have come out of it.
 func stream(values ...string) (*Stream, func(string), *[]string) {
 	spellings := Spellings(values...)
-	s := &Stream{Values: func() []string { return spellings }, Mask: "[redacted]"}
+	at := time.Unix(0, 0)
+	s := &Stream{Values: func() []string { return spellings }, Mask: "[redacted]", Limit: time.Second, now: func() time.Time { return at }}
 	out := &[]string{}
 	return s, func(line string) {
 		b := []byte(line)
@@ -161,31 +167,147 @@ func TestStreamMasksAnEscapedValueInPieces(t *testing.T) {
 	}
 }
 
-// Only a line that could hold the start of a value waits, and only until
-// the next line says it did not.
-func TestStreamHoldsOnlyWhatCouldStartAValue(t *testing.T) {
-	s, add, out := stream("ghp_abcdefghijklmnop")
-	add(`{"type":"text","text":"hello"}`)
-	if len(*out) != 1 {
-		t.Fatalf("a line that starts no value waited: %q", *out)
+func replyLine(text string) string {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "agent": "root", "id": "call_9f", "params": map[string]string{"text": text}})
+	return string(b)
+}
+
+func replyText(lines []string) string {
+	var b strings.Builder
+	for _, l := range lines {
+		var v struct{ Params struct{ Text string } }
+		_ = json.Unmarshal([]byte(l), &v)
+		b.WriteString(v.Params.Text)
 	}
-	add(`{"type":"text","text":"a long"}`)
-	add(`not JSON, g`)
-	if len(*out) != 2+1 {
-		t.Fatalf("out %q", *out)
+	return b.String()
+}
+
+// A value split across two pieces is masked in both, in every way JSON
+// writes it and wherever the split falls.
+func TestStreamMasksEverySpellingAtEverySplit(t *testing.T) {
+	for _, v := range []string{`pa"ss\word&1<2`, "pässwörd-\U0001f511-1234", "line\nbreak\tvalue", "ghp_abcdefghijklmnop"} {
+		for _, spelled := range Spellings(v) {
+			for i := 1; i < len(spelled); i++ {
+				if !utf8.ValidString(spelled[:i]) {
+					continue // no harness sends half a character
+				}
+				_, add, out := stream(v, "0123456789abcdef")
+				add(replyLine("it is " + spelled[:i]))
+				add(replyLine(spelled[i:] + " indeed"))
+				if got := replyText(*out); len(*out) != 2 || got != "it is [redacted] indeed" {
+					t.Fatalf("%q split at %d: %d lines, %q", spelled, i, len(*out), got)
+				}
+			}
+		}
 	}
-	add(`{"type":"text","text":"a log"}`)
-	if len(*out) != 3 {
-		t.Fatalf("a line that ends in the start of a value did not wait: %q", *out)
+}
+
+// An entry that ends in no start of a value passes at once, whatever else
+// its line holds: for a value that starts with any character, each entry is
+// out before the next one is in.
+func TestStreamHoldsNothingWithoutAStartOfAValue(t *testing.T) {
+	texts := []string{"Half an", " answer", " in 2.0", " and 9f", " of root", ", then", " more."}
+	held := 0
+	for _, first := range "0123456789abcdefghijklmnopqrstuvwxyz" {
+		_, add, out := stream(string(first)+"~unlike-anything-else", "root~pa55word")
+		for i, text := range texts {
+			add(replyLine(text))
+			ends := strings.HasSuffix(text, string(first)) || strings.HasSuffix(text, "root") || strings.HasSuffix(text, "r")
+			switch {
+			case len(*out) == i+1:
+			case ends && len(*out) == i:
+				held++
+			default:
+				t.Fatalf("a value that starts with %q: %d of %d entries out after %q", first, len(*out), i+1, text)
+			}
+		}
 	}
-	add(`{"type":"tool_call","tool":"grep"}`)
-	if want := []string{`{"type":"text","text":"a log"}`, `{"type":"tool_call","tool":"grep"}`}; !slices.Equal((*out)[3:], want) {
-		t.Fatalf("after the next line %q, want %q", (*out)[3:], want)
+	if held == 0 {
+		t.Error("no entry was ever held: the test proves nothing")
 	}
-	add(`{"type":"text","text":"ghp_"}`)
+}
+
+// An entry is held for the limit at most. Then a start long enough to be
+// known goes masked and a shorter one as it is, and either way the rest of
+// the value is masked when it comes after all.
+func TestStreamHoldsAnEntryForTheLimitAtMost(t *testing.T) {
+	const v = "ghp_abcdefghijklmnop"
+	for start, want := range map[string]string{"g": "g[redacted]", "ghp": "ghp[redacted]", "ghp_": "[redacted]", "ghp_abcdefgh": "[redacted]"} {
+		s, add, out := stream(v)
+		at := time.Unix(0, 0)
+		s.now = func() time.Time { return at }
+		add(replyLine("key " + start))
+		at = at.Add(s.Limit - 1)
+		if s.LetGo(); len(*out) != 0 {
+			t.Fatalf("%q: let go before the limit", start)
+		}
+		at = at.Add(1)
+		if s.LetGo(); len(*out) != 1 {
+			t.Fatalf("%q: still held at the limit", start)
+		}
+		rest := v[len(start):]
+		add(replyLine(rest[:3]))
+		if len(*out) != 1 {
+			t.Fatalf("%q: the value went on and its next piece was not held", start)
+		}
+		at = at.Add(s.Limit)
+		s.LetGo()
+		if len(*out) != 2 {
+			t.Fatalf("%q: its next piece was held past the limit", start)
+		}
+		add(replyLine(rest[3:] + " end"))
+		if got := replyText(*out); len(*out) != 3 || got != "key "+want+" end" {
+			t.Errorf("%q: %d lines, %q, want %q", start, len(*out), got, "key "+want+" end")
+		}
+	}
+}
+
+// Watch lets go what is held on the clock's own time, and nothing is held
+// past the end of a message.
+func TestStreamLetsGoByItself(t *testing.T) {
+	var mu sync.Mutex
+	out := make(chan string, 4)
+	s := &Stream{Values: func() []string { return []string{"ghp_abcdefghijklmnop"} }, Mask: "[redacted]", Limit: 20 * time.Millisecond}
+	var letGo func()
+	letGo = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		s.LetGo()
+		s.Watch(letGo)
+	}
+	send := func(text string) {
+		mu.Lock()
+		defer mu.Unlock()
+		s.Add(&text, nil, func() { out <- text })
+		s.Watch(letGo)
+	}
+	for range 3 {
+		send("it is ghp_ab")
+		select {
+		case got := <-out:
+			if got != "it is [redacted]" {
+				t.Fatalf("let go as %q", got)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("held for good")
+		}
+		send(" no more")
+		if got := <-out; got != " no more" {
+			t.Fatalf("after it %q", got)
+		}
+	}
+	send("g")
+	mu.Lock()
 	s.Flush()
-	if got := (*out)[len(*out)-1]; got != `{"type":"text","text":"ghp_"}` {
-		t.Fatalf("the last line held arrived as %q", got)
+	s.Watch(letGo)
+	mu.Unlock()
+	select {
+	case got := <-out:
+		if got != "g" {
+			t.Fatalf("the message's end arrived as %q", got)
+		}
+	default:
+		t.Fatal("the end of a message did not let its last entry go")
 	}
 }
 

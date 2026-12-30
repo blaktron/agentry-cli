@@ -340,6 +340,11 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 // machine does.
 var pumpEventHook func()
 
+// harnessExitHook runs once a harness that exited has had its output
+// closed, before the session is told it ended; nil outside tests, which set
+// it to hold the two apart as a loaded machine does.
+var harnessExitHook func()
+
 // liveSession is the engine's session.Session.
 type liveSession struct {
 	d   dockerx.Client
@@ -377,8 +382,13 @@ type liveSession struct {
 	stdinW   io.Closer
 	exited   chan struct{} // closed when the harness has exited
 	exitCode int
-	token    string
-	rep      *strings.Replacer
+	// gone says the harness has exited, and not because a restart ended it.
+	// It is set, with exitCode and harnessErr, before the harness's output
+	// is closed: a turn fails the moment it closes, and a client that then
+	// ends the session must not end it as one the person left.
+	gone  bool
+	token string
+	rep   *strings.Replacer
 	// signInSum is the model sign-in's token file's digest when the
 	// harness started; restarting is set while the restart route ends the
 	// harness on purpose, and restarts counts them (the receipt says so).
@@ -1187,21 +1197,26 @@ func (s *liveSession) launch(again bool) (io.ReadWriteCloser, error) {
 	}
 	exited := make(chan struct{})
 	s.mu.Lock()
-	s.stdinW, s.exited = stdinW, exited
+	s.stdinW, s.exited, s.gone = stdinW, exited, false
 	s.mu.Unlock()
 	go func() {
 		code, rerr := run()
-		_ = stdoutW.Close()
-		_ = stdinR.Close()
-		_ = stderrFile.Close()
-		s.redact.File(s.stderrPath)
 		s.mu.Lock()
-		s.exitCode = code
+		s.exitCode, s.gone = code, true
 		if rerr != nil {
 			s.harnessErr = rerr.Error()
 		} else if code == dockerx.ExitKilled && p.Plan.Harness.Host == nil && s.agentCtx.Err() == nil {
 			s.harnessErr = p.exitWords(s.agentCtx, code)
 		}
+		s.mu.Unlock()
+		_ = stdoutW.Close()
+		_ = stdinR.Close()
+		if harnessExitHook != nil {
+			harnessExitHook()
+		}
+		_ = stderrFile.Close()
+		s.redact.File(s.stderrPath)
+		s.mu.Lock()
 		restarting := s.restarting
 		close(exited)
 		s.mu.Unlock()
@@ -1266,6 +1281,9 @@ func (s *liveSession) restartOnRenewal(ctx context.Context) error {
 	case <-rctx.Done():
 		return fmt.Errorf("restart on the renewed token: the harness did not exit: %w", rctx.Err())
 	}
+	s.mu.Lock()
+	s.gone = false
+	s.mu.Unlock()
 	if ended, _ := s.Ended(); ended {
 		return session.ErrEnded
 	}
@@ -1598,9 +1616,9 @@ func (s *liveSession) watch() {
 
 // emit records an event (redacted) and delivers it to the consumer. A
 // streamed chunk that ends in what could be the start of a secret value
-// waits for the event after it, so that a value streamed over several
-// chunks is masked in each; every other event leaves at once, behind the
-// chunks that waited.
+// waits for the event after it, for pieceHold at most, so that a value
+// streamed over several chunks is masked in each; every other event leaves
+// at once, behind the chunks that waited.
 func (s *liveSession) emit(ev session.Event) {
 	ev.Time = time.Now().UTC()
 	if len(ev.Raw) > 0 && s.p.Plan.Capabilities.Desktop.HasComputerUse() {
@@ -1627,6 +1645,23 @@ func (s *liveSession) emit(ev session.Event) {
 		s.pieces.Flush()
 		s.ready = append(s.ready, ev)
 	}
+	s.sendReady()
+}
+
+// letGoPieces sends the chunks that have waited long enough for an event
+// after them: the harness paused, and someone may be reading.
+func (s *liveSession) letGoPieces() {
+	s.emitMu.Lock()
+	defer s.emitMu.Unlock()
+	s.mu.Lock()
+	s.pieces.LetGo()
+	s.sendReady()
+}
+
+// sendReady records and delivers the events that are ready. emitMu and mu
+// are held; mu is released before the first send.
+func (s *liveSession) sendReady() {
+	s.pieces.Watch(s.letGoPieces)
 	ready := s.ready
 	s.ready = nil
 	for i := range ready {
@@ -2082,11 +2117,16 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 		if finish && s.p.Plan.Harness.ResultKind == "json" {
 			_ = s.turn(ctx, "Reply now with your final result as JSON matching the declared output schema, and nothing else.", true)
 		}
+		reason := session.EndQuit
 		if finish {
-			s.endWith(session.EndFinished)
-		} else {
-			s.endWith(session.EndQuit)
+			reason = session.EndFinished
 		}
+		s.mu.Lock()
+		if s.gone && !s.restarting {
+			reason = session.EndHarness
+		}
+		s.mu.Unlock()
+		s.endWith(reason)
 	}
 	_, exited := s.harness()
 	select {

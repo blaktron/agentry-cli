@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
@@ -94,10 +95,15 @@ func (r *redactor) add(v string) {
 	r.order()
 }
 
+// pieceHold is how long an event that ends in what could be the start of a
+// value waits for the next one: longer than the gap between a reply's
+// pieces, and too short for a person to miss the piece.
+var pieceHold = 250 * time.Millisecond
+
 // stream masks the values that arrive in pieces, over the events of one
 // harness: each entry is still masked with String as it leaves.
 func (r *redactor) stream() *secretmask.Stream {
-	return &secretmask.Stream{Mask: redactedMask, Values: func() []string {
+	return &secretmask.Stream{Mask: redactedMask, Limit: pieceHold, Values: func() []string {
 		if r == nil {
 			return nil
 		}

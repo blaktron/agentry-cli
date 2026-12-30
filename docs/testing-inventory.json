@@ -3017,13 +3017,18 @@
             "TestSpellingsCoverAValueInsideJSON",
             "TestStreamMasksAValueInPieces",
             "TestStreamMasksAnEscapedValueInPieces",
-            "TestStreamHoldsOnlyWhatCouldStartAValue",
+            "TestStreamMasksEverySpellingAtEverySplit",
+            "TestStreamHoldsNothingWithoutAStartOfAValue",
+            "TestStreamHoldsAnEntryForTheLimitAtMost",
+            "TestStreamLetsGoByItself",
             "TestStreamMasksTheTextAndItsLine"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
-          "dependencyHints": []
+          "dependencyHints": [
+            "real-time wait"
+          ]
         }
       ]
     },
@@ -8216,13 +8221,15 @@
           "path": "pkg/runner/engine/agentexit_test.go",
           "tests": [
             "TestAnAgentKilledForMemorySaysSo",
-            "TestASessionWhoseAgentIsKilledSaysSo"
+            "TestASessionWhoseAgentIsKilledSaysSo",
+            "TestEndingRightAfterTheHarnessDiedIsTheHarnesssEnd"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "docker interface (real or fake)"
+            "docker interface (real or fake)",
+            "real-time wait"
           ]
         },
         {
@@ -8608,13 +8615,19 @@
             "TestRedactorMasksAValueInsideJSON",
             "TestARunsEventsMaskAValueStreamedInPieces",
             "TestASessionsChunksMaskAValueInPieces",
+            "TestChunksLeaveAtOnceWhateverTheRunsToken",
+            "TestASplitValueIsMaskedInEverySpelling",
+            "TestAChunkNeverWaitsForGood",
+            "TestARunsLineNeverWaitsForGood",
             "TestChunksThatWaitKeepTheirOrder"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "docker interface (real or fake)",
+            "source/file contract",
+            "real-time wait"
           ]
         },
         {
