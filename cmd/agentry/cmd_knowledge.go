@@ -654,6 +654,9 @@ type knowledgeBuildReport struct {
 	Receipts  string                `json:"receipts,omitempty"`
 	Decode    string                `json:"decode,omitempty"`
 	Stopped   string                `json:"stopped,omitempty"`
+	// NothingNew is why the Creator wrote no page, in its words, when it
+	// read the documents and the pack held what they say.
+	NothingNew string `json:"nothingNew,omitempty"`
 }
 
 type knowledgeDropJSON struct {
@@ -686,6 +689,12 @@ func buildReport(dir, outDir string, res *build.Result, kept *store.Entry) knowl
 	if res.RunErr != nil {
 		r.Stopped = res.RunErr.Error()
 	}
+	if res.NothingNew != "" {
+		r.NothingNew = res.NothingNew
+		if r.Written == nil {
+			r.Written = []string{}
+		}
+	}
 	return r
 }
 
@@ -711,6 +720,9 @@ func printKnowledgeBuild(ctx context.Context, out, errOut io.Writer, dir, outDir
 	}
 	_, _ = fmt.Fprintf(out, "knowledge pack %s: %s, %d bytes, %s, %s — %s\n",
 		m.Name, knowledge.CountPages(m.Pages), m.Bytes, m.SHA256, m.Scan.Describe(), where)
+	if res.NothingNew != "" {
+		_, _ = fmt.Fprintf(out, "  nothing new: the Creator read the documents and wrote no page; it says: %s\n", res.NothingNew)
+	}
 	_, _ = fmt.Fprintf(out, "  documents: %s\n", strings.Join(res.Documents, ", "))
 	for _, s := range res.Sources {
 		_, _ = fmt.Fprintf(out, "  fetched: %s\n", s.Words())

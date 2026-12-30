@@ -63,6 +63,16 @@ const (
 	WrapperMachine Wrapper = "machine"
 )
 
+// The kinds of wrapping a registry answers (WrappedKey.Kind).
+const (
+	// KindCertificate is a data key wrapped to an X25519 certificate of
+	// the account's, or of the organization's, whose key Agentry holds.
+	KindCertificate = "certificate"
+	// KindDeployment is a data key sealed under a key the registry derives
+	// for its owner from its own knowledge sealing key.
+	KindDeployment = "deployment"
+)
+
 // WrappedKey is a data key as a wrapper sealed it: the registry's answer
 // kept exactly as it came (the wrapper's kind, the recipient it names, the
 // sealed bytes), or this machine's.
@@ -189,7 +199,9 @@ var (
 	ErrKeyNotYours = errors.New("the wrapped key does not open for the account signed in")
 	// ErrScanning is a registry's pack being scanned (409).
 	ErrScanning = errors.New("the pack is being scanned in Agentry; it can be downloaded once the scan ends")
-	// ErrRemoteNotFound is a pack the registry does not keep.
+	// ErrRemoteNotFound is a pack the registry does not keep, or one of an
+	// organization's that it will not say anything of: the registry answers
+	// someone who is not a member as if there were nothing there.
 	ErrRemoteNotFound = errors.New("the registry keeps no such knowledge pack")
 	// ErrRemoteNameTaken is a name the account already uses in Agentry.
 	ErrRemoteNameTaken = errors.New("this account already keeps a knowledge pack of that name in Agentry")

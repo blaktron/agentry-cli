@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
+	"github.com/blaktron/agentry-cli/pkg/runner/owner"
 )
 
 // holdRunLockEnv makes this test binary a run that takes its directory's
@@ -552,6 +553,84 @@ func aRunSweptByItsContainersIsNotSweptAgainByItsLock(t *testing.T) {
 	}
 	if removed != 1 || listed != 0 {
 		t.Errorf("the run's network was removed %d time(s) and its containers listed %d time(s) again by the lock sweep, want 1 and 0: %v", removed, listed, f.Ops())
+	}
+}
+
+// TestSweepRemovesARunOfAServiceContainerThatWasReplaced: a service that
+// runs the CLI in a container of its own, and is replaced while a run is on,
+// leaves the run's containers labelled by a pid namespace nothing can judge
+// any more. The runner home outlives the service, and the run's free lock
+// there proves it dead: its model proxy and its relays go, then its relay
+// networks. A run of the old container that is still on holds its lock, and
+// keeps everything.
+func TestSweepRemovesARunOfAServiceContainerThatWasReplaced(t *testing.T) {
+	home := t.TempDir()
+	killRun(t, startLockedRun(t, filepath.Join(home, "runs", "dead0009"), false))
+	startLockedRun(t, filepath.Join(home, "runs", "live0009"), false)
+	replaced := map[string]string{owner.LabelHost: "boot.another-namespace.0.65532", owner.LabelPID: "7", owner.LabelStart: "1"}
+	f := &dockerx.Fake{ByLabel: map[string][]string{}}
+	for _, r := range []string{"dead0009", "live0009"} {
+		proxy, relay := containerName(r, "proxy"), "docker-mcp-l4proxy-"+r
+		f.Containers = append(f.Containers, dockerx.Labeled{Name: proxy, Labels: withRun(replaced, r)}, relayOf(relay, r))
+		f.ByLabel[runLabel+"="+r] = []string{proxy, relay}
+		internal, out := relayNetworks(r)
+		for _, n := range []string{internal, out} {
+			f.Networks = append(f.Networks, dockerx.Labeled{Name: n, Labels: map[string]string{runLabel: r}})
+		}
+	}
+	sweepAbandonedRun(context.Background(), f, home, home, nil)
+
+	ops := f.Ops()
+	internal, out := relayNetworks("dead0009")
+	last := max(slices.Index(ops, "RemoveForce:"+containerName("dead0009", "proxy")), slices.Index(ops, "RemoveForce:docker-mcp-l4proxy-dead0009"))
+	for _, want := range []string{"RemoveForce:" + containerName("dead0009", "proxy"), "RemoveForce:docker-mcp-l4proxy-dead0009"} {
+		if !slices.Contains(ops, want) {
+			t.Errorf("missing %s in %v", want, ops)
+		}
+	}
+	for _, n := range []string{internal, out} {
+		if at := slices.Index(ops, "NetworkRemove:"+n); at < last {
+			t.Errorf("%s removed at %d, want it after the run's containers at %d: %v", n, at, last, ops)
+		}
+	}
+	for _, op := range ops {
+		if strings.Contains(op, "live0009") {
+			t.Errorf("the sweep touched a live run: %s", op)
+		}
+	}
+	if pathExists(filepath.Join(home, "runs", "dead0009")) {
+		t.Error("the dead run's directory is still there, with nothing of the run left")
+	}
+}
+
+// TestADeadRunIsNotForgottenWhileItsContainersStand: the run's directory and
+// its lock are all that name it, so they stay while docker will not remove a
+// container or cannot list them, without the run's secrets; the next sweep
+// finds the run again, and takes the directory once the containers are gone.
+func TestADeadRunIsNotForgottenWhileItsContainersStand(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "runs", "dead0010")
+	killRun(t, startLockedRun(t, dir, false))
+	relay := "docker-mcp-l4proxy-dead0010"
+	f := &dockerx.Fake{ByLabel: map[string][]string{runLabel + "=dead0010": {relay}}}
+	for name, d := range map[string]dockerx.Client{
+		"a container docker would not remove": &removeFails{Fake: f, name: relay},
+		"a docker that cannot list":           listFails{Fake: f, label: runLabel + "=dead0010"},
+	} {
+		sweepAbandonedRun(context.Background(), d, home, home, nil)
+		if !pathExists(filepath.Join(dir, RunLockFile)) {
+			t.Fatalf("%s: the run's lock is gone, and nothing names the run any more", name)
+		}
+		if pathExists(runDirsAt(dir).secretsPath) {
+			t.Errorf("%s: the run's secrets are still there", name)
+		}
+	}
+	sweepAbandonedRun(context.Background(), f, home, home, nil)
+	if !slices.Contains(f.Ops(), "RemoveForce:"+relay) {
+		t.Errorf("the next sweep did not remove the relay: %v", f.Ops())
+	}
+	if pathExists(dir) {
+		t.Error("the directory stayed after the run's last container went")
 	}
 }
 

@@ -3747,6 +3747,7 @@
             "TestTheTaskSaysWhatTheBuildHas",
             "TestABuildWithTheWebGrantsItsToolsAlone",
             "TestBuildRefusals",
+            "TestABuildThatFindsNothingNewIsNotAFailure",
             "TestCollectRefusesLinksInTheReports",
             "TestBuildNamesAWorkDirectoryItCouldNotDelete",
             "TestABuildRemovesWhatAKilledBuildLeftInItsWorkDirectory",
@@ -6274,7 +6275,8 @@
             "TestAURLQuestionIsNamedInTheInputs",
             "TestAnUnreviewedAgentIsToldNothingReadsThePagesFirst",
             "TestTheSettingsLineGoesWithTheSettingsTools",
-            "TestAHarnessThatRunsCallsTogetherSaysSoWithoutGrowingThePrompt"
+            "TestAHarnessThatRunsCallsTogetherSaysSoWithoutGrowingThePrompt",
+            "TestTheCredentialsLineGrantsOnlyWhatTheRunHolds"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7361,6 +7363,8 @@
             "TestRunsInUseNamesTheRunsALiveProcessHolds",
             "TestSweepRemovesTheNetworksOfARunKilledBeforeItsContainers",
             "TestSweepRemovesTheContainersOfARunItsLockProvesDead",
+            "TestSweepRemovesARunOfAServiceContainerThatWasReplaced",
+            "TestADeadRunIsNotForgottenWhileItsContainersStand",
             "TestSweepReachesTheRunsOfEveryInstallInTheRunnerHome"
           ],
           "fuzz": [],
@@ -7378,6 +7382,7 @@
           "path": "pkg/runner/engine/sweep_test.go",
           "tests": [
             "TestSweepRemovesOnlyWhatADeadRunLeft",
+            "TestSweepRemovesTheRelaysOfADeadRun",
             "TestRunSweepsBeforeItBuilds",
             "TestStartSessionSweepsBeforeItBuilds",
             "TestSweepRemovesTheSourceNetworkOfARunKilledMidFetch"
@@ -8500,6 +8505,21 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/refusedtools_test.go",
+          "tests": [
+            "TestAToolTheGatewayCannotServeIsNamedAndTheRunGoesOn",
+            "TestOnlyTheGatewaysOwnLineNamesARefusedTool",
+            "TestAGatewayThatStopsOnAToolNamesItAndItsServer",
+            "TestTheServerOfAToolTheGatewayStoppedOnIsFoundByItsListing"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/restart_test.go",
           "tests": [
             "TestAnEarlyEndAfterAToolCallStartsTheHarnessAgain",
@@ -9603,7 +9623,8 @@
         {
           "path": "pkg/runner/localrun/persistent_installed_test.go",
           "tests": [
-            "TestAnInstalledReleaseRunsUnderItsOwnAttestation"
+            "TestAnInstalledReleaseRunsUnderItsOwnAttestation",
+            "TestASegmentTakesItsServersFromTheRosterAlone"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12403,6 +12424,18 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "pkg/validate/persistent_test.go",
+          "tests": [
+            "TestAPersistentOnlyReleaseDeclaresNoMCPServers"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "pkg/validate/unfinished_test.go",

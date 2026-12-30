@@ -272,6 +272,7 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 	// the System Prompt names them (spec.PHSecretsAbsent), and so does the
 	// receipt.
 	rd.secretsAbsent = absentSecrets(p.Plan, secrets)
+	rd.secretsGranted = grantedSecrets(p.Plan, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withAbsentNote(env.CapabilitiesEnforced, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withWithheldNote(env.CapabilitiesEnforced, withheldSecrets(p))
 	token, err := newToken()
@@ -293,6 +294,9 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 	infraErr := startInfra(ctx, d, p, rd, td, runID, token, rep, &served)
 	if line := modelHostsLine(rd.modelHosts); line != "" {
 		env.CapabilitiesEnforced["llm-proxy.hosts"] = line
+	}
+	if rd.refusedTools != "" {
+		env.CapabilitiesEnforced[refusedToolsKey] = rd.refusedTools
 	}
 	if infraErr != nil {
 		env.CapabilitiesEnforced["daemon"] = daemonLine(rd)
