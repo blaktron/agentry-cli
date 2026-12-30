@@ -73,8 +73,8 @@ func TestCopilotSavesNoRaisedPageToAFile(t *testing.T) {
 	if lo == nil || !lo.Enabled || lo.MaxSizeBytes <= page.Bytes {
 		t.Errorf("large output %+v for a page of %d bytes", lo, page.Bytes)
 	}
-	b, _ := json.Marshal(copilotSessionConfig{LargeOutput: lo})
-	if !strings.Contains(string(b), `"largeOutput":{"enabled":true,"maxSizeBytes":`) {
+	b, _ := json.Marshal(copilotSessionConfig{Tools: copilotTools{LargeOutput: lo}})
+	if !strings.Contains(string(b), `"tools":{"availableTools":null,"search":{"enabled":false},"largeOutput":{"enabled":true,"maxSizeBytes":`) {
 		t.Errorf("session.json carries %s", b)
 	}
 	if b, _ := json.Marshal(copilotSessionConfig{}); strings.Contains(string(b), "largeOutput") {

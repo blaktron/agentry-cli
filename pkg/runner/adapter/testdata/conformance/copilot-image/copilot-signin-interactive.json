@@ -1,7 +1,7 @@
 {
   "files": {
     "instruction.md": "You are the conformance fixture. Read the inputs, write one report.",
-    "session.json": "{\n  \"clientName\": \"Agentry\",\n  \"model\": \"fixture-model\",\n  \"availableTools\": [\n    \"mcp:*\"\n  ],\n  \"mcpServers\": {\n    \"gateway\": {\n      \"type\": \"http\",\n      \"url\": \"http://gateway:8811/mcp\",\n      \"tools\": [\n        \"*\"\n      ]\n    }\n  },\n  \"requestPermission\": true,\n  \"enableSessionTelemetry\": false,\n  \"skipCustomInstructions\": true,\n  \"customAgentsLocalOnly\": true,\n  \"enableSkills\": false,\n  \"enableFileHooks\": false,\n  \"enableHostGitOperations\": false,\n  \"enableSessionStore\": false,\n  \"enableOnDemandInstructionDiscovery\": false,\n  \"enableExperimentalMode\": false,\n  \"skipEmbeddingRetrieval\": true,\n  \"embeddingCacheStorage\": \"in-memory\",\n  \"mcpOAuthTokenStorage\": \"in-memory\",\n  \"envValueMode\": \"direct\",\n  \"memory\": {\n    \"enabled\": false\n  },\n  \"toolSearch\": {\n    \"enabled\": false\n  },\n  \"streaming\": false,\n  \"infiniteSessions\": {\n    \"enabled\": true,\n    \"backgroundCompactionThreshold\": 0.9,\n    \"bufferExhaustionThreshold\": 0.95\n  }\n}\n"
+    "session.json": "{\n  \"clientName\": \"Agentry\",\n  \"model\": \"fixture-model\",\n  \"tools\": {\n    \"availableTools\": [\n      \"mcp:*\"\n    ],\n    \"search\": {\n      \"enabled\": false\n    }\n  },\n  \"mcp\": {\n    \"servers\": {\n      \"gateway\": {\n        \"type\": \"http\",\n        \"url\": \"http://gateway:8811/mcp\",\n        \"tools\": [\n          \"*\"\n        ]\n      }\n    },\n    \"oauthTokenStorage\": \"in-memory\",\n    \"envValueMode\": \"direct\"\n  },\n  \"permissions\": {\n    \"request\": true\n  },\n  \"github\": {\n    \"telemetryEnabled\": false\n  },\n  \"instructions\": {\n    \"skipCustomInstructions\": true,\n    \"onDemandDiscovery\": false\n  },\n  \"agents\": {\n    \"localDiscoveryOnly\": true\n  },\n  \"skills\": {\n    \"enabled\": false\n  },\n  \"hooks\": {\n    \"enableRepositoryHooks\": false\n  },\n  \"git\": {\n    \"enableHostGitOperations\": false\n  },\n  \"state\": {\n    \"enableCrossSessionStore\": false,\n    \"skipEmbeddingRetrieval\": true,\n    \"embeddingCacheStorage\": \"in-memory\",\n    \"memory\": {\n      \"enabled\": false\n    },\n    \"infiniteSessions\": {\n      \"enabled\": true,\n      \"backgroundCompactionThreshold\": 0.9,\n      \"bufferExhaustionThreshold\": 0.95\n    }\n  },\n  \"experiments\": {\n    \"enableExperimentalMode\": false\n  },\n  \"events\": {\n    \"streaming\": false\n  }\n}\n"
   },
   "agent": {
     "image": "harness:fixture",
@@ -68,7 +68,7 @@
   },
   "session": {
     "transport": "copilot-jsonrpc-stdio",
-    "protocolVersion": 3,
+    "protocolVersion": 4,
     "sessionDb": "",
     "safety": "",
     "budgets": {

@@ -45,7 +45,8 @@
 // and event shapes were established by running it, and the conformance
 // fixture is a recording of a real run. The plan-usage provider block, the
 // auth command and the error shapes a ChatGPT plan meets were measured on
-// 0.162.0, the Codex image's release.
+// 0.162.0. On 0.180.0, the Codex image's release, a run and a session on a
+// key call the gateway's tools, and codex offers the model the same tools.
 package adapter
 
 import (

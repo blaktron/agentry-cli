@@ -35,7 +35,7 @@ const CopilotImageAdapter = "copilot-image"
 // CopilotBase is the image Copilot CLI is installed on: agentry-dockerimages'
 // mirror of alpine:3.25, the runner image's own runtime base, pinned by
 // digest. The musl download needs nothing but musl's libc.
-const CopilotBase = "ghcr.io/blaktron/agentry-alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
+const CopilotBase = "ghcr.io/blaktron/agentry-alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 
 // CopilotReleases is where GitHub publishes Copilot CLI's release
 // downloads, each under v<version>/.
@@ -65,9 +65,10 @@ type copilotRelease struct {
 // and hashed, and its linuxmusl-x64 download checked against it. A bump adds a
 // release here, moves policy.DefaultHarnessImages["copilot-image"], and
 // re-records the adapter's conformance.
+// A release that speaks another protocol than the adapter's leaves the list.
 var copilotReleases = []copilotRelease{{
-	version: "1.0.95",
-	sums:    "sha256:fd36c0e57ae6285ccd9cff306fbcdf114343c44f968ff2364fa7fd1a4dc4b7bf",
+	version: "1.0.129",
+	sums:    "sha256:9c6645bbda3dee56b9d0059a654de521f7a117ec08719c84f1f6652d4ed7a6c9",
 }}
 
 // copilotArch is the release's name for a daemon's architecture.
