@@ -31,6 +31,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -132,7 +133,8 @@ type Result struct {
 	Sources []FetchedSource
 	// RunErr is the Creator run's own failure when the build applied what
 	// it wrote before it stopped (a budget, a timeout); the pack is valid,
-	// and a further build with the same documents continues it.
+	// and a further build given the same (the documents, the brief, or both)
+	// continues it.
 	RunErr error
 }
 
@@ -348,7 +350,7 @@ func Build(ctx context.Context, d dockerx.Client, o Options) (*Result, error) {
 	// Whatever the run wrote is applied, even when it stopped early: each
 	// page is checked on its own, and a pack that took some documents'
 	// pages is a valid pack a further build continues.
-	n, err := collect(filepath.Join(o.OutDir, "reports"), dec, docs, applyDir, runErr)
+	n, err := collect(filepath.Join(o.OutDir, "reports"), dec, docs, brief, applyDir, runErr)
 	if err != nil {
 		return res, engine.Classify(engine.ExitCLI, err)
 	}
@@ -564,6 +566,21 @@ func task(name string, current *knowledge.Pack, docs []decode.Document, brief st
 	return b.String()
 }
 
+// partly is the log's sentence of a stopped build: what it was given (docs,
+// of which the one named brief is the brief) may be compiled only in part,
+// and giving it again continues.
+func partly(docs []decode.Document, brief string) string {
+	documents := slices.ContainsFunc(docs, func(d decode.Document) bool { return d.Name != brief })
+	switch {
+	case brief == "":
+		return "these documents may be only partly compiled, and a further add with them continues."
+	case documents:
+		return "these documents and the brief may be only partly compiled, and a further add with both continues."
+	default:
+		return "the brief may be only partly covered, and a further add with the same brief continues."
+	}
+}
+
 // collect gathers what the Creator wrote under reports/ and the documents
 // it read into applyDir with a changes.json: the pages it wrote, the page
 // removals and the note its own changes.json asked for, and every document
@@ -571,7 +588,7 @@ func task(name string, current *knowledge.Pack, docs []decode.Document, brief st
 // was written by the run, so it is read through an os.Root, regular files
 // only, within the pack's cap. It returns how many of the pages the run
 // wrote it kept: a page it also deleted is not counted.
-func collect(reports string, dec *decode.Result, docs []decode.Document, applyDir string, runErr error) (int, error) {
+func collect(reports string, dec *decode.Result, docs []decode.Document, brief, applyDir string, runErr error) (int, error) {
 	ch := knowledge.Changes{Schema: knowledge.ChangesSchema}
 	pages := 0
 	if _, err := os.Lstat(filepath.Join(reports, knowledge.WikiDir)); err == nil {
@@ -635,9 +652,9 @@ func collect(reports string, dec *decode.Result, docs []decode.Document, applyDi
 		}
 	}
 	if runErr != nil {
-		// The log says so: the documents below were given to a run that
-		// did not finish, and may be only partly in the pages.
-		ch.Summary = strings.TrimSpace("The Creator run stopped before it finished (" + runErr.Error() + "); these documents may be only partly compiled, and a further add continues. " + ch.Summary)
+		// The log says so: what the run was given may be only partly in
+		// the pages.
+		ch.Summary = strings.TrimSpace("The Creator run stopped before it finished (" + runErr.Error() + "); " + partly(docs, brief) + " " + ch.Summary)
 	}
 	for _, doc := range docs {
 		ch.Documents = append(ch.Documents, doc.Name)

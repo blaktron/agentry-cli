@@ -79,14 +79,14 @@ func newAgentTasksCmd() *cobra.Command {
 				return err
 			}
 			e, _ := persistent.BuildRoster(a, cfg, nil).Entry(persistent.EntryHeartbeat)
-			printTasks(cmd.OutOrStdout(), a, tasks, e.On)
+			printTasks(cmd.OutOrStdout(), a, tasks, e.On, time.Now())
 			return nil
 		},
 	}
 }
 
-// printTasks prints the tasks, one a block.
-func printTasks(w io.Writer, a persistent.Agent, ts []persistent.Task, heartbeat bool) {
+// printTasks prints the tasks, one a block, with their times in now's zone.
+func printTasks(w io.Writer, a persistent.Agent, ts []persistent.Task, heartbeat bool, now time.Time) {
 	if !heartbeat {
 		_, _ = fmt.Fprintf(w, "The %s agent's heartbeat is off, so none of its tasks fires: agentry agent grant %s heartbeat on\n", a.Name, a.Name)
 	}
@@ -99,7 +99,7 @@ func printTasks(w io.Writer, a persistent.Agent, ts []persistent.Task, heartbeat
 	for _, t := range ts {
 		next := "-"
 		if !t.Next.IsZero() {
-			next = t.Next.Local().Format("Mon 2 Jan 15:04")
+			next = persistent.TaskTime(t.Next.In(now.Location()), now)
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, safeTerminalText(t.Name, 80), t.Cron, t.Zone, t.State, next)
 	}
@@ -107,7 +107,7 @@ func printTasks(w io.Writer, a persistent.Agent, ts []persistent.Task, heartbeat
 	for _, t := range ts {
 		_, _ = fmt.Fprintf(w, "\n%s: %s\n", t.ID, safeTerminalText(strings.ReplaceAll(t.Instruction, "\n", " "), 400))
 		if !t.LastFire.IsZero() {
-			_, _ = fmt.Fprintf(w, "  last fired %s: %s\n", t.LastFire.Local().Format("Mon 2 Jan 15:04"), safeTerminalText(t.LastResult, 300))
+			_, _ = fmt.Fprintf(w, "  last fired %s: %s\n", persistent.TaskTime(t.LastFire.In(now.Location()), now), safeTerminalText(t.LastResult, 300))
 		}
 	}
 }

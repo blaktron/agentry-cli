@@ -92,14 +92,17 @@
             "TestAConnectionsFileIsRefusedWhenItIsNotExact",
             "TestConnectingAgainWithTheSameClientRevokesNothing",
             "TestConnectingAgainWithAnotherClientRevokesTheOld",
-            "TestRemovalNamesTheConnectionsThatShareTheGrant"
+            "TestRemovalNamesTheConnectionsThatShareTheGrant",
+            "TestAFailedConsentReturnsItsErrorWithoutWaitingForEnter",
+            "TestAConsentWaitsForEnterOnlyWhereAQuestionFollows"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
             "HTTP transport",
-            "source/file contract"
+            "source/file contract",
+            "real-time wait"
           ]
         },
         {
@@ -346,6 +349,7 @@
           "tests": [
             "TestKnowledgeCommands",
             "TestKnowledgeBuildOutputFormatJSON",
+            "TestAStoppedKnowledgeBuildNamesWhatContinuesIt",
             "TestKnowledgeBuildBriefAndWeb",
             "TestKnowledgeBuildSources"
           ],
@@ -972,6 +976,16 @@
           "dependencyHints": []
         },
         {
+          "path": "cmd/agentry/cmd_agent_tasks_test.go",
+          "tests": [
+            "TestAgentTasksSayTheYearOfATimeOutsideThisOne"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "cmd/agentry/cmd_agent_test.go",
           "tests": [
             "TestAgentCommandsRefuseWhatTheCLIDoesNotRun",
@@ -1510,7 +1524,6 @@
             "TestSessionProtocolGates",
             "TestSessionProtocolChangesNoPlan",
             "TestSessionProtocolReadsNoTaskFromStdin",
-            "TestSessionProtocolOpeningTurnFollowsTheTask",
             "TestProtocolEventsDescriptor",
             "TestRunProtocolStreams",
             "TestBrokenPipesDoNotKillAProtocolSession",
@@ -1600,6 +1613,7 @@
             "TestRunWildcardEgressPolicyRefusal",
             "TestRunFailingBeforeTheEngineNamesItsStage",
             "TestRunNeedsTheEngineBeforeItInstallsAnything",
+            "TestRunRefusesATaskOverTheLimitBeforeItPullsAnything",
             "TestRunFailingBeforeTheEngineNamesTheRefItWasAskedFor",
             "TestAnInterruptedRunBeforeTheEngineSaysSo",
             "TestARefusalBeforeTheEnginesEnvelopeNamesWhatItsErrorNames",
@@ -1628,8 +1642,7 @@
           "dependencyHints": [
             "docker interface (real or fake)",
             "real docker daemon",
-            "source/file contract",
-            "explicit skip"
+            "source/file contract"
           ]
         },
         {
@@ -3728,6 +3741,7 @@
             "TestBuildMakesAPackFromDocuments",
             "TestABuildOnThisComputerTakesMoreThanAgentry",
             "TestBuildStoppedAtABudgetKeepsWhatItWrote",
+            "TestAStoppedBuildsLogNamesItsBrief",
             "TestAPageWrittenAndDeletedInOneRunIsDeleted",
             "TestABuildFromABriefAlone",
             "TestTheTaskSaysWhatTheBuildHas",
@@ -10436,6 +10450,7 @@
             "TestADueTaskWaitsForTheTurnInFlight",
             "TestTasksDueWhileStoppedAreNamedNotRun",
             "TestAHeartbeatSwitchedOffFiresNothing",
+            "TestATaskTimeInAnotherYearCarriesIt",
             "TestATaskTurnHasTheRosterOfItsTime",
             "TestTheTaskLimits",
             "TestThePersonPausesAndRemovesTasks",

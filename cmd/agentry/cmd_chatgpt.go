@@ -22,15 +22,16 @@ var chatgptEndpoints func(*mcpauth.ChatGPT)
 
 // signInChatGPT runs the sign-in in the browser, with the address shown
 // and, where the browser is on another machine, the redirect pasted back
-// (as runConsent does for a connection), and keeps the grant.
-func signInChatGPT(cmd *cobra.Command, in *bufio.Reader, home string, newAccount bool) (*modelsignin.ChatGPTSignedIn, error) {
-	bc := newBrowserConsent(cmd, in, "Sign in with ChatGPT in your browser:")
+// (as runConsent does for a connection), and keeps the grant. asks says the
+// command may ask something else once it is signed in.
+func signInChatGPT(cmd *cobra.Command, in *bufio.Reader, home string, newAccount, asks bool) (*modelsignin.ChatGPTSignedIn, error) {
+	bc := newBrowserConsent(cmd, in, "Sign in with ChatGPT in your browser:", asks)
 	flow := mcpauth.ChatGPT{HTTP: vendorHTTP(), Pasted: bc.pasted, Say: bc.say, Present: bc.present}
 	if chatgptEndpoints != nil {
 		chatgptEndpoints(&flow)
 	}
 	got, err := modelsignin.Open(home, connectionKeys()).SignInChatGPT(cmd.Context(), flow, newAccount)
-	bc.finish()
+	bc.finish(err)
 	return got, err
 }
 
@@ -74,7 +75,7 @@ func chatgptOffer(cmd *cobra.Command, in *bufio.Reader, home string) setup.ChatG
 			if !fresh {
 				return chatgptModels(cmd, home)
 			}
-			got, err := signInChatGPT(cmd, in, home, false)
+			got, err := signInChatGPT(cmd, in, home, false, true)
 			if err != nil {
 				return "", nil, err
 			}
@@ -150,7 +151,7 @@ func newModelSignInsAddCmd() *cobra.Command {
 			default:
 				return fmt.Errorf("this build signs in with chatgpt, claude and copilot, and connects openrouter, poe and huggingface (not %q)", args[0])
 			}
-			got, err := signInChatGPT(cmd, in, home, newAccount)
+			got, err := signInChatGPT(cmd, in, home, newAccount, false)
 			var ne *mcpauth.ChatGPTNotEligibleError
 			if errors.As(err, &ne) || errors.Is(err, mcpauth.ErrChatGPTNoPlanScope) {
 				return fmt.Errorf("nothing kept: %w", err)

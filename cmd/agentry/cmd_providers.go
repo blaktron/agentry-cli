@@ -281,7 +281,7 @@ func signInAgain(cmd *cobra.Command, home, id string, pr policy.Provider, vendor
 	var err error
 	switch vendor {
 	case modelsignin.ChatGPT:
-		_, err = signInChatGPT(cmd, in, home, f.newAccount)
+		_, err = signInChatGPT(cmd, in, home, f.newAccount, false)
 		var ne *mcpauth.ChatGPTNotEligibleError
 		if errors.As(err, &ne) || errors.Is(err, mcpauth.ErrChatGPTNoPlanScope) {
 			err = fmt.Errorf("nothing changed: %w", err)
@@ -291,7 +291,7 @@ func signInAgain(cmd *cobra.Command, home, id string, pr policy.Provider, vendor
 	case modelsignin.Copilot:
 		_, err = signInCopilot(cmd, home, copilotApp(f.oauthApp))
 	default:
-		if _, err = connectAccount(cmd, in, home, vendor); err == nil {
+		if _, err = connectAccount(cmd, in, home, vendor, false); err == nil {
 			// The key in the provider's entry changed: a signed-out
 			// schedule's sealed copy follows it.
 			resealSignedOut(cmd.ErrOrStderr())
@@ -494,7 +494,7 @@ func buildProvider(cmd *cobra.Command, home, vendor string, f providerFlags) (id
 			return "", pr, "", usage("--connect is for openrouter, poe and huggingface")
 		}
 		if kept, _ := modelsignin.Open(home, nil).Get(vendor); kept == nil || !kept.Connected || kept.Broken != "" {
-			if _, err := connectAccount(cmd, in, home, vendor); err != nil {
+			if _, err := connectAccount(cmd, in, home, vendor, false); err != nil {
 				return "", pr, "", err
 			}
 		}
@@ -563,7 +563,7 @@ func signInProvider(cmd *cobra.Command, in *bufio.Reader, home, vendor string, f
 	switch vendor {
 	case policy.ProviderOpenAI:
 		if kept, _ := store.Get(modelsignin.ChatGPT); kept == nil || kept.Broken != "" || f.newAccount {
-			if _, err := signInChatGPT(cmd, in, home, f.newAccount); err != nil {
+			if _, err := signInChatGPT(cmd, in, home, f.newAccount, false); err != nil {
 				return "", policy.Provider{}, err
 			}
 		}
