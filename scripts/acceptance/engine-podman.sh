@@ -29,7 +29,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-PODMAN_IMAGE=quay.io/podman/stable@sha256:64b7c2dea31cb05d9a1adb07415949b266fd9381e85fa0ac168714ed74c227da # podman 6.2.1
+PODMAN_IMAGE=ghcr.io/blaktron/agentry-podman:v6.2.1@sha256:d444a2600621a0e81e26259fcb79addb4bcf57a64376ce32d91410aa31e28927 # podman 6.2.1
 GVISOR_RELEASE=20261229.0
 GVISOR_SHA512=f3e2c883e2b62cfebc322c339501d77f78f554542a8f39161638f835b7bcea2d24ced2cbce61b6f3b9bf754bf46e9ff452fbb1cdf7e9f9e8a4bf5dac0327c16e # x86_64/gvisor.tar.bz2
 

@@ -62,7 +62,7 @@ const (
 	// CI holds this pin to that signature (scripts/verify-docker-agent-image.sh).
 	// It is pinned by digest: the tag is a label, the digest the bytes, and
 	// the receipt names it.
-	DefaultHarnessImage = "ghcr.io/blaktron/agentry-docker-agent-src:1.170.1-2026.12.06.20@sha256:20a71d22738852c2b62354482a60de4f1c4b3c7c264055371d1c70453b954ca5"
+	DefaultHarnessImage = "ghcr.io/blaktron/agentry-docker-agent-src:1.174.0-2026.12.30.22@sha256:8a601563adf61e3b52d0958775edf6f1ced7cb10a2fec1bc05425d5aa3ea65ca"
 	DefaultGoBuilder    = "ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa"
 	// Runtime images that install and run declared npm/PyPI MCP servers.
 	// Node is 26, the current release: a server whose engines.node needs a
@@ -72,55 +72,55 @@ const (
 	// Both are pinned by digest: an install pulls a runtime only when the
 	// engine lacks the reference, so a tag would leave a machine on the
 	// image it first pulled, CA bundle and all.
-	DefaultNodeRuntime = "ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb"
+	DefaultNodeRuntime = "ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33"
 	// Python is Debian's (glibc), not Alpine's (musl): many PyPI packages
 	// publish only manylinux wheels (onnxruntime, scikit-learn), and a
 	// server that depends on one cannot resolve on musl at all.
-	DefaultPythonRuntime = "ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e"
+	DefaultPythonRuntime = "ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a"
 	// The Node and Python the two default runtimes run, as `node --version`
 	// and `python3 --version` print them in the digests images.tsv pins:
 	// the versions a declared server's own engines.node
 	// or requires_python must admit for its runs to work, which the Drafter
 	// is told and its post-step holds. A test holds each to its image's tag.
-	DefaultNodeVersion   = "26.14.0"
-	DefaultPythonVersion = "3.15.2"
+	DefaultNodeVersion   = "26.15.1"
+	DefaultPythonVersion = "3.15.3"
 	// DefaultPythonFallbackRuntime is the Python runtime a PyPI server runs on
 	// when its requires_python excludes DefaultPythonRuntime's Python but
 	// admits this one: the previous Python line, on the same Debian base,
 	// pinned by digest. A policy that sets pythonRuntime to its own image
 	// never reaches it (mcpinstall.ChoosePython).
-	DefaultPythonFallbackRuntime = "ghcr.io/blaktron/agentry-python-slim:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604"
+	DefaultPythonFallbackRuntime = "ghcr.io/blaktron/agentry-python-slim:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0"
 	// DefaultPythonFallbackVersion is the Python that image runs, held to its
 	// tag by a test as DefaultPythonVersion is.
-	DefaultPythonFallbackVersion = "3.14.10"
+	DefaultPythonFallbackVersion = "3.14.11"
 	// DefaultUnsafeImage is the Unsafe Mode base: Kali with a
 	// command index and an extras list, pinned by digest, amd64 and arm64.
 	// It moves with a CLI release, re-pinned monthly. The index also holds
 	// the programs the base itself carries through alternatives links or
 	// that Contents left ambiguous.
-	DefaultUnsafeImage = "ghcr.io/blaktron/agentry-unsafe-kali:2026.10.30.6@sha256:3e56f7a740b69abfa812be77a0c055bf4693a2092bb68b0bf2aade2585123567"
+	DefaultUnsafeImage = "ghcr.io/blaktron/agentry-unsafe-kali:2026.12.30.9@sha256:dd86d7efb6b8d062d27590f02d19211d7e00de15a686bcfa20e834e77a461b9c"
 	// DefaultFilesImage is the files image, the decoders and the malware check
 	// the decode step runs: pandoc, pdftotext, tesseract, Tika, libarchive and
 	// clamscan on Alpine, amd64 and arm64, pinned by digest and pulled, never
 	// built at run time. The digest is signed keyless by agentry-dockerimages'
 	// files workflow, and CI holds this pin to that signature
 	// (scripts/verify-files-image.sh); a run pulls by digest only.
-	DefaultFilesImage = "ghcr.io/blaktron/agentry-files:2026.12.06.7@sha256:165b179de18ce8735a35e08154cd0266497f3fdc7c3b7b10c25844b98f370836"
+	DefaultFilesImage = "ghcr.io/blaktron/agentry-files:2026.12.30.9@sha256:454ec3574543af1d387cd90ccadccf0800072d0f46b8207b624157949a6bd4e4"
 	// DefaultHostlinkImage is the host link's base, the OpenSSH client a run
 	// reaches a target host with: Alpine's ssh, sftp and ssh-keyscan, amd64 and
 	// arm64, uid 10001, pinned by digest and pulled; the CLI copies its runner
 	// binary in. Signed keyless by agentry-dockerimages' hostlink workflow, and
 	// CI holds this pin to that signature (scripts/verify-hostlink-image.sh).
-	DefaultHostlinkImage = "ghcr.io/blaktron/agentry-hostlink:2026.12.06.5@sha256:f5d305b6501f55b4c90b1520acd578f29d36ef969dfc285533b499a19475898f"
+	DefaultHostlinkImage = "ghcr.io/blaktron/agentry-hostlink:2026.12.30.7@sha256:c9e8dad99e472f44b0da588269f16c2602d9211593458c155c4d4f1c5154f459"
 	// DefaultBrowserImage is the browser server's image, for a release that
-	// declares capabilities.browser: Microsoft's @playwright/mcp 0.0.86
+	// declares capabilities.browser: Microsoft's @playwright/mcp 0.0.88
 	// driving Debian's open-source Chromium (its executable named by the
 	// image's PLAYWRIGHT_MCP_EXECUTABLE_PATH) with a Chromium policy that
 	// turns ECH off, on the debian:trixie-slim mirror, amd64 and arm64,
 	// pinned by digest and pulled. Signed keyless by agentry-dockerimages'
 	// browser workflow, and CI holds this pin to that signature
 	// (scripts/verify-browser-image.sh).
-	DefaultBrowserImage = "ghcr.io/blaktron/agentry-browser:2026.12.06.6@sha256:fea65df24dd6e4a41f07890485ff0cad77ccfdb1a72098c6a1d08b3e401cf34a"
+	DefaultBrowserImage = "ghcr.io/blaktron/agentry-browser:2026.12.30.7@sha256:9e32f5edfd7ff3721886650c3d062de1f6c53da9bca3c46ac08d0b8390ede03b"
 	// DefaultCoderImage is the Coding agent's toolchain, the base its exec
 	// container is built on: Debian 13's build tools (GCC, Make, CMake,
 	// pkg-config), Git, curl, Python 3 with pip and venv, Go and Node with
@@ -129,14 +129,14 @@ const (
 	// no SSH client, pinned by digest and pulled; the CLI copies its runner
 	// binary in. Signed keyless by agentry-dockerimages' coder workflow, and
 	// CI holds this pin to that signature (scripts/verify-coder-image.sh).
-	DefaultCoderImage = "ghcr.io/blaktron/agentry-coder:2026.12.06.7@sha256:7bbe75583660a9a2e13efc0aa836c66de8433b95aa61d423b94b3fc4f4ba9c6b"
+	DefaultCoderImage = "ghcr.io/blaktron/agentry-coder:2026.12.30.8@sha256:0e54d3b6264f95a3107f9d7a6b826ff250a1da203d8ba8bbe594ae7ebe9b2abe"
 	// DefaultGogImage is gog, the Google Workspace CLI whose `gog mcp` mode
 	// serves Gmail, Calendar, Drive, Docs and Sheets as MCP tools, read-only
 	// unless started with --allow-write: built from gog's pinned source,
 	// amd64 and arm64, uid 10001, pinned by digest. Signed keyless by
 	// agentry-dockerimages' gog workflow, and CI holds this pin to that
 	// signature (scripts/verify-gog-image.sh).
-	DefaultGogImage = "ghcr.io/blaktron/agentry-gog:0.48.2-2026.12.06.4@sha256:c7123f7602f412b30b717b08254a93b6ac64747a38af0ec776294e32e2517172"
+	DefaultGogImage = "ghcr.io/blaktron/agentry-gog:0.52.0-2026.12.30.6@sha256:0470359cc7fee5e3d8d6bc616bb5cd29bf57e1b0d2f67798f750beb098990241"
 	// DefaultMS365Image is Softeria's ms-365-mcp-server, the Microsoft 365
 	// and Outlook.com MCP server: mail, calendar, contacts and OneDrive over
 	// stdio, the tools each switch allows named by --enabled-tools, its token
@@ -146,7 +146,7 @@ const (
 	// arm64, uid 10001, pinned by digest. Signed keyless by
 	// agentry-dockerimages' ms365 workflow, and CI holds this pin to that
 	// signature (scripts/verify-ms365-image.sh).
-	DefaultMS365Image = "ghcr.io/blaktron/agentry-ms365:0.196.1-2026.12.06.4@sha256:708011460ca953e0612ab40edd248ea79625bd523acb61ccd3a1df514f89db2c"
+	DefaultMS365Image = "ghcr.io/blaktron/agentry-ms365:0.208.4-2026.12.30.6@sha256:765b32ef901366f08586bea600e20cc39c616a48cc99f5c7dec2a9040e52648e"
 	// DefaultSignalCLIImage is signal-cli, the program that holds a Signal
 	// messenger's linked device and its connection to Signal: the project's
 	// native Linux release at a pinned commit, serving JSON-RPC on a Unix
@@ -155,7 +155,7 @@ const (
 	// digest and pulled. GPL-3.0, with its source in the image. Signed
 	// keyless by agentry-dockerimages' signal-cli workflow, and CI holds this
 	// pin to that signature (scripts/verify-signal-cli-image.sh).
-	DefaultSignalCLIImage = "ghcr.io/blaktron/agentry-signal-cli:0.14.11-2026.12.21.2@sha256:932af9fecbaede84b3b98ef3da3853ba76e67ac5b38c9831696ba7375c7f2b70"
+	DefaultSignalCLIImage = "ghcr.io/blaktron/agentry-signal-cli:0.14.11-2026.12.30.3@sha256:e2a07edbcc51fe527c53f0b1402cd90e82da628698773f2b3f7b0a064aeaa7b6"
 	// DefaultClamAVSignatures is the ClamAV signature bundle the decode step
 	// checks every input against: a tag agentry-dockerimages' clamav-db
 	// workflow moves daily, only ever to a digest it has signed. It is not
@@ -1662,6 +1662,7 @@ var formerDefaultHarnessImages = []string{
 	"ghcr.io/blaktron/agentry-docker-agent-src:1.160.0-2026.11.13.16@sha256:ac4b76f368ab8f49fe3077acf0a5bc5710cfff4336b0a61d513864cc4fa09c59",
 	"ghcr.io/blaktron/agentry-docker-agent-src:1.160.0-2026.11.16.17@sha256:18e70061b13c641aac2c79279ce9af773867fdbdbc3e548b3f149e12b7ae5447",
 	"ghcr.io/blaktron/agentry-docker-agent-src:1.160.0-2026.12.05.19@sha256:8a5e123b6eb51f813e289ffb91caeac360dc4b9bb6310a58883769cf7d00f3b6",
+	"ghcr.io/blaktron/agentry-docker-agent-src:1.170.1-2026.12.06.20@sha256:20a71d22738852c2b62354482a60de4f1c4b3c7c264055371d1c70453b954ca5",
 }
 
 // formerDefaultGatewayImages are the gateway refs earlier CLIs wrote into every
@@ -1688,6 +1689,7 @@ var formerDefaultNodeRuntimes = []string{
 	"ghcr.io/blaktron/agentry-node-alpine:24-alpine",
 	"ghcr.io/blaktron/agentry-node-alpine:24-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53",
 	"ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94",
+	"ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb",
 }
 
 // formerDefaultPythonRuntimes are the values earlier CLIs wrote into every
@@ -1703,6 +1705,7 @@ var formerDefaultPythonRuntimes = []string{
 	"ghcr.io/blaktron/agentry-python-slim:3.12-slim-trixie",
 	"ghcr.io/blaktron/agentry-python-slim:3.12-slim-trixie@sha256:cb33f7f771ecec2ef1225cf39b159591a040391bd73e4c01f00fdfc4c47611d2",
 	"ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:94d3426f1def7db4a106a232ac121bfd975393e5dfd40a619b955fae45fe7913",
+	"ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e",
 }
 
 // formerDefaultGoBuilders are the values earlier CLIs wrote into every
@@ -1758,19 +1761,19 @@ images:
   # CLI's pinned default. (Older files name docker-agent's image as
   # harnessDockerAgent; that key is still read.)
   harnessImages:
-    docker-agent: { ref: ghcr.io/blaktron/agentry-docker-agent-src:1.170.1-2026.12.06.20@sha256:20a71d22738852c2b62354482a60de4f1c4b3c7c264055371d1c70453b954ca5 }
+    docker-agent: { ref: ghcr.io/blaktron/agentry-docker-agent-src:1.174.0-2026.12.30.22@sha256:8a601563adf61e3b52d0958775edf6f1ced7cb10a2fec1bc05425d5aa3ea65ca }
     # codex-image: { ref: ghcr.io/blaktron/agentry-codex:<tag>@sha256:<digest> }
     # claude-image: { ref: agentry-claude-code:<version>, artifact: sha512-<integrity> }
   goBuilder: ghcr.io/blaktron/agentry-golang-alpine:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
   # Runtimes for MCP servers a QuickAgent declares (capabilities.mcpServers).
-  nodeRuntime: ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
-  pythonRuntime: ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+  nodeRuntime: ghcr.io/blaktron/agentry-node-alpine:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+  pythonRuntime: ghcr.io/blaktron/agentry-python-slim:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
   # A PyPI server whose requires_python excludes that Python but admits the
   # previous line runs on this image instead, pinned by digest. Unset, the
   # CLI's pinned default is used, and it moves with the CLI. A file that
   # changes pythonRuntime to an image of its own gets that image for every
   # PyPI server and never this one.
-  # pythonFallbackRuntime: ghcr.io/blaktron/agentry-python-slim:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+  # pythonFallbackRuntime: ghcr.io/blaktron/agentry-python-slim:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
   # The base of the desktop's Unsafe Mode exec images: Kali Linux with a
   # command index and an extras list, pinned by digest. Unset, the CLI's
   # pinned default is used, and it moves with the CLI. This key names the
