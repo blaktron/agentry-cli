@@ -599,7 +599,7 @@ func TestGrepSearchesWhatACallNames(t *testing.T) {
 			t.Errorf("path %s: (%q, %v), want %q", p, got, isErr, want)
 		}
 	}
-	if desc := s.grepDescription(); !strings.Contains(desc, ".git, and files over 8 MiB outside your inputs, only when path names them.") {
+	if desc := s.grepDescription(); !strings.Contains(desc, "outside your inputs, .git and files over 8 MiB only when path names them.") {
 		t.Errorf("the description does not say so: %s", desc)
 	}
 }
