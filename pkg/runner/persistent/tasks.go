@@ -21,6 +21,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/blaktron/agentry-cli/internal/storefile"
 	"github.com/blaktron/agentry-cli/pkg/schedule"
 )
 
@@ -101,21 +102,14 @@ func LoadTasks(home, name string) (Tasks, error) {
 	return t, nil
 }
 
-// saveTasks writes the agent's tasks, 0600, through a temporary file.
+// saveTasks writes the agent's tasks, 0600 and whole: of two writers at once,
+// one's are kept.
 func saveTasks(home, name string, t Tasks) error {
-	dir := Dir(home, name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	b, err := yaml.Marshal(t)
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, tasksFile+".tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(dir, tasksFile))
+	return storefile.WriteAtomic(filepath.Join(Dir(home, name), tasksFile), b)
 }
 
 // TaskSpec is what the agent gives to add or update a task; an update sets

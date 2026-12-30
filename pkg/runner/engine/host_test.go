@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
@@ -302,6 +303,40 @@ func TestRunHostHarnessWaitsForThePublishedPort(t *testing.T) {
 	}
 	if env.Status != "ok" {
 		t.Fatalf("envelope status = %s", env.Status)
+	}
+}
+
+// A harness on this computer that dies is known at once too, with a session's
+// stdin still open.
+func TestAHostHarnessThatDiesIsKnownWithItsStdinOpen(t *testing.T) {
+	p, _, _, _ := hostFixture(t)
+	bin := filepath.Join(t.TempDir(), "harness")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho started\nkill -9 $$\n"), 0o755); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+	p.Policy.Harness = map[string]policy.HarnessPolicy{p.Plan.Harness.Adapter: {Path: bin}}
+	p.Plan.Harness.Host.VersionArgv = nil
+	rd := runDirsAt(filepath.Join(p.RunRoot, "runs", "cafe0001"))
+	rd.hostGatewayURL, rd.hostProxyURL = "http://127.0.0.1:1/mcp", "http://127.0.0.1:2"
+	stdinR, stdinW := io.Pipe()
+	defer func() { _ = stdinR.Close(); _ = stdinW.Close() }()
+	var out strings.Builder
+	wait, _, err := startHostProcess(context.Background(), p, rd, rd.replacer(), "tok", stdinR, &out, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan int, 1)
+	go func() {
+		code, _ := wait()
+		ended <- code
+	}()
+	select {
+	case code := <-ended:
+		if code != -1 || out.String() != "started\n" {
+			t.Errorf("exit %d after %q, want -1, a signal's end", code, out.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the harness has died, and nobody was told")
 	}
 }
 

@@ -238,14 +238,14 @@ func startHostProcess(ctx context.Context, p Params, rd *runDirs, rep *strings.R
 	}
 	cmd := exec.CommandContext(ctx, path, substituteAll(hs.Argv, rep)...)
 	cmd.Env, cmd.Dir = env, dir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// configProcess replaces SysProcAttr (the process group on unix), so the
 	// window rule, which keeps what it finds, goes after it. Ten seconds for
 	// the harness and its children to answer SIGTERM before the whole group
 	// is SIGKILLed.
 	waited := configProcess(cmd, 10*time.Second)
 	procx.NoWindow(cmd)
-	if err := cmd.Start(); err != nil {
+	if err := procx.StartFed(cmd, stdin); err != nil {
 		waited()
 		return nil, hostStart{info: info, inherited: inherited}, Classify(ExitHarness, fmt.Errorf("start harness %s: %w", hs.Command, err))
 	}

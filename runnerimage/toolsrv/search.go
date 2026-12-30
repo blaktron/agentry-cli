@@ -201,7 +201,7 @@ func (s *server) grepDescription() string {
 	return "Search the contents of files with a regular expression (ripgrep), in one area at a time: " + s.searchAreaNames() + ". " +
 		`output "files" (the default) lists the files that match, "content" gives each matching line as path:line: text (with context lines as path-line- text), "count" the matching lines per file. ` +
 		"Paths come back as this run sees them; read a file with the area's own tool: read_input with the path after /inputs/, knowledge_read with the path after /knowledge/<pack>/wiki/ (or doc:<the path after sources/>), scratch_read or fs_read with the path after /scratch/ or " + s.spec.WorkspaceDir + "/. " +
-		"Hidden and ignored files are searched; .git, and files over 8 MiB outside your inputs, only when path names them. A long answer pages: pass offset to read on."
+		"Hidden and ignored files are searched; outside your inputs, .git and files over 8 MiB only when path names them. A long answer pages: pass offset to read on."
 }
 
 func (s *server) globDescription() string {

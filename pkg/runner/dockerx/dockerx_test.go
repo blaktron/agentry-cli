@@ -14,9 +14,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // stub installs a fake docker binary. The script body runs after a line
@@ -543,6 +545,99 @@ func TestCLIRunForeground(t *testing.T) {
 			t.Fatalf("(%d, %v), want (-1, error)", code, err)
 		}
 	})
+}
+
+// attach is each way the client has to run something with its stdin attached:
+// a container it runs, one it created and starts, and a command in one.
+var attach = map[string]func(c *CLI, stdin io.Reader, stdout io.Writer) (int, error){
+	"run": func(c *CLI, stdin io.Reader, stdout io.Writer) (int, error) {
+		return c.RunForeground(context.Background(), RunSpec{Name: "agentry-x-agent", Image: "img:1", Interactive: true}, stdin, stdout, io.Discard)
+	},
+	"start": func(c *CLI, stdin io.Reader, stdout io.Writer) (int, error) {
+		return c.StartAttached(context.Background(), "agentry-x-agent", true, stdin, stdout, io.Discard)
+	},
+	"exec": func(c *CLI, stdin io.Reader, stdout io.Writer) (int, error) {
+		return c.ExecStream(context.Background(), "agentry-x-tools", []string{"relay"}, stdin, stdout)
+	},
+}
+
+// A container that dies is known at once, whatever holds its stdin open: a
+// session has nothing to write until the container answers. All it said is
+// there, and a message sent to it afterwards fails instead of waiting.
+func TestAContainerThatDiesIsKnownWithItsStdinOpen(t *testing.T) {
+	for name, run := range attach {
+		t.Run(name, func(t *testing.T) {
+			c, _ := stub(t, `read line; echo "got $line"; head -c 300000 /dev/zero | tr '\0' x; echo; echo "last words"; exit 137`)
+			before := runtime.NumGoroutine()
+			stdinR, stdinW := io.Pipe()
+			var out strings.Builder
+			type result struct {
+				code int
+				err  error
+			}
+			ended := make(chan result, 1)
+			go func() {
+				code, err := run(c, stdinR, &out)
+				ended <- result{code, err}
+			}()
+			if _, err := io.WriteString(stdinW, "a turn\n"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case r := <-ended:
+				if r.err != nil || r.code != 137 {
+					t.Errorf("(%d, %v), want (137, nil)", r.code, r.err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Error("the container has exited, and nobody was told")
+				_ = stdinW.Close()
+				<-ended
+			}
+			if got := out.String(); !strings.HasPrefix(got, "got a turn\n") || !strings.HasSuffix(got, "x\nlast words\n") || len(got) != len("got a turn\n")+300000+len("\nlast words\n") {
+				t.Errorf("%d bytes of its output arrived, which end in %q", len(got), got[max(0, len(got)-20):])
+			}
+			wrote := make(chan error, 1)
+			go func() {
+				// The first message can still be taken off the caller's hands.
+				_, _ = io.WriteString(stdinW, "are you there?\n")
+				_, err := io.WriteString(stdinW, "are you there?\n")
+				wrote <- err
+			}()
+			select {
+			case err := <-wrote:
+				if err == nil {
+					t.Error("a message to a container that is gone was taken")
+				}
+			case <-time.After(20 * time.Second):
+				t.Error("a message to a container that is gone waits for good")
+			}
+			_ = stdinR.Close()
+			for deadline := time.Now().Add(20 * time.Second); runtime.NumGoroutine() > before; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatalf("%d goroutines before, %d once its stdin is closed", before, runtime.NumGoroutine())
+				}
+			}
+		})
+	}
+}
+
+// A container reads its stdin to the end, whatever its length and whoever
+// closes first.
+func TestAContainerIsGivenItsWholeStdin(t *testing.T) {
+	for name, run := range attach {
+		t.Run(name, func(t *testing.T) {
+			c, _ := stub(t, `wc -c`)
+			var out strings.Builder
+			if code, err := run(c, strings.NewReader(strings.Repeat("t", 4<<20)), &out); err != nil || code != 0 || strings.TrimSpace(out.String()) != "4194304" {
+				t.Errorf("(%d, %v), and it counted %q", code, err, out.String())
+			}
+			// One that reads none of it still ends as it ends.
+			c, _ = stub(t, `exit 0`)
+			if code, err := run(c, strings.NewReader(strings.Repeat("t", 4<<20)), io.Discard); err != nil || code != 0 {
+				t.Errorf("a container that read nothing: (%d, %v)", code, err)
+			}
+		})
+	}
 }
 
 func TestCLIStopAndRemoveForce(t *testing.T) {
