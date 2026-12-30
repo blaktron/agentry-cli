@@ -1198,6 +1198,8 @@ func (s *liveSession) launch(again bool) (io.ReadWriteCloser, error) {
 		s.exitCode = code
 		if rerr != nil {
 			s.harnessErr = rerr.Error()
+		} else if code == dockerx.ExitKilled && p.Plan.Harness.Host == nil && s.agentCtx.Err() == nil {
+			s.harnessErr = p.exitWords(s.agentCtx, code)
 		}
 		restarting := s.restarting
 		close(exited)
@@ -1646,15 +1648,20 @@ func (s *liveSession) emit(ev session.Event) {
 	}
 }
 
-// record masks one event and keeps it in the log and the events receipt;
-// mu is held.
+// record masks one event and keeps it in the events receipt and, when the
+// transcript shows it, in the log, without the harness's line: a tool's
+// results would otherwise fill the memory of a long session. mu is held.
 func (s *liveSession) record(ev *session.Event) {
 	ev.Text = s.redact.String(ev.Text)
 	ev.Detail = s.redact.String(ev.Detail)
 	if len(ev.Raw) > 0 {
 		ev.Raw = json.RawMessage(s.redact.String(string(ev.Raw)))
 	}
-	s.log = append(s.log, *ev)
+	if session.InTranscript(ev.Kind) {
+		line := *ev
+		line.Raw = nil
+		s.log = append(s.log, line)
+	}
 	if s.eventsFile != nil {
 		if b, err := json.Marshal(ev); err == nil {
 			_, _ = s.eventsFile.Write(append(b, '\n'))
@@ -2102,18 +2109,21 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 	if s.eventsFile != nil {
 		_ = s.eventsFile.Close()
 	}
-	if logs, lerr := s.d.Logs(ctx, containerName(s.runID, "gateway"), 2000); lerr == nil && logs != "" {
+	// The receipts are the point of ending: the logs are collected whole,
+	// under a context that survives a cancelled end, before the teardown.
+	keep := context.WithoutCancel(ctx)
+	if logs, lerr := s.d.Logs(keep, containerName(s.runID, "gateway"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(s.rd.receiptsDir, "gateway.log"), []byte(s.redact.String(logs)), 0o644)
 	}
-	if logs, lerr := s.d.Logs(ctx, containerName(s.runID, "proxy"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := s.d.Logs(keep, containerName(s.runID, "proxy"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(s.rd.receiptsDir, "proxy.log"), []byte(s.redact.String(logs)), 0o644)
 	}
 	copyHostLogs(s.rd, s.env)
 	s.rd.desktop.writeLines(s.env)
-	collectBrowseProxyLog(ctx, s.d, s.rd, s.env)
+	collectBrowseProxyLog(keep, s.d, s.rd, s.env)
 	copyBrowserOut(s.rd, s.p.Stderr)
 	// The harness is gone, so the servers save nothing more.
-	s.copyShareOut(context.WithoutCancel(ctx))
+	s.copyShareOut(keep)
 	writeMeta(s.rd.receiptsDir, s.runID, s.p, s.start, "")
 	daemon := daemonLine(s.rd)
 	if s.rd.pdfLedger != "" {

@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -38,6 +37,7 @@ type claudeSession struct {
 	events    chan Event
 	eventGate eventGate // orders sends against close(events)
 	readDone  chan struct{}
+	readErr   error // why the reader stopped before the output did; read once readDone is closed
 	closeOnce sync.Once
 
 	// continueID is the stored conversation a persistent agent's segment
@@ -105,6 +105,9 @@ func (s *claudeSession) Start(ctx context.Context) error {
 		}
 		if sendErr != nil {
 			return fmt.Errorf("claude session: send initialize: %w", sendErr)
+		}
+		if s.readErr != nil {
+			return endedEarly("claude session: initialize", s.readErr)
 		}
 		return errors.New("claude session: the harness ended before it answered the initialize request")
 	case <-ctx.Done():
@@ -195,7 +198,7 @@ func (s *claudeSession) Prompt(ctx context.Context, text string) (*Turn, error) 
 	case <-ctx.Done():
 		return nil, fmt.Errorf("claude session: %w", ctx.Err())
 	case <-s.readDone:
-		return nil, errors.New("claude session: the harness ended the session before answering")
+		return nil, endedEarly("claude session", s.readErr)
 	}
 }
 
@@ -253,8 +256,8 @@ func (s *claudeSession) send(v any) error {
 // message.
 func (s *claudeSession) readLoop() {
 	defer close(s.readDone)
-	sc := bufio.NewScanner(s.rw)
-	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
+	sc := Lines(s.rw)
+	defer func() { s.readErr = LinesErr(sc) }()
 	var text strings.Builder
 	// ctxSize is the latest assistant message's request size, which the
 	// turn's usage event reports as the conversation's size.

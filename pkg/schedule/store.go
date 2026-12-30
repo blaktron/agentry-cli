@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/blaktron/agentry-cli/internal/storefile"
 )
 
 // Schedule is one calendar entry for a run on this computer: what to run,
@@ -111,8 +113,10 @@ type Host struct {
 	HostKey string `yaml:"hostKey" json:"hostKey"`
 }
 
-// State is what fires have done to a schedule; only fire writes it, so an
-// edit and a fire never race over one file.
+// State is what fires have done to a schedule. A fire writes it, an edit
+// that gives a new repeat resets it, and a resume moves it on: what decides
+// from a schedule and its state together, and what writes the two, does so
+// under Lock.
 type State struct {
 	// Last is the latest occurrence handled (ran, failed or missed).
 	Last time.Time `json:"last,omitempty"`
@@ -290,6 +294,13 @@ func (s Store) TaskPath(id string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(d, "task.txt"), nil
+}
+
+// Lock holds the store for a decision or a change that takes a schedule and
+// its state together, until the returned func is called. It is never held
+// while a schedule runs or a person is asked something.
+func (s Store) Lock() (func(), error) {
+	return storefile.Lock(filepath.Join(s.Dir, ".lock"), "the schedules")
 }
 
 // State reads what fires have done; none yet is the zero State.

@@ -197,7 +197,11 @@ func (r *portRelay) accept(ctx context.Context, l net.Listener, port spec.CoderP
 				}
 				return
 			}
-			if _, err := r.ex.ExecStream(ctx, container, argv, c, c); err != nil && ctx.Err() == nil {
+			code, err := r.ex.ExecStream(ctx, container, argv, c, c)
+			if err == nil && code == dockerx.ExitKilled {
+				err = errors.New("the tools server ended")
+			}
+			if err != nil && ctx.Err() == nil {
 				r.forget(container)
 				r.log("port %s: %v", port.Name, err)
 			}

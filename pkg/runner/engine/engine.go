@@ -8,7 +8,6 @@
 package engine
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -702,16 +701,17 @@ func Run(ctx context.Context, d dockerx.Client, p Params) (outEnv *receipt.Envel
 	env.WindDown = rd.wind.record()
 
 	// The gateway's own log (tool-call log included, --log-calls) is
-	// part of the audit trail; collect before teardown kills it.
+	// part of the audit trail; collect before teardown kills it, whole:
+	// a log cut to its end would not say so.
 	// Collected under a context that survives an interrupt: the receipts
 	// are the point of tearing down cleanly.
 	keep := context.WithoutCancel(ctx)
-	if logs, lerr := d.Logs(keep, containerName(runID, "gateway"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := d.Logs(keep, containerName(runID, "gateway"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(rd.receiptsDir, "gateway.log"), []byte(redact.String(logs)), 0o644)
 	}
 	// The proxy's decisions (allow/deny per CONNECT) are the evidence of
 	// what left the run; collected the same way.
-	if logs, lerr := d.Logs(keep, containerName(runID, "proxy"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := d.Logs(keep, containerName(runID, "proxy"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(rd.receiptsDir, "proxy.log"), []byte(redact.String(logs)), 0o644)
 	}
 	// The calls ledger holds the agent's own end_blocked sentence: masked
@@ -1191,6 +1191,9 @@ func startInfra(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	if err := checkDeclaredServersStarted(logs, p.Plan.MCPServers); err != nil {
 		return Classify(ExitGateway, withRefusals(err, rd))
 	}
+	if err := checkSecretsFound(logs, p.Plan); err != nil {
+		return Classify(ExitGateway, err)
+	}
 	// A filter entry the gateway matched to nothing is a tool the contract
 	// granted and the run would lack; one that differs from a real name only
 	// in case stops the run here, naming the exact name.
@@ -1544,6 +1547,8 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 	// draining, and so was killed.
 	case collector.panicErr != nil:
 		out.err = Classify(ExitCLI, collector.panicErr)
+	case collector.readErr != nil:
+		out.err = Classify(ExitHarness, collector.readErr)
 	// A plan limit is the outcome whatever the harness did next: it may
 	// exit 0 after saying so, and a run its plan refused is no success.
 	case collector.planLimit != nil:
@@ -1575,7 +1580,7 @@ func runAgent(ctx context.Context, d dockerx.Client, p Params, rd *runDirs,
 		if collector.harnessErrReported != "" {
 			detail = "\nharness error: " + collector.harnessErrReported + detail
 		}
-		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("agent exited %d%s", exit, detail)))
+		out.err = Classify(ExitHarness, collector.refused(fmt.Errorf("%s%s", p.exitWords(agentCtx, exit), detail)))
 		out.atCapacity = exitedAtCapacity(p, collector.harnessErrReported, stderrPath)
 		out.transient = exitedOnPassingFailure(p, collector.harnessErrReported, stderrPath)
 		out.loopExit = exitedOnLoop(p, collector.harnessErrReported, stderrPath)
@@ -1801,6 +1806,8 @@ type eventCollector struct {
 	// would otherwise take the process down, and teardown is a defer in
 	// Run's own goroutine, which a dying goroutine never runs.
 	panicErr error
+	// readErr is why the harness's output could not be read to its end.
+	readErr error
 	// totTok accumulates a harness's context-token reports, for the
 	// harnesses that give a total without an input/output split.
 	totTok int64
@@ -1873,14 +1880,20 @@ func consumeGuarded(c *eventCollector, pr *io.PipeReader, onCancel func(error)) 
 			}
 		}()
 		c.consume(pr)
+		if c.readErr != nil {
+			// The harness is still writing to a pipe nobody reads.
+			_ = pr.CloseWithError(c.readErr)
+			if onCancel != nil {
+				onCancel(c.readErr)
+			}
+		}
 	}()
 	return done
 }
 
 func (c *eventCollector) consume(r io.Reader) {
 	defer c.flushPieces()
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64*1024), 8<<20)
+	sc := adapter.Lines(r)
 	for sc.Scan() {
 		line := sc.Bytes()
 		c.recordRaw(line)
@@ -1888,6 +1901,7 @@ func (c *eventCollector) consume(r io.Reader) {
 			c.record(ev)
 		}
 	}
+	c.readErr = adapter.LinesErr(sc)
 	c.flushLiveText()
 }
 

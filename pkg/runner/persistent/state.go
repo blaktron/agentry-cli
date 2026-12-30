@@ -14,12 +14,14 @@ package persistent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -529,6 +531,9 @@ func Transcript(home, name string, n int) ([]Entry, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	if n > 0 {
+		return lastEntries(f, n)
+	}
 	var out []Entry
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 16<<20)
@@ -538,14 +543,47 @@ func Transcript(home, name string, n int) ([]Entry, error) {
 			continue
 		}
 		out = append(out, e)
-		if n > 0 && len(out) > 2*n {
-			out = append([]Entry(nil), out[len(out)-n:]...)
-		}
-	}
-	if n > 0 && len(out) > n {
-		out = out[len(out)-n:]
 	}
 	return out, sc.Err()
+}
+
+// lastEntries reads the last n entries of a transcript from its end, so
+// what it costs does not grow with an agent's life.
+func lastEntries(f *os.File, n int) ([]Entry, error) {
+	end, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry // the last one first
+	take := func(line []byte) {
+		var e Entry
+		if len(out) < n && json.Unmarshal(line, &e) == nil {
+			out = append(out, e)
+		}
+	}
+	// rest is the end of a line whose start is before end.
+	var rest []byte
+	for end > 0 && len(out) < n {
+		// At least as much as is held already, so a long line is copied few
+		// times.
+		size := min(end, int64(max(64<<10, len(rest))))
+		end -= size
+		b := make([]byte, size, int(size)+len(rest))
+		if _, err := f.ReadAt(b, end); err != nil {
+			return nil, err
+		}
+		b = append(b, rest...)
+		for i := bytes.LastIndexByte(b, '\n'); i >= 0; i = bytes.LastIndexByte(b, '\n') {
+			take(b[i+1:])
+			b = b[:i]
+		}
+		rest = b
+	}
+	if end == 0 {
+		take(rest)
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 // lastExchange is the last turn the person sent and the agent answered, in

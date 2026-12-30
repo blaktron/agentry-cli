@@ -2018,6 +2018,19 @@
           ]
         },
         {
+          "path": "cmd/agentry/cmd_schedule_during_run_test.go",
+          "tests": [
+            "TestARunEndsTheScheduleAsItIsWhenTheRunEnds",
+            "TestARefusedEditLeavesTheStateAsItWas"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "cmd/agentry/cmd_schedule_hosts_test.go",
           "tests": [
             "TestScheduleAddReadiesItsTargetHost",
@@ -5511,6 +5524,16 @@
           "dependencyHints": []
         },
         {
+          "path": "pkg/runner/adapter/lines_test.go",
+          "tests": [
+            "TestSessionsSayALineWasTooLong"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/adapter/notes_test.go",
           "tests": [
             "TestCompactionNotesOnlyForTheDefaultHarness",
@@ -6815,7 +6838,8 @@
             "TestCLILogs",
             "TestRunSpecArgsRelabel",
             "TestRunSpecArgsHardening",
-            "TestRunSpecMountsLabelledAnonymousVolumes"
+            "TestRunSpecMountsLabelledAnonymousVolumes",
+            "TestExitCodesOfTheEngineAndOfTheContainer"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7919,6 +7943,18 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/stageinputs_test.go",
+          "tests": [
+            "TestAnInputsPlaceIsNeverTakenTwice"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/voice_test.go",
           "tests": [
             "TestVoiceIsStagedGrantedAndNamed",
@@ -8168,6 +8204,19 @@
       "behavior": "Run execution, protocol and results",
       "disposition": "retain",
       "files": [
+        {
+          "path": "pkg/runner/engine/agentexit_test.go",
+          "tests": [
+            "TestAnAgentKilledForMemorySaysSo",
+            "TestASessionWhoseAgentIsKilledSaysSo"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)"
+          ]
+        },
         {
           "path": "pkg/runner/engine/agentryharness_session_test.go",
           "tests": [
@@ -8421,6 +8470,32 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/logreceipts_test.go",
+          "tests": [
+            "TestARunKeepsItsWholeLogs",
+            "TestASessionKeepsItsWholeLogs"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/longline_test.go",
+          "tests": [
+            "TestAHarnessLineTooLongEndsTheRun"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "source/file contract"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/managed_test.go",
           "tests": [
             "TestRunRefusesAnUnsafePlanAManagedLockForbids",
@@ -8625,6 +8700,20 @@
           "tests": [
             "TestARunsSystemPromptSaysItIsAutonomous",
             "TestASessionsSystemPromptSaysItIsInteractive"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/secretsfile_test.go",
+          "tests": [
+            "TestASecretTheFileCannotCarryStopsTheRun",
+            "TestSecretLines",
+            "TestAServerStartedWithoutItsSecretStopsTheRun"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -11172,6 +11261,19 @@
           ]
         },
         {
+          "path": "pkg/runner/persistent/transcript_test.go",
+          "tests": [
+            "TestTheTranscriptsLastEntries",
+            "TestTheTranscriptsStartIsNotRead"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "pkg/runner/persistent/unreviewed_test.go",
           "tests": [
             "TestWithoutAIReviewIsTheAgentsOwnSwitch",
@@ -11757,7 +11859,8 @@
         {
           "path": "pkg/runner/session/transcript_test.go",
           "tests": [
-            "TestATranscriptReadsTheSameForARunAndASessionButForItsLastLine"
+            "TestATranscriptReadsTheSameForARunAndASessionButForItsLastLine",
+            "TestInTranscriptIsWhatTheTranscriptShows"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -14008,7 +14111,8 @@
             "TestBrowseTunnelDialsTheAddressItChecked",
             "TestBrowseRefusesWithAReason",
             "TestBrowseAPersonTypedLANSite",
-            "TestBrowseForwardsAPagesPlainHTTP"
+            "TestBrowseForwardsAPagesPlainHTTP",
+            "TestBrowseTriesEveryCheckedAddress"
           ],
           "fuzz": [],
           "benchmarks": [],

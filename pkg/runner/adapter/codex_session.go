@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,6 +39,7 @@ type codexSession struct {
 	events    chan Event
 	eventGate eventGate // orders sends against close(events)
 	readDone  chan struct{}
+	readErr   error // why the reader stopped before the output did; read once readDone is closed
 	closeOnce sync.Once
 
 	// permit says whether an MCP approval for server/tool is granted.
@@ -221,7 +221,7 @@ func (s *codexSession) Resume(ctx context.Context, rw io.ReadWriteCloser) error 
 	s.writeMu.Lock()
 	s.rw = rw
 	s.writeMu.Unlock()
-	s.readDone = make(chan struct{})
+	s.readDone, s.readErr = make(chan struct{}), nil
 	go s.readLoop(rw, s.readDone)
 	if err := s.handshake(ctx); err != nil {
 		return err
@@ -365,7 +365,7 @@ func (s *codexSession) waitTurn(ctx context.Context, t *codexTurn, method string
 		case end := <-t.done:
 			return end, nil
 		default:
-			return codexTurnEnd{}, fmt.Errorf("%s: harness ended the session before answering", method)
+			return codexTurnEnd{}, endedEarly(method, s.readErr)
 		}
 	}
 }
@@ -413,7 +413,7 @@ func (s *codexSession) call(ctx context.Context, method string, params any) (jso
 	}
 	answered := func(m rpcMessage, ok bool) (json.RawMessage, error) {
 		if !ok {
-			return nil, fmt.Errorf("%s: harness ended the session before answering", method)
+			return nil, endedEarly(method, s.readErr)
 		}
 		if m.Error != nil {
 			return nil, &harnessRPCError{method: method, rpc: m.Error}
@@ -434,15 +434,15 @@ func (s *codexSession) call(ctx context.Context, method string, params any) (jso
 		case m, ok := <-ch:
 			return answered(m, ok)
 		default:
-			return nil, fmt.Errorf("%s: harness ended the session before answering", method)
+			return nil, endedEarly(method, s.readErr)
 		}
 	}
 }
 
 func (s *codexSession) readLoop(rw io.Reader, done chan struct{}) {
 	defer close(done)
-	sc := bufio.NewScanner(rw)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	sc := Lines(rw)
+	defer func() { s.readErr = LinesErr(sc) }()
 	for sc.Scan() {
 		line := sc.Bytes()
 		if len(strings.TrimSpace(string(line))) == 0 {

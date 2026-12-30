@@ -361,6 +361,8 @@ func runHostHarness(ctx context.Context, p Params, rd *runDirs, token string, re
 	// reason anything downstream looks wrong.
 	case collector.panicErr != nil:
 		out.err = Classify(ExitCLI, collector.panicErr)
+	case collector.readErr != nil:
+		out.err = Classify(ExitHarness, collector.readErr)
 	case collector.planLimit != nil:
 		out.err = planLimitError(collector.planLimit.Text, collector.planLimit.ResetsAt)
 	case collector.orgPolicy != nil:
