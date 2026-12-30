@@ -936,6 +936,8 @@ func doctorAgentState(rep *doctorReport, home string, pol *policy.Policy, m *man
 				rep.warn("mcpServers.vulnerabilities", "%s: could not ask the registry (%s) — a run proceeds unchecked", st.Ref, st.Err)
 			case st.Status == mcpinstall.StatusRemote:
 				continue // a remote server is no package version; nothing to look up
+			case !st.NoKnownAdvisories():
+				rep.warn("mcpServers.vulnerabilities", "%s: %s — a run proceeds; a newer agentry may know it", st.Ref, st.Words())
 			default:
 				rep.ok("mcpServers.vulnerabilities", "%s: no known advisories as of %s", st.Ref, st.CheckedAt.UTC().Format("2006-01-02"))
 			}

@@ -1034,7 +1034,10 @@ func renderRegistry(path string, status int, body []byte, ref, server string) st
 		}
 		id := r.Ecosystem + ":" + r.Package + "@" + r.Version
 		switch r.Status {
-		case "safe":
+		// Two words for the same answer: a registry of an earlier release
+		// says "safe", which claims more than a lookup finds, so neither
+		// word is repeated.
+		case "not_affected", "safe":
 			fmt.Fprintf(&b, "%s: no known advisories when the registry last checked (%s).\n", id, r.LastCheckedAt)
 		case "vulnerable":
 			worst := r.MaxSeverity
@@ -1042,8 +1045,11 @@ func renderRegistry(path string, status int, body []byte, ref, server string) st
 				worst = "rated " + gated + " by the gate"
 			}
 			fmt.Fprintf(&b, "%s: %d known advisory(ies), the worst %s, when the registry last checked (%s):\n", id, len(r.Advisories), worst, r.LastCheckedAt)
-		default:
+		case "error":
 			fmt.Fprintf(&b, "%s: the registry's last check failed (%s); the advisories last known:\n", id, r.LastCheckedAt)
+		default:
+			status, _ := cutText(r.Status, 40)
+			fmt.Fprintf(&b, "%s: the registry answered a status this tool does not know (%q), so do not read it as having no advisories. The advisories it lists:\n", id, status)
 		}
 		for _, adv := range r.Advisories {
 			fmt.Fprintf(&b, "- %s: %s", adv.label(), adv.Summary)

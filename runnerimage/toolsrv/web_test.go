@@ -912,6 +912,26 @@ func TestRegistrySearchScansEveryAnswer(t *testing.T) {
 	}
 }
 
+// TestTheCheckSaysNoAdvisoriesOnlyWhereTheRegistryDid: the registry's two
+// words for a version with no known advisory read alike and neither is
+// repeated, a failed check is said to be one, and a status the tool does not
+// know reads as neither.
+func TestTheCheckSaysNoAdvisoriesOnlyWhereTheRegistryDid(t *testing.T) {
+	const clear = "npm:p@1.0.0: no known advisories when the registry last checked (2026-12-29).\n"
+	for status, want := range map[string]string{
+		"not_affected": clear,
+		"safe":         clear,
+		"error":        "npm:p@1.0.0: the registry's last check failed (2026-12-29); the advisories last known:\n",
+		"cleared":      "npm:p@1.0.0: the registry answered a status this tool does not know (\"cleared\"), so do not read it as having no advisories. The advisories it lists:\n",
+		"":             "npm:p@1.0.0: the registry answered a status this tool does not know (\"\"), so do not read it as having no advisories. The advisories it lists:\n",
+	} {
+		body := `{"ecosystem":"npm","package":"p","version":"1.0.0","status":"` + status + `","advisories":[],"lastCheckedAt":"2026-12-29"}`
+		if got := renderRegistry("/api/v1/mcp-servers/scan", http.StatusOK, []byte(body), "", ""); got != want {
+			t.Errorf("%q:\n got %q\nwant %q", status, got, want)
+		}
+	}
+}
+
 // TestTheCheckNamesTheGatesRating: the registry's check of a server's
 // version names what its gate rates each advisory, with the advisory's own
 // severity and score, where the registry serves it, and only the advisory's

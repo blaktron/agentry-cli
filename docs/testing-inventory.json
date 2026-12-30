@@ -2235,6 +2235,7 @@
             "TestDoctorWarnsOnAPlainHTTPModelEndpoint",
             "TestDoctorWarnsOnACustomModelWithNoContextWindow",
             "TestDoctorRatesDeclaredServersAsTheGate",
+            "TestDoctorReportsNoAdvisoriesOnlyWhereTheRegistrySaidSo",
             "TestDoctorChecksAModelSignInInItsStore"
           ],
           "fuzz": [],
@@ -15375,6 +15376,7 @@
             "TestWebSearchWithThePersonsBraveKey",
             "TestEveryProviderTheImageBuildsSearchesWithThePersonsKey",
             "TestRegistrySearchScansEveryAnswer",
+            "TestTheCheckSaysNoAdvisoriesOnlyWhereTheRegistryDid",
             "TestTheCheckNamesTheGatesRating",
             "TestRegistrySearchReadsTheMCPServerList",
             "TestTheWebBudgets",

@@ -25,7 +25,7 @@ import (
 func TestVulnerabilityVerdict(t *testing.T) {
 	bad := mcpinstall.VulnStatus{Ref: "npm:minimist@1.2.5", Server: "npm:minimist", Status: "vulnerable", MaxSeverity: "critical",
 		Advisories: []mcpinstall.VulnAdvisory{{ID: "GHSA-xvch-5gv4-984h", Severity: "critical", FixedIn: []string{"1.2.6"}}}}
-	ok := mcpinstall.VulnStatus{Ref: "pypi:mcp-server-fetch@0.6.2", Status: "safe"}
+	ok := mcpinstall.VulnStatus{Ref: "pypi:mcp-server-fetch@0.6.2", Status: "not_affected"}
 	down := mcpinstall.VulnStatus{Ref: "npm:x@1", Status: "unreachable", Err: "dial tcp: refused"}
 
 	line, err := vulnerabilityVerdict([]mcpinstall.VulnStatus{ok, down}, "https://reg.example", false, false)
