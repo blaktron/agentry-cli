@@ -268,12 +268,15 @@ func (rd *runDirs) gatewayReplacer() *strings.Replacer {
 	return rd.replacerWith(rd.gatewayPath)
 }
 
-// gatewayCanMount says whether a host folder can be handed to the gateway
-// for a bind. On Windows only a drive-letter path can: a network share
+// CheckMountable says why a run's containers cannot be given the host folder
+// path on goos, nil when they can: the rule every folder of a run is held to
+// before the run makes anything, so a client that asks a person for a folder
+// can refuse it where it is picked. The error follows the folder's name. On
+// Windows only a drive-letter path can be bound: a network share
 // (\\server\share\…) or a long-form path (\\?\C:\…) would reach the
 // gateway with its backslashes, and its bind check would refuse the run
 // with nothing that names the folder.
-func gatewayCanMount(path, goos string) error {
+func CheckMountable(path, goos string) error {
 	if goos != "windows" || path == "" {
 		return nil
 	}
@@ -456,7 +459,7 @@ func prepareRunDirs(p Params, runID string, td *teardown) (*runDirs, error) {
 	for _, f := range []struct{ what, path string }{
 		{"the runner home", p.RunRoot}, {"the output folder", p.OutDir}, {"the MCP server store", p.ServersDir},
 	} {
-		if err := gatewayCanMount(f.path, gatewayOS); err != nil {
+		if err := CheckMountable(f.path, gatewayOS); err != nil {
 			return nil, Classify(ExitCLI, fmt.Errorf("%s %s: %w", f.what, f.path, err))
 		}
 	}

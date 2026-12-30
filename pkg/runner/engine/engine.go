@@ -21,9 +21,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/compile"
 	"github.com/blaktron/agentry-cli/pkg/runner/decode"
@@ -1714,7 +1716,9 @@ type eventCollector struct {
 	dropImages bool
 	// redact masks the run's secret values out of each event line before
 	// it reaches the receipt; the line is parsed as the harness sent it.
+	// pieces does so for a value that streams over several lines.
 	redact     *redactor
+	pieces     *secretmask.Stream
 	maxTurns   int
 	overBudget func()
 	// maxCostUSD > 0 makes the harness's reported running cost a hard stop.
@@ -1874,6 +1878,7 @@ func consumeGuarded(c *eventCollector, pr *io.PipeReader, onCancel func(error)) 
 }
 
 func (c *eventCollector) consume(r io.Reader) {
+	defer c.flushPieces()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 8<<20)
 	for sc.Scan() {
@@ -1887,11 +1892,29 @@ func (c *eventCollector) consume(r io.Reader) {
 }
 
 // recordRaw keeps one harness line in the events receipt, masked, and
-// hands it to the tee.
+// hands it to the tee. A line that ends in what could be the start of a
+// secret value waits for the next one, so that a value streamed over
+// several lines is masked in each.
 func (c *eventCollector) recordRaw(line []byte) {
 	if c.dropImages {
 		line = dropImages(line)
 	}
+	line = slices.Clone(line)
+	if c.pieces == nil {
+		c.pieces = c.redact.stream()
+	}
+	c.pieces.Add(nil, &line, func() { c.keepRaw(line) })
+}
+
+// flushPieces keeps the lines still waiting, at the end of the stream.
+func (c *eventCollector) flushPieces() {
+	if c.pieces != nil {
+		c.pieces.Flush()
+	}
+}
+
+// keepRaw writes one line to the receipt and the tee.
+func (c *eventCollector) keepRaw(line []byte) {
 	masked := append([]byte(c.redact.String(string(line))), '\n')
 	_, _ = c.events.Write(masked)
 	if c.tee != nil {

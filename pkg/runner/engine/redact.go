@@ -6,10 +6,10 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
+	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
 )
@@ -24,8 +24,11 @@ import (
 // and, through the quoted tail, into result.json. A token renewed during
 // the run is added while other goroutines mask, so the values are guarded.
 type redactor struct {
-	mu     sync.RWMutex
-	values []string
+	mu sync.RWMutex
+	// whole are the values themselves; spellings are every way each can
+	// stand in a receipt (secretmask.Spellings); values are what String
+	// masks: the spellings, then the gateway's partial mask of each value.
+	whole, spellings, values []string
 }
 
 // gatewayMask is how docker/mcp-gateway (v0.44.3, pkg/gateway/clientpool.go
@@ -43,11 +46,14 @@ func gatewayMask(v string) string { return v[:4] + "****" }
 // would garble every receipt that happens to contain the word.
 const redactMinLen = 8
 
+// redactedMask stands where a value was.
+const redactedMask = "[redacted]"
+
 func newRedactor(token string, secrets map[string]string, extra []string) *redactor {
-	var vals []string
+	r := &redactor{}
 	add := func(v string) {
 		if len(v) >= redactMinLen {
-			vals = append(vals, v)
+			r.whole = append(r.whole, v)
 		}
 	}
 	add(token)
@@ -57,22 +63,20 @@ func newRedactor(token string, secrets map[string]string, extra []string) *redac
 	for _, v := range extra {
 		add(v)
 	}
-	return &redactor{values: maskOrder(vals)}
+	r.order()
+	return r
 }
 
-// maskOrder lays out the values the redactor masks: the whole values
-// longest first, so a value that contains another is masked whole, then
-// the gateway's partial mask of each, so none of them can split a value
-// that is masked whole. A redactor's values are always this layout, whole
-// values in the first half.
-func maskOrder(whole []string) []string {
-	whole = slices.Clone(whole)
-	sort.Slice(whole, func(i, j int) bool { return len(whole[i]) > len(whole[j]) })
-	vals := slices.Clone(whole)
-	for _, v := range whole {
-		vals = append(vals, gatewayMask(v))
+// order lays out what the redactor masks: every spelling of the whole
+// values longest first, so a value that contains another is masked whole
+// and a value inside JSON goes with its escapes, then the gateway's partial
+// mask of each, so none of them can split a value that is masked whole.
+func (r *redactor) order() {
+	r.spellings = secretmask.Spellings(r.whole...)
+	r.values = slices.Clone(r.spellings)
+	for _, v := range r.whole {
+		r.values = append(r.values, gatewayMask(v))
 	}
-	return vals
 }
 
 // add masks one more value from now on: a connection's access token
@@ -83,11 +87,24 @@ func (r *redactor) add(v string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	whole := r.values[:len(r.values)/2]
-	if slices.Contains(whole, v) {
+	if slices.Contains(r.whole, v) {
 		return
 	}
-	r.values = maskOrder(append(slices.Clone(whole), v))
+	r.whole = append(r.whole, v)
+	r.order()
+}
+
+// stream masks the values that arrive in pieces, over the events of one
+// harness: each entry is still masked with String as it leaves.
+func (r *redactor) stream() *secretmask.Stream {
+	return &secretmask.Stream{Mask: redactedMask, Values: func() []string {
+		if r == nil {
+			return nil
+		}
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+		return r.spellings
+	}}
 }
 
 // withRedactionNote names, in the receipt's enforced capabilities, every
@@ -156,7 +173,7 @@ func (r *redactor) String(s string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for _, v := range r.values {
-		s = strings.ReplaceAll(s, v, "[redacted]")
+		s = strings.ReplaceAll(s, v, redactedMask)
 	}
 	return s
 }

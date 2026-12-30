@@ -36,6 +36,7 @@ import (
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
+	"github.com/blaktron/agentry-cli/internal/storefile"
 	"github.com/blaktron/agentry-cli/pkg/configdir"
 )
 
@@ -439,20 +440,18 @@ func Load() (State, error) {
 	return st, nil
 }
 
-// Save writes the manifest (0600: it names local paths).
+// Save writes the manifest (0600: it names local paths), whole or not at
+// all.
 func Save(st State) error {
 	path, err := StatePath()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
-	}
 	raw, err := yaml.Marshal(st)
 	if err != nil {
 		return fmt.Errorf("encode install state: %w", err)
 	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if err := storefile.WriteAtomic(path, raw); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

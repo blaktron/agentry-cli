@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runhost"
 	"github.com/blaktron/agentry-cli/pkg/runhost/job"
 	"github.com/blaktron/agentry-cli/pkg/runhost/output"
@@ -590,10 +591,7 @@ func runhostRun(ctx context.Context, j *job.Job, dir, home string, devices map[s
 			return engine.ExitPolicy, err
 		}
 	}
-	values := runhostJobValues(j)
-	if creditsToken != "" {
-		values = append([]string{creditsToken}, values...)
-	}
+	values := runhostJobValues(j, creditsToken)
 	defer func() {
 		for _, p := range []string{st.desktop, st.secrets, st.intake, st.connections, st.destinations, st.knownHosts, filepath.Join(dir, "hostkeys"), st.files, st.inputs, st.out, st.policy, policy.NewestPathFor(st.policy), st.task} {
 			if p != "" {
@@ -750,8 +748,9 @@ func runhostSealBytes(dir, name string, b []byte, sealJob string, devices map[st
 	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }
 
-// maskValues is s with every occurrence of each value masked, the longest
-// first, so a value that holds another is masked whole.
+// maskValues is s with every occurrence of each value masked, in the order
+// given: runhostJobValues puts the longest first, so a value that holds
+// another is masked whole.
 func maskValues(s string, values []string) string {
 	for _, v := range values {
 		if v != "" {
@@ -763,11 +762,13 @@ func maskValues(s string, values []string) string {
 
 // runhostJobValues are the job's credentials, every value the run's
 // narration and envelope are masked of: the model key, the secrets, the
-// sources' tokens, the connections' tokens and the destinations'
-// credentials, longest first.
-func runhostJobValues(j *job.Job) []string {
+// sources' tokens, the connections' tokens, the destinations' credentials
+// and the runhost's own credits token, when the job runs on it. The run's
+// events, its envelope and some of its files are JSON, so each value is
+// there in every way JSON writes it.
+func runhostJobValues(j *job.Job, creditsToken string) []string {
 	r := j.Run
-	values := []string{r.ModelKey}
+	values := []string{r.ModelKey, creditsToken}
 	for _, v := range r.Secrets {
 		values = append(values, v)
 	}
@@ -786,9 +787,7 @@ func runhostJobValues(j *job.Job) []string {
 	if r.Desktop != nil {
 		values = append(values, r.Desktop.Bound.Token)
 	}
-	values = slices.DeleteFunc(values, func(v string) bool { return len(v) < 4 })
-	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
-	return slices.Compact(values)
+	return secretmask.Spellings(slices.DeleteFunc(values, func(v string) bool { return len(v) < 4 })...)
 }
 
 // runhostStage writes what the job's run reads, each file owner-only and

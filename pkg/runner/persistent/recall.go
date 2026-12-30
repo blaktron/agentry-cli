@@ -21,10 +21,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runner/session"
 	"github.com/blaktron/agentry-cli/pkg/schedule"
 	"github.com/blaktron/agentry-cli/runnerimage/applink"
@@ -163,6 +165,7 @@ func recallTranscript(ctx context.Context, path string, words []string, from, to
 		return found, err
 	}
 	defer func() { _ = f.Close() }()
+	spellings := valueSpellings(secrets)
 	conversation, turn := 0, 0
 	// answering is who the next assistant turn answers for; none after an
 	// upkeep turn, whose answer is the handoff, or a notice.
@@ -221,7 +224,7 @@ func recallTranscript(ctx context.Context, path string, words []string, from, to
 		if (!from.IsZero() && e.Time.Before(from)) || (!to.IsZero() && !e.Time.Before(to)) {
 			continue
 		}
-		text := maskValues(e.Text, secrets)
+		text := maskSpellings(e.Text, spellings)
 		low := strings.ToLower(text)
 		if !holdsAll(low, words) {
 			continue
@@ -345,12 +348,21 @@ func excerpt(text, low, word string, n int) string {
 	return strings.TrimSpace(out)
 }
 
-// maskValues replaces every value in text with "[redacted]".
+// maskValues replaces every value in text with "[redacted]", as it is and as
+// JSON writes it.
 func maskValues(text string, values []string) string {
-	for _, v := range values {
-		if len(v) >= MinSecretBytes {
-			text = strings.ReplaceAll(text, v, "[redacted]")
-		}
+	return maskSpellings(text, valueSpellings(values))
+}
+
+// valueSpellings are the spellings of the values that are long enough to
+// mask.
+func valueSpellings(values []string) []string {
+	return secretmask.Spellings(slices.DeleteFunc(slices.Clone(values), func(v string) bool { return len(v) < MinSecretBytes })...)
+}
+
+func maskSpellings(text string, spellings []string) string {
+	for _, v := range spellings {
+		text = strings.ReplaceAll(text, v, "[redacted]")
 	}
 	return text
 }

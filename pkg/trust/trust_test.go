@@ -472,6 +472,92 @@ func TestPinRoundTrip(t *testing.T) {
 	}
 }
 
+// A pin file that is there and holds no key is an error that names the file,
+// for a sign-in and a verification alike: keys the registry serves are
+// pinned on first use only when nothing was ever pinned, and the file is
+// left as it is.
+func TestAPinFileWithoutAKeyIsRefused(t *testing.T) {
+	pinned, served := newSigner(t), newSigner(t)
+	env := served.envelope(t, testDigestHex)
+	ctx := context.Background()
+	for name, content := range map[string]string{"empty": "", "blank": "\n\n", "an empty list": "keys: []\n", "a list cut short": "keys:\n", "another document": "registry: x\n"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := isolatePins(t)
+			reg := newRegistry(t, served.keySet(), &env)
+			if err := SavePinned(reg.srv.URL, pinned.keySet()); err != nil {
+				t.Fatal(err)
+			}
+			path, _ := PinnedKeysPath(reg.srv.URL)
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if set, err := LoadPinned(reg.srv.URL); err == nil || !strings.Contains(err.Error(), path) {
+				t.Errorf("LoadPinned = (%+v, %v), want an error that names %s", set, err, path)
+			}
+			res := VerifyAttestation(ctx, http.DefaultClient, reg.srv.URL, "", "/att", "sha256:"+testDigestHex)
+			if res.State != StateUnverifiable || res.FirstUse || !strings.Contains(res.Detail, path) {
+				t.Errorf("verify = %+v, want unverifiable, naming %s", res, path)
+			}
+			if res := PinAtLoginResult(ctx, http.DefaultClient, reg.srv.URL); res.Status != "unavailable" || !strings.Contains(res.Note, path) {
+				t.Errorf("login = %+v, want unavailable, naming %s", res, path)
+			}
+			if note, err := AdoptHandedOverKeys(ctx, http.DefaultClient, reg.srv.URL); err == nil || note != "" {
+				t.Errorf("adopting handovers = (%q, %v), want an error", note, err)
+			}
+			if got, _ := os.ReadFile(path); string(got) != content {
+				t.Errorf("the pin file was rewritten: %q", got)
+			}
+
+			// Under the legacy name it is refused there, and not copied.
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			legacy := filepath.Join(cfg, "keys", legacyPinFileName(reg.srv.URL))
+			if err := os.WriteFile(legacy, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadPinned(reg.srv.URL); err == nil || !strings.Contains(err.Error(), legacy) {
+				t.Errorf("LoadPinned over the legacy file: %v, want an error that names %s", err, legacy)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Errorf("the legacy file was carried over: %v", err)
+			}
+		})
+	}
+	if err := SavePinned("https://reg.example", KeySet{}); err == nil {
+		t.Error("a pin file without a key was written")
+	}
+}
+
+// Pinned keys are written whole or not at all: when the new set cannot be
+// written, the earlier one is still there.
+func TestPinnedKeysAreReplacedWhole(t *testing.T) {
+	cfg := isolatePins(t)
+	const reg = "https://reg.example"
+	s := newSigner(t)
+	if err := SavePinned(reg, s.keySet()); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := PinnedKeysPath(reg)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := SavePinned(reg, newSigner(t).keySet()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Error("the pin file was written in place")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(cfg, "keys")); len(entries) != 1 {
+		t.Errorf("files left beside the pins: %v", entries)
+	}
+}
+
 func TestPinAtLogin(t *testing.T) {
 	s := newSigner(t)
 	rotated := newSigner(t)

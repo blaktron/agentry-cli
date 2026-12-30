@@ -56,6 +56,43 @@ func TestConfigRoundTripAndPermissions(t *testing.T) {
 	}
 }
 
+// The config file is replaced whole, so a write that fails leaves the one
+// before it; a file kept elsewhere behind a link is replaced there.
+func TestSaveCLIConfigReplacesTheFileWhole(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	t.Setenv(envConfigDir, dir)
+	path, target := filepath.Join(dir, "config.yaml"), filepath.Join(elsewhere, "agentry.yaml")
+	if err := os.WriteFile(target, []byte("defaultRegistry: https://old.example\n"), 0o644); err != nil { //nolint:gosec // wider on purpose
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("no links here: %v", err)
+	}
+	before, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveCLIConfig(cliConfig{DefaultRegistry: "https://new.example"}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the link was replaced: %v, %v", fi, err)
+	}
+	after, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Error("the file was written in place")
+	}
+	if runtime.GOOS != "windows" && after.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, want 0600", after.Mode().Perm())
+	}
+	if cfg, err := loadCLIConfig(); err != nil || cfg.DefaultRegistry != "https://new.example" {
+		t.Errorf("read back %+v, %v", cfg, err)
+	}
+}
+
 func TestLoadCLIConfigMissingFile(t *testing.T) {
 	isolateConfig(t)
 	cfg, err := loadCLIConfig()

@@ -1853,6 +1853,7 @@
           "path": "cmd/agentry/cmd_runhost_job_test.go",
           "tests": [
             "TestARunhostJobsSecretsLeaveNoFileBehind",
+            "TestARunhostMasksAJobsValuesInsideJSON",
             "TestARunhostJobRunsAndLeavesOnlyItsSealedOutput",
             "TestTheRunhostHoldsTheJobsNamesToTheArchive",
             "TestARunhostJobNeedsTheGVisorPolicy",
@@ -2332,6 +2333,7 @@
           "path": "cmd/agentry/config_test.go",
           "tests": [
             "TestConfigRoundTripAndPermissions",
+            "TestSaveCLIConfigReplacesTheFileWhole",
             "TestLoadCLIConfigMissingFile",
             "TestUpsertAndFindRegistry",
             "TestCredentialForEnvOverrideWins",
@@ -2342,7 +2344,8 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "source/file contract",
+            "explicit skip"
           ]
         },
         {
@@ -2985,6 +2988,27 @@
             "source/file contract",
             "real-time wait"
           ]
+        }
+      ]
+    },
+    {
+      "owner": "internal/secretmask",
+      "behavior": "A run's secret values found in what the run writes: in plain text, as JSON writes them, and in text a harness streams in pieces",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "internal/secretmask/secretmask_test.go",
+          "tests": [
+            "TestSpellingsCoverAValueInsideJSON",
+            "TestStreamMasksAValueInPieces",
+            "TestStreamMasksAnEscapedValueInPieces",
+            "TestStreamHoldsOnlyWhatCouldStartAValue",
+            "TestStreamMasksTheTextAndItsLine"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
         }
       ]
     },
@@ -3699,6 +3723,7 @@
             "TestDiffCapabilitiesIdentical",
             "TestUndeclaredVsExplicitNone",
             "TestInstallStateRoundTrip",
+            "TestSaveReplacesTheStateWhole",
             "TestSnapshotAndDiffOfServerEnv",
             "TestCapabilitiesInvertsSnapshot",
             "TestMalformedServerIDStillReasks",
@@ -7091,7 +7116,7 @@
             "TestGatewaySeesWindowsPathsItCanCheck",
             "TestGatewayReplacerIsTheReplacerOffWindows",
             "TestCodexConfigHoldsAWindowsPathTOMLCanRead",
-            "TestGatewayCanMount",
+            "TestCheckMountable",
             "TestRunRefusesAUNCRunnerHomeOnWindows"
           ],
           "fuzz": [],
@@ -8495,7 +8520,11 @@
             "TestRedactionNoteReadsServerScopedSecrets",
             "TestRedactorMasksTheGatewaysPartialMask",
             "TestGatewaySecretListingKeepsNoCharacterOfTheValue",
-            "TestRedactorMasksARemoteServersBearer"
+            "TestRedactorMasksARemoteServersBearer",
+            "TestRedactorMasksAValueInsideJSON",
+            "TestARunsEventsMaskAValueStreamedInPieces",
+            "TestASessionsChunksMaskAValueInPieces",
+            "TestChunksThatWaitKeepTheirOrder"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -10676,6 +10705,7 @@
             "TestStopFromAMessengerInterruptsTheTurn",
             "TestApprovalNeverAnsweredFromAMessenger",
             "TestMessengerReplyMaskedBeforeSplit",
+            "TestMaskValuesInsideJSON",
             "TestMessengerOutboundRateCapped",
             "TestMessengerReceiptsEveryMessage",
             "TestPolicyRefusesAMessenger",
@@ -12346,6 +12376,8 @@
             "TestPinFilesTellRegistryAddressesApart",
             "TestLegacyPinsAreCarriedOver",
             "TestPinRoundTrip",
+            "TestAPinFileWithoutAKeyIsRefused",
+            "TestPinnedKeysAreReplacedWhole",
             "TestPinAtLogin",
             "TestVerifyAttestationVerifiedAndPinning",
             "TestVerifyAttestationUnsigned",
