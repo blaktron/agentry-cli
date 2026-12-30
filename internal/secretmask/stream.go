@@ -7,34 +7,56 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Stream masks the values that arrive in pieces: a harness writes a reply
 // as many small events, so a value the model repeats is in none of them
 // whole. An entry whose text ends in what could be the start of a value is
 // held until the entries after it say whether it was, and is then passed on
-// with its piece of the value masked. Everything else passes at once.
-// Entries leave in the order they came.
+// with its piece of the value masked. Every other entry passes at once, and
+// entries leave in the order they came.
+//
+// Someone may be watching, so an entry is held for Limit at most, and only
+// for the text a reply streams in (pieceKeys): a name or a version beside it
+// that happens to end like the start of a value holds nothing. A start that
+// is let go is still followed, so the rest of its value is masked.
 //
 // Pieces are followed per place: a piece goes on from the entry before it
 // only at the same key of the same shape of line. A value that is whole in
 // one entry is left to the caller, which masks each entry as it leaves.
+//
+// A Stream is not safe for concurrent use: the caller's lock covers every
+// call, the one Watch makes later included.
 type Stream struct {
 	// Values are the spellings to look for, as Spellings gives them; read
 	// at each entry, since a value can join them during a run.
 	Values func() []string
 	// Mask is what a value is replaced by.
 	Mask string
+	// Limit is how long an entry can be held.
+	Limit time.Duration
 
 	held  []*entry
 	tails map[string]*tail
+	timer *time.Timer
+	now   func() time.Time // time.Now when nil
 }
+
+// pieceKeys are the keys under which harnesses stream a reply, the model's
+// reasoning and a call's arguments, a piece an event.
+var pieceKeys = map[string]bool{"text": true, "content": true, "delta": true, "deltaContent": true, "arguments": true}
+
+// knownStart is how much of a value a text must end in to be taken for it
+// when nothing more has come in time: a shorter end is as likely a word's.
+const knownStart = 4
 
 // entry is one event on its way through the stream.
 type entry struct {
 	texts []*text
 	line  *[]byte
 	out   func()
+	at    time.Time
 }
 
 // text is one string of an entry: the entry's own text, or a string value
@@ -44,6 +66,8 @@ type text struct {
 	s        string
 	own      *string
 	from, to int
+	holds    bool // an entry waits for what this text could be the start of
+	sent     bool // passed on, so nothing can be cut from it any more
 	cuts     []cut
 }
 
@@ -63,15 +87,16 @@ type tail struct {
 type piece struct {
 	of       *text
 	from, to int
+	masked   bool // passed on with this piece masked
 }
 
 // Add passes on one entry: own, the entry's text, and line, the JSON line
 // behind it; either may be nil. out is called when nothing that follows can
 // change them any more, at once for an entry that is not held.
 func (s *Stream) Add(own *string, line *[]byte, out func()) {
-	e := &entry{line: line, out: out}
+	e := &entry{line: line, out: out, at: s.clock()}
 	if own != nil && *own != "" {
-		e.texts = append(e.texts, &text{s: *own, own: own})
+		e.texts = append(e.texts, &text{s: *own, own: own, holds: true})
 	}
 	if line != nil {
 		e.texts = append(e.texts, stringsOf(*line)...)
@@ -88,19 +113,66 @@ func (s *Stream) Add(own *string, line *[]byte, out func()) {
 	s.release(false)
 }
 
-// Flush passes on every entry still held: what follows, if anything does,
-// goes on from none of them.
+// Flush passes on every entry still held: the message is over, and what
+// follows, if anything does, goes on from none of them.
 func (s *Stream) Flush() {
 	s.tails = nil
 	s.release(true)
 }
 
-// release passes on the entries at the front that no tail is made of.
+// Watch calls do, on a goroutine of its own, when the entries held now have
+// waited for Limit; do takes the caller's lock and calls LetGo. It is called
+// after each Add, Flush and LetGo, and each call replaces the one before.
+func (s *Stream) Watch(do func()) {
+	switch {
+	case len(s.held) == 0:
+		if s.timer != nil {
+			s.timer.Stop()
+		}
+	case s.timer == nil:
+		s.timer = time.AfterFunc(s.left(), do)
+	default:
+		s.timer.Reset(s.left())
+	}
+}
+
+// LetGo passes on the entries held, once the first of them has waited for
+// Limit. A start of a value that is long enough to be known for one goes
+// masked, and a shorter one as it is.
+func (s *Stream) LetGo() {
+	if len(s.held) == 0 || s.left() > 0 {
+		return
+	}
+	for _, t := range s.tails {
+		if len(t.s) < knownStart || !t.pieces[0].of.holds {
+			continue
+		}
+		t.cut(0, len(t.s), s.Mask)
+		for i := range t.pieces {
+			t.pieces[i].masked = true
+		}
+	}
+	s.release(true)
+}
+
+// left is what the first entry held has left of Limit.
+func (s *Stream) left() time.Duration {
+	return max(0, s.held[0].at.Add(s.Limit).Sub(s.clock()))
+}
+
+func (s *Stream) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// release passes on the entries at the front that wait for no tail.
 func (s *Stream) release(all bool) {
 	waiting := map[*text]bool{}
 	for _, t := range s.tails {
 		for _, p := range t.pieces {
-			waiting[p.of] = true
+			waiting[p.of] = p.of.holds
 		}
 	}
 	for len(s.held) > 0 {
@@ -109,6 +181,9 @@ func (s *Stream) release(all bool) {
 			return
 		}
 		s.held = s.held[1:]
+		for _, t := range e.texts {
+			t.sent = true
+		}
 		e.apply()
 		e.out()
 	}
@@ -178,13 +253,18 @@ func startOfValue(s string, values []string) int {
 	return longest
 }
 
-// cut masks t.s[from:to] in the pieces it is made of: the first of them
-// takes the mask, the others lose their part.
+// cut masks t.s[from:to] in the pieces it is made of that are still here:
+// the first of them takes the mask, unless it stands in one passed on
+// before, and the others lose their part.
 func (t *tail) cut(from, to int, mask string) {
 	at := 0
 	for _, p := range t.pieces {
 		start, end := max(from, at), min(to, at+p.to-p.from)
-		if start < end {
+		switch {
+		case start >= end:
+		case p.masked:
+			mask = ""
+		case !p.of.sent:
 			p.of.cuts = append(p.of.cuts, cut{from: p.from + start - at, to: p.from + end - at, with: mask})
 			mask = ""
 		}
@@ -282,7 +362,11 @@ func stringsOf(line []byte) []*text {
 				continue
 			}
 			var place strings.Builder
+			key := ""
 			for _, l := range in {
+				if !l.array {
+					key = l.key
+				}
 				place.WriteByte('/')
 				if l.array {
 					place.WriteString(strconv.Itoa(l.n))
@@ -291,7 +375,7 @@ func stringsOf(line []byte) []*text {
 				}
 			}
 			quote := bytes.IndexByte(line[before:], '"')
-			out = append(out, &text{place: place.String(), s: v, from: int(before) + quote, to: int(dec.InputOffset())})
+			out = append(out, &text{place: place.String(), s: v, holds: pieceKeys[key], from: int(before) + quote, to: int(dec.InputOffset())})
 		}
 	}
 }

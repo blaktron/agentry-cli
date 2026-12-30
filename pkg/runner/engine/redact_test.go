@@ -6,14 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runner/compile"
+	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
 	"github.com/blaktron/agentry-cli/pkg/runner/session"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/toolsrv"
@@ -251,9 +255,10 @@ func TestRedactorMasksAValueInsideJSON(t *testing.T) {
 	}
 }
 
-// A value the harness streams over several lines is in none of them, nor in
-// the text they join into; the lines keep their number and their order.
+// A value the harness streams over several lines is not in the text they
+// join into; the lines keep their number and their order.
 func TestARunsEventsMaskAValueStreamedInPieces(t *testing.T) {
+	holdPieces(t, time.Minute)
 	p, f, secret := toolRunFake(t)
 	lines := []string{`{"type":"agent_choice","content":"the token "}`}
 	for _, c := range strings.Split(secret, "") {
@@ -292,8 +297,9 @@ func TestARunsEventsMaskAValueStreamedInPieces(t *testing.T) {
 // harness's line behind it; an event of another kind lets the chunks that
 // wait go ahead of it, and is itself never held.
 func TestASessionsChunksMaskAValueInPieces(t *testing.T) {
+	holdPieces(t, time.Minute)
 	const secret = "sekret-value-1234"
-	s := &liveSession{events: make(chan session.Event, 16), done: make(chan struct{}), redact: newRedactor("", map[string]string{"K": secret}, nil), p: Params{Plan: &spec.Plan{}}}
+	s := bareSession("", secret)
 	chunk := func(text string) {
 		s.emit(session.Event{Kind: session.KindAssistantText, Text: text, Raw: json.RawMessage(`{"type":"text","text":"` + text + `"}`)})
 	}
@@ -332,40 +338,182 @@ func TestASessionsChunksMaskAValueInPieces(t *testing.T) {
 	}
 }
 
-// Chunks keep their order whoever lets them go: one that waited is sent by
-// the next event's emit, which can be another goroutine's.
-func TestChunksThatWaitKeepTheirOrder(t *testing.T) {
-	s := &liveSession{events: make(chan session.Event), done: make(chan struct{}), redact: newRedactor("", map[string]string{"K": "sekret-value-1234"}, nil), p: Params{Plan: &spec.Plan{}}}
-	const n = 500
-	var emitters sync.WaitGroup
-	emitters.Go(func() {
-		for i := range n {
-			s.emit(session.Event{Kind: session.KindAssistantText, Text: fmt.Sprintf("%d se", i)})
-		}
-	})
-	emitters.Go(func() {
-		for range n {
-			s.emit(session.Event{Kind: session.KindNotice, Text: "a notice"})
-		}
-	})
-	go func() {
-		emitters.Wait()
-		s.emit(session.Event{Kind: session.KindSessionEnd})
-		close(s.events)
-	}()
-	next, notices := 0, 0
-	for ev := range s.events {
-		switch ev.Kind {
-		case session.KindAssistantText:
-			if want := fmt.Sprintf("%d se", next); ev.Text != want {
-				t.Fatalf("chunk %q, want %q", ev.Text, want)
+// holdPieces sets how long an event can wait for the next one.
+func holdPieces(t *testing.T, d time.Duration) {
+	t.Helper()
+	before := pieceHold
+	pieceHold = d
+	t.Cleanup(func() { pieceHold = before })
+}
+
+// bareSession is a session with nothing behind it but its masking.
+func bareSession(token, secret string) *liveSession {
+	return &liveSession{events: make(chan session.Event, 64), done: make(chan struct{}), redact: newRedactor(token, map[string]string{"K": secret}, nil), p: Params{Plan: &spec.Plan{}}}
+}
+
+// acpChunk is a chunk of a reply with the line docker-agent sends it in.
+func acpChunk(text string) session.Event {
+	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "s1",
+		"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}}}})
+	return session.Event{Kind: session.KindAssistantText, Text: text, Raw: raw}
+}
+
+// Every chunk that does not itself end in the start of a value has left when
+// its emit returns, whatever run token was drawn: what the harness's line
+// holds beside the text never makes one wait.
+func TestChunksLeaveAtOnceWhateverTheRunsToken(t *testing.T) {
+	holdPieces(t, time.Minute)
+	for _, first := range "0123456789abcdef" {
+		s := bareSession(string(first)+strings.Repeat("~", 31), "sekret-value-1234")
+		for i, text := range []string{"Half an answer", ", in two", " parts, by", " session/update.", " It is 2.0!"} {
+			s.emit(acpChunk(text))
+			if len(s.events) != i+1 {
+				t.Fatalf("a token that starts with %q: %d of %d chunks had left after %q", first, len(s.events), i+1, text)
 			}
-			next++
-		case session.KindNotice:
-			notices++
 		}
 	}
-	if next != n || notices != n {
-		t.Fatalf("%d chunks and %d notices arrived, want %d of each", next, notices, n)
+}
+
+// A value split across two chunks is in neither, in every way JSON writes
+// it and wherever the split falls.
+func TestASplitValueIsMaskedInEverySpelling(t *testing.T) {
+	holdPieces(t, time.Minute)
+	const secret = `pa"ss\word&1<2`
+	for _, spelled := range secretmask.Spellings(secret) {
+		for i := 1; i < len(spelled); i++ {
+			s := bareSession("0123456789abcdef", secret)
+			s.emit(acpChunk("it is " + spelled[:i]))
+			s.emit(acpChunk(spelled[i:] + " indeed"))
+			s.emit(session.Event{Kind: session.KindAssistantTurn, Text: "done"})
+			if len(s.events) != 3 {
+				t.Fatalf("%q split at %d: %d events arrived, want 3", spelled, i, len(s.events))
+			}
+			text, line := "", ""
+			for range 2 {
+				ev := <-s.events
+				text += ev.Text
+				var raw struct {
+					Params struct {
+						Update struct{ Content struct{ Text string } }
+					}
+				}
+				if err := json.Unmarshal(ev.Raw, &raw); err != nil {
+					t.Fatal(err)
+				}
+				line += raw.Params.Update.Content.Text
+			}
+			if want := "it is [redacted] indeed"; text != want || line != want {
+				t.Fatalf("%q split at %d: %q, and %q in the lines, want %q", spelled, i, text, line, want)
+			}
+		}
+	}
+}
+
+// A chunk that waits for an event that does not come leaves by itself, its
+// start of a value masked, and the end of the turn lets one go at once.
+func TestAChunkNeverWaitsForGood(t *testing.T) {
+	holdPieces(t, 10*time.Millisecond)
+	s := bareSession("", "sekret-value-1234")
+	next := func() session.Event {
+		t.Helper()
+		select {
+		case ev := <-s.events:
+			return ev
+		case <-time.After(30 * time.Second):
+			t.Fatal("a chunk waited for good")
+			return session.Event{}
+		}
+	}
+	s.emit(acpChunk("the key is sekret"))
+	if ev := next(); ev.Text != "the key is [redacted]" {
+		t.Errorf("let go as %q", ev.Text)
+	}
+	s.emit(acpChunk("-value-1234, yes"))
+	if ev := next(); ev.Text != ", yes" {
+		t.Errorf("the rest arrived as %q", ev.Text)
+	}
+	holdPieces(t, time.Minute)
+	s = bareSession("", "sekret-value-1234")
+	s.emit(acpChunk("almost s"))
+	s.emit(session.Event{Kind: session.KindAssistantTurn, Text: "almost s"})
+	if len(s.events) != 2 || next().Text != "almost s" {
+		t.Error("the end of the turn did not let its last chunk go")
+	}
+}
+
+// A driver that reads a run's lines as they come has one that waited while
+// the harness is still busy.
+func TestARunsLineNeverWaitsForGood(t *testing.T) {
+	holdPieces(t, 10*time.Millisecond)
+	p, f, _ := toolRunFake(t)
+	seen := make(chan string, 8)
+	p.Events = writerFunc(func(b []byte) (int, error) { seen <- string(b); return len(b), nil })
+	f.Foreground["-agent"] = &dockerx.FakeForeground{Handler: func(_ context.Context, _ dockerx.RunSpec, _ io.Reader, stdout, _ io.Writer) (int, error) {
+		_, _ = io.WriteString(stdout, `{"type":"agent_choice","content":"the key is sekret"}`+"\n")
+		select {
+		case got := <-seen:
+			if got != `{"type":"agent_choice","content":"the key is [redacted]"}`+"\n" {
+				t.Errorf("the line arrived as %q", got)
+			}
+		case <-time.After(30 * time.Second):
+			t.Error("the line waited for the next one for good")
+		}
+		_, _ = io.WriteString(stdout, `{"type":"agent_choice","content":"-value-1234."}`+"\n")
+		return 0, nil
+	}}
+	env, err := Run(context.Background(), f, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := os.ReadFile(filepath.Join(env.Receipts.Dir, "events.ndjson"))
+	if want := `{"type":"agent_choice","content":"the key is [redacted]"}` + "\n" + `{"type":"agent_choice","content":"."}` + "\n"; string(kept) != want {
+		t.Errorf("the receipt holds\n%s\nwant\n%s", kept, want)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
+
+// Chunks keep their order whoever lets them go: one that waited is sent by
+// the next event's emit, which can be another goroutine's, or by itself.
+func TestChunksThatWaitKeepTheirOrder(t *testing.T) {
+	for _, hold := range []time.Duration{time.Minute, 50 * time.Microsecond} {
+		holdPieces(t, hold)
+		s := bareSession("", "sekret-value-1234")
+		s.events = make(chan session.Event)
+		const n = 500
+		var emitters sync.WaitGroup
+		emitters.Go(func() {
+			for i := range n {
+				s.emit(session.Event{Kind: session.KindAssistantText, Text: fmt.Sprintf("%d sekret", i)})
+			}
+		})
+		emitters.Go(func() {
+			for range n {
+				s.emit(session.Event{Kind: session.KindNotice, Text: "a notice"})
+			}
+		})
+		go func() {
+			emitters.Wait()
+			s.emit(session.Event{Kind: session.KindSessionEnd})
+			s.closeEvents()
+		}()
+		next, notices := 0, 0
+		for ev := range s.events {
+			switch ev.Kind {
+			case session.KindAssistantText:
+				// Let go by itself, a chunk's start of the value is masked.
+				if at := fmt.Sprintf("%d ", next); ev.Text != at+"sekret" && ev.Text != at+"[redacted]" {
+					t.Fatalf("chunk %q, want number %d", ev.Text, next)
+				}
+				next++
+			case session.KindNotice:
+				notices++
+			}
+		}
+		if next != n || notices != n {
+			t.Fatalf("%d chunks and %d notices arrived, want %d of each", next, notices, n)
+		}
 	}
 }

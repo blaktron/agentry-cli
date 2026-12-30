@@ -1611,9 +1611,9 @@ func (s *liveSession) watch() {
 
 // emit records an event (redacted) and delivers it to the consumer. A
 // streamed chunk that ends in what could be the start of a secret value
-// waits for the event after it, so that a value streamed over several
-// chunks is masked in each; every other event leaves at once, behind the
-// chunks that waited.
+// waits for the event after it, for pieceHold at most, so that a value
+// streamed over several chunks is masked in each; every other event leaves
+// at once, behind the chunks that waited.
 func (s *liveSession) emit(ev session.Event) {
 	ev.Time = time.Now().UTC()
 	if len(ev.Raw) > 0 && s.p.Plan.Capabilities.Desktop.HasComputerUse() {
@@ -1640,6 +1640,23 @@ func (s *liveSession) emit(ev session.Event) {
 		s.pieces.Flush()
 		s.ready = append(s.ready, ev)
 	}
+	s.sendReady()
+}
+
+// letGoPieces sends the chunks that have waited long enough for an event
+// after them: the harness paused, and someone may be reading.
+func (s *liveSession) letGoPieces() {
+	s.emitMu.Lock()
+	defer s.emitMu.Unlock()
+	s.mu.Lock()
+	s.pieces.LetGo()
+	s.sendReady()
+}
+
+// sendReady records and delivers the events that are ready. emitMu and mu
+// are held; mu is released before the first send.
+func (s *liveSession) sendReady() {
+	s.pieces.Watch(s.letGoPieces)
 	ready := s.ready
 	s.ready = nil
 	for i := range ready {
