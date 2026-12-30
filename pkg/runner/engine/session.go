@@ -619,6 +619,12 @@ func (s *liveSession) startHarness(ctx context.Context, token string, rep *strin
 		s.harnessDone()
 	}
 	if err != nil {
+		// A harness that exited by itself said why, if anything did.
+		s.mu.Lock()
+		if s.gone && s.harnessErr != "" {
+			err = fmt.Errorf("%w: %s", err, s.harnessErr)
+		}
+		s.mu.Unlock()
 		cancel(err)
 		awaitExit()
 		var refused *adapter.OrgPolicyRefusal

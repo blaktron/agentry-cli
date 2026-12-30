@@ -212,8 +212,8 @@ func (c *CLI) StartAttached(ctx context.Context, name string, interactive bool, 
 		args = append(args, "-i")
 	}
 	cmd := c.command(ctx, append(args, name)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
-	err := cmd.Run()
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	err := runAttached(cmd, stdin)
 	if err == nil {
 		return 0, nil
 	}

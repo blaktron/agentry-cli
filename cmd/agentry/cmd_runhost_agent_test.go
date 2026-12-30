@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -96,6 +97,36 @@ func TestARunhostRunsOnlyTheAgentCommandsADeviceDrives(t *testing.T) {
 			t.Errorf("%v was taken", bad)
 		}
 	}
+}
+
+// An attach whose agent has stopped ends on the runhost too, while the
+// device, which may have nothing more to send, holds its input open.
+func TestAnAttachEndsWithTheAgentWhileTheDeviceStillListens(t *testing.T) {
+	fakeAgentCLI(t, `read line; echo "$line"; echo '{"event":"segment_end"}' >&3; exit 0`+"\n")
+	inR, inW := io.Pipe()
+	var answer bytes.Buffer
+	ended := make(chan error, 1)
+	go func() {
+		code, err := runhostAgentRun(context.Background(), "attach", []string{"assistant", "--json"}, inR, runhost.NewFrameWriter(&answer))
+		if err == nil && code != 0 {
+			err = fmt.Errorf("exit %d", code)
+		}
+		ended <- err
+	}()
+	if _, err := io.WriteString(inW, "hello\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil || !strings.Contains(answer.String(), "stdout") || !strings.Contains(answer.String(), "events") {
+			t.Errorf("attach: %v, %q", err, answer.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("the agent has stopped, and the attach goes on")
+		_ = inW.Close()
+		t.Logf("with its input closed: %v", <-ended)
+	}
+	_ = inR.Close()
 }
 
 // The verb runs the runhost's own agent command: its stdout, stderr and

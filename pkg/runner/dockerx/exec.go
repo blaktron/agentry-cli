@@ -23,11 +23,10 @@ type Execer interface {
 // ExecStream implements Execer.
 func (c *CLI) ExecStream(ctx context.Context, container string, argv []string, stdin io.Reader, stdout io.Writer) (int, error) {
 	cmd := c.command(ctx, append([]string{"exec", "-i", container}, argv...)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, io.Discard
-	// A stdin that is not a file (a relayed connection) is copied by a
-	// goroutine Wait would otherwise wait on until the other side closes.
+	cmd.Stdout, cmd.Stderr = stdout, io.Discard
+	// What the command left running can hold its stdout open.
 	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
+	err := runAttached(cmd, stdin)
 	if err == nil {
 		return 0, nil
 	}

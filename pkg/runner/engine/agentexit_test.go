@@ -60,6 +60,20 @@ func TestASessionWhoseAgentIsKilledSaysSo(t *testing.T) {
 	}
 }
 
+// So does one whose agent is killed before it can take a first turn.
+func TestASessionWhoseAgentIsKilledAsItStartsSaysSo(t *testing.T) {
+	p, f := sessionFixture(t)
+	happyFake(f)
+	f.Foreground["-agent"] = &dockerx.FakeForeground{Handler: func(context.Context, dockerx.RunSpec, io.Reader, io.Writer, io.Writer) (int, error) {
+		return dockerx.ExitKilled, nil
+	}}
+	_, err := StartSession(context.Background(), f, p)
+	var ce *ClassifiedError
+	if !errors.As(err, &ce) || ce.Code != ExitHarness || !strings.Contains(err.Error(), "its memory limit of "+p.limits().Memory) {
+		t.Fatalf("err = %v, want exit %d and the memory limit", err, ExitHarness)
+	}
+}
+
 // A client that ends the session as soon as a turn fails, before the
 // session has been told its harness is gone, ends it as one whose harness
 // exited: not as one the person left or finished.
