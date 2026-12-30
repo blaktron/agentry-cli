@@ -50,6 +50,10 @@ func windTimes(ends time.Time, total time.Duration) (notice, ask time.Time) {
 	return ends.Add(-total / 5), ends.Add(-min(total/10, lastAskMost))
 }
 
+// windDue is windTimes, a variable so a test can have each message fall due
+// when the test needs it and not when a clock says.
+var windDue = windTimes
+
 // windDown is a run's wind-down: whether its harness can be told, and what
 // it was told when. The timer writes it while the harness runs; the
 // collector's goroutine and the run read it.
@@ -172,13 +176,16 @@ func plural(n int, what string) string {
 // under ctx, which ends at the run's limit. The function it returns stops
 // the timer and waits for it; it is called once the harness has ended, and
 // before the gate is closed. A run that has been told what the timer would
-// tell it, in an earlier start of its harness, is not told again.
+// tell it, in an earlier start of its harness, is not told again. Each
+// message is on record before it is sent: a harness can read the notice and
+// ask to end its turn at once, and a run told to finish is not then sent
+// back to its open steps.
 func (rd *runDirs) startWindDown(ctx context.Context, g *stopGate, a adapter.WindsDown, p Params) func() {
 	w := rd.wind
 	if !w.available() || rd.harnessEnds.IsZero() || w.asked() {
 		return func() {}
 	}
-	notice, ask := windTimes(rd.harnessEnds, time.Duration(p.Budgets.TimeoutSeconds)*time.Second)
+	notice, ask := windDue(rd.harnessEnds, time.Duration(p.Budgets.TimeoutSeconds)*time.Second)
 	done, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)
@@ -186,15 +193,15 @@ func (rd *runDirs) startWindDown(ctx context.Context, g *stopGate, a adapter.Win
 			if !waitUntil(ctx, done, notice) {
 				return
 			}
-			g.write(a.SteerCommand(windNotice))
 			w.mark(&w.rec.NoticeAt)
+			g.write(a.SteerCommand(windNotice))
 			noteWind(p.Stderr, "a fifth of the run's time is left; the agent was told to finish")
 		}
 		if !waitUntil(ctx, done, ask) {
 			return
 		}
-		g.write(a.LastAskCommands(lastAsk))
 		w.mark(&w.rec.AskedAt)
+		g.write(a.LastAskCommands(lastAsk))
 		noteWind(p.Stderr, "the run's time is up; the agent's turn was stopped and it was asked for its answer")
 	}()
 	return func() {

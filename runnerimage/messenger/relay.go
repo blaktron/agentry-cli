@@ -329,6 +329,10 @@ func (c *relayClient) handshake(ctx context.Context) (*wsConn, *relayproto.Frame
 	return ws, wf, nil
 }
 
+// connect signs in and keeps the connection for listen. It is the client's
+// connection from here on: the supervisor is told the role is ready before
+// listen runs, and may ask for a pairing at once. What the relay answers
+// waits on the connection until listen reads it.
 func (c *relayClient) connect(ctx context.Context) (Ready, error) {
 	ws, wf, err := c.handshake(ctx)
 	if err != nil {
@@ -339,6 +343,7 @@ func (c *relayClient) connect(ctx context.Context) (Ready, error) {
 		_ = c.held.c.Close()
 	}
 	c.held, c.welcome = ws, wf
+	c.ws, c.offerID = ws, ""
 	c.mu.Unlock()
 	return Ready{Account: c.pairing.KeyID + "@" + c.host, Name: "device " + c.pairing.KeyID + " on " + c.host}, nil
 }
@@ -374,11 +379,10 @@ func (c *relayClient) listen(ctx context.Context, r *role) error {
 		if ws, wf, err = c.handshake(ctx); err != nil {
 			return err
 		}
+		c.mu.Lock()
+		c.ws, c.offerID = ws, ""
+		c.mu.Unlock()
 	}
-	c.mu.Lock()
-	c.ws = ws
-	c.offerID = ""
-	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
 		c.ws = nil
