@@ -546,11 +546,11 @@ const serverRecordLifetime = 23 * time.Hour
 
 // unresolved: the registry's answer for this server here is not the one
 // Submit would weigh. It did not answer, has never seen the version, holds
-// a failed lookup (whose last known advisories are still counted), or a
-// record Submit would look up again for its age.
+// a failed lookup (whose last known advisories are still counted), answered
+// a status this CLI does not know, or holds a record Submit would look up
+// again for its age.
 func unresolved(s mcpinstall.VulnStatus) bool {
-	switch s.Status {
-	case "unknown", "unreachable", "error":
+	if s.Status != "vulnerable" && !s.NoKnownAdvisories() {
 		return true
 	}
 	return s.CheckedAt.IsZero() || time.Since(s.CheckedAt) >= serverRecordLifetime

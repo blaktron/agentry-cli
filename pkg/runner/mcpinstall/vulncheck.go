@@ -103,8 +103,9 @@ type VulnStatus struct {
 	// Server is the declared server's id without its version
 	// ("npm:pkg"), the name a refusal's reason gives.
 	Server string `json:"-"`
-	// Status is the registry's word — "safe" (no known advisories at
-	// CheckedAt), "vulnerable", "error" (its last lookup failed; Advisories
+	// Status is the registry's word — "not_affected" or, from a registry
+	// of an earlier release, "safe" (no known advisories at CheckedAt),
+	// "vulnerable", "error" (its last lookup failed; Advisories
 	// are the last known) — or the runner's: "unknown" (the registry has
 	// never seen this version) or "unreachable" (no answer; Err says why),
 	// or StatusRemote for a remote server, which is never looked up.
@@ -118,6 +119,21 @@ type VulnStatus struct {
 // StatusRemote is a remote server's status: not looked up, since it is a
 // service its vendor runs, not a package version.
 const StatusRemote = "remote"
+
+// The registry's two words for a version it looked up and knew no advisory
+// for: a registry of an earlier release answers the second. They are read
+// alike everywhere.
+const (
+	statusNotAffected = "not_affected"
+	statusSafe        = "safe"
+)
+
+// NoKnownAdvisories says that the registry looked the version up and knew no
+// advisory for it at CheckedAt, and claims nothing more of the server. A
+// status this CLI does not know is never one.
+func (s VulnStatus) NoKnownAdvisories() bool {
+	return s.Status == statusNotAffected || s.Status == statusSafe
+}
 
 // Refusing is the advisories that refuse a run by default: those rated
 // high or critical, on a record that lists advisories ("vulnerable", or
@@ -261,13 +277,13 @@ func worstRating(advs []VulnAdvisory) string {
 	return worst
 }
 
-// Words is the status as a person reads it. The registry's word "safe"
-// means no known advisories when it last looked, and claims nothing more,
-// so it is never shown as a word; neither is any other status word. The
-// JSON keeps Status, the wire value, unchanged.
+// Words is the status as a person reads it. No status word is shown as it
+// is, "safe" least of all: it means no known advisories when the registry
+// last looked, and claims nothing more. A status this CLI does not know is
+// said to be one. The JSON keeps Status, the wire value, unchanged.
 func (s VulnStatus) Words() string {
 	switch s.Status {
-	case "safe":
+	case statusNotAffected, statusSafe:
 		if s.CheckedAt.IsZero() {
 			return "no known advisories"
 		}
