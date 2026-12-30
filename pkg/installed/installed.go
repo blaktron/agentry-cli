@@ -107,10 +107,18 @@ type CapSnapshot struct {
 	// widening the consent gate re-asks about. Absent in records written
 	// before the browser existed, which reads as "no browser".
 	Browser *manifest.Browser `yaml:"browser,omitempty" json:"browser,omitempty"`
+	// Skills is whether the release ships skills the run reads
+	// (capabilities.skills): shipping them for the first time is a widening
+	// the consent gate re-asks about. Absent in records written before
+	// skills were recorded, which reads as "ships none".
+	Skills bool `yaml:"skills,omitempty" json:"skills,omitempty"`
 	// Desktop is the release's desktop line (capabilities.desktop): a new
-	// application on the person's computer, a tool added to one, or
-	// computer use, is a widening the consent gate re-asks about. Absent
-	// in records written before the line existed, which reads as "none".
+	// application on the person's computer, a tool added to one, its MCP
+	// server or its windows newly used, or computer use, is a widening the
+	// consent gate re-asks about. Each application's use is always written,
+	// as what the release's line means by it, so an entry without one is
+	// from a record that kept no use (see DiffCapabilities). Absent in
+	// records written before the line existed, which reads as "none".
 	Desktop *manifest.Desktop `yaml:"desktop,omitempty" json:"desktop,omitempty"`
 	// Persistent is a persistent release's capabilities.persistent: a key
 	// newly declared, or a name added to one of its lists, is a widening
@@ -207,7 +215,13 @@ func Snapshot(c manifest.Capabilities) CapSnapshot {
 	if b := c.Browser; b != nil {
 		s.Browser = &manifest.Browser{Sites: slices.Clone(b.Sites), Hosts: slices.Clone(b.Hosts), Scope: b.Scope, Secrets: slices.Clone(b.Secrets)}
 	}
+	s.Skills = c.Skills
 	s.Desktop = cloneDesktop(c.Desktop)
+	if d := s.Desktop; d != nil {
+		for i := range d.Servers {
+			d.Servers[i].Use = declaredUse(d, d.Servers[i])
+		}
+	}
 	s.Persistent = clonePersistent(c.Persistent)
 	s.Subagents = slices.Clone(c.Subagents)
 	return s
@@ -220,9 +234,23 @@ func cloneDesktop(d *manifest.Desktop) *manifest.Desktop {
 	}
 	out := &manifest.Desktop{ComputerUse: d.ComputerUse}
 	for _, s := range d.Servers {
-		out.Servers = append(out.Servers, manifest.DesktopServer{ID: s.ID, Tools: slices.Clone(s.Tools)})
+		s.Tools = slices.Clone(s.Tools)
+		out.Servers = append(out.Servers, s)
 	}
 	return out
+}
+
+// declaredUse is what an entry of a desktop line uses of its application:
+// what it says, or, where it says nothing, its MCP server, and its windows
+// too on a line that declares computer use.
+func declaredUse(d *manifest.Desktop, s manifest.DesktopServer) manifest.DesktopUse {
+	switch {
+	case s.Use != "":
+		return s.Use
+	case d.UsesWindows(s):
+		return manifest.DesktopUseBoth
+	}
+	return manifest.DesktopUseMCP
 }
 
 // clonePersistent is a deep copy of a capabilities.persistent block.
@@ -257,11 +285,19 @@ func (s CapSnapshot) capabilities() manifest.Capabilities {
 		TargetHosts: slices.Clone(s.TargetHosts),
 		Persistent:  clonePersistent(s.Persistent),
 		Subagents:   slices.Clone(s.Subagents),
+		Skills:      s.Skills,
 	}
 	if b := s.Browser; b != nil {
 		c.Browser = &manifest.Browser{Sites: slices.Clone(b.Sites), Hosts: slices.Clone(b.Hosts), Scope: b.Scope, Secrets: slices.Clone(b.Secrets)}
 	}
 	c.Desktop = cloneDesktop(s.Desktop)
+	if c.Desktop != nil {
+		for i, srv := range c.Desktop.Servers {
+			// Only an application the person chooses has no id: a record
+			// that kept no choice still names it by that.
+			c.Desktop.Servers[i].Choose = srv.Choose || srv.ID == ""
+		}
+	}
 	for _, d := range s.DataAccess {
 		c.DataAccess = append(c.DataAccess, manifest.DataAccess(d))
 	}
@@ -552,10 +588,11 @@ type Diff = manifest.CapabilityDiff
 // it as empty would let a same-pin server's tool allowlist be lifted
 // unasked, and reading it as the new release's would accept whatever it
 // now declares. It widens once, with a line that says what the server is
-// given, and the consent that follows records its grants.
+// given, and the consent that follows records its grants. An application
+// recorded without its use is asked about once for the same reason.
 func DiffCapabilities(old, next CapSnapshot) Diff {
-	prev := old.capabilities()
-	var unrecorded []string
+	prev, now := old.capabilities(), next.capabilities()
+	unrecorded := unrecordedUses(prev.Desktop, now.Desktop)
 	for i, srv := range prev.MCPServers {
 		id := serverID(srv)
 		_, recorded := old.MCPServerCaps[id]
@@ -569,9 +606,34 @@ func DiffCapabilities(old, next CapSnapshot) Diff {
 		own.grant(&prev.MCPServers[i])
 		unrecorded = append(unrecorded, unrecordedServerLine(id, own))
 	}
-	d := manifest.DiffCapabilities(prev, next.capabilities())
+	d := manifest.DiffCapabilities(prev, now)
 	d.Widened = append(d.Widened, unrecorded...)
 	return d
+}
+
+// unrecordedUses gives each application prev names without its use the use
+// next declares, and returns a line for each that says what that is. Where
+// prev declares no computer use there is nothing to ask: the application's
+// MCP server was all it could use.
+func unrecordedUses(prev, next *manifest.Desktop) []string {
+	if !prev.HasComputerUse() || next == nil {
+		return nil
+	}
+	var lines []string
+	for i, was := range prev.Servers {
+		at := slices.IndexFunc(next.Servers, func(s manifest.DesktopServer) bool { return s.ID == was.ID && s.Choose == was.Choose })
+		if was.Use != "" || at < 0 {
+			continue
+		}
+		is := next.Servers[at]
+		prev.Servers[i].Use = is.Use
+		what := manifest.DescribeDesktopServer(is)
+		if is.Use == manifest.DesktopUseBoth {
+			what += " and its windows"
+		}
+		lines = append(lines, "asks again for "+what+", whose use your last consent did not record")
+	}
+	return lines
 }
 
 // unrecordedServerLine says what a package server is given when the

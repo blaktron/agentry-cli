@@ -995,6 +995,57 @@ func TestInstallPlanJSONWritesNothing(t *testing.T) {
 	}
 }
 
+// TestAnUpdateThatFirstShipsSkillsAsks: a newer version that ships skills
+// where the installed one shipped none is asked about in those words, in the
+// plan and in the install, and the consent is recorded: installing it again
+// asks nothing.
+func TestAnUpdateThatFirstShipsSkillsAsks(t *testing.T) {
+	isolateEnv(t)
+	home, _ := isolateRunnerHome(t)
+	fr := newFakeRegistry(t)
+	agent := fr.addAgent("acme", "demo", "autonomous", "s")
+	agent.addVersion(t, "1.0.0", skillFiles("demo", ""))
+	next := skillFiles("demo", "capabilities:\n  skills: true\n")
+	next["agent.yaml"] = strings.NewReplacer("version: 1.0.0", "version: 2.0.0", "include: [agent.yaml, SKILL.md]", `include: [agent.yaml, SKILL.md, "skills/**"]`).Replace(next["agent.yaml"])
+	next["skills/tables/SKILL.md"] = "---\nname: tables\ndescription: Lay out a table\n---\n\nUse one row for each item.\n"
+	agent.addVersion(t, "2.0.0", next)
+	install := func(args ...string) (string, error) {
+		stdout, _, err := runCLI(t, strings.NewReader(""), append([]string{"--registry", fr.url(), "install", "--allow-unsigned"}, args...)...)
+		return stdout, err
+	}
+	accepted := func() string {
+		st, err := installed.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := st.Find(installdir.ConsentKey(home, "acme", "demo"))
+		if rec == nil {
+			t.Fatal("no install is recorded")
+		}
+		return rec.Version
+	}
+	if _, err := install("acme/demo@1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+
+	const widened = "  + this update adds skills: the skills it ships\n"
+	if out, err := install("acme/demo@2.0.0", "--plan"); err != nil || !strings.Contains(out, widened+"would ask: this update widens the declared capabilities\n") {
+		t.Fatalf("plan of the update: %v\n%s", err, out)
+	}
+	if out, err := install("acme/demo@2.0.0"); err == nil || !strings.Contains(err.Error(), "this update widens the QuickAgent's declared capabilities") || !strings.Contains(out, widened) {
+		t.Fatalf("the update without an answer: %v\n%s", err, out)
+	}
+	if v := accepted(); v != "1.0.0" {
+		t.Fatalf("an unanswered update was recorded: %s", v)
+	}
+	if _, err := install("acme/demo@2.0.0", "--yes"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := install("acme/demo@2.0.0"); err != nil || !strings.Contains(out, "capability diff vs 2.0.0: unchanged") {
+		t.Fatalf("installing the accepted version again: %v\n%s", err, out)
+	}
+}
+
 // TestInstallJSONResult: install --json puts the result on stdout — where
 // it wrote, the contract it recorded — with the narration on stderr.
 func TestInstallJSONResult(t *testing.T) {
