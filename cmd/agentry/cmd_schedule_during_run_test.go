@@ -53,8 +53,10 @@ func TestARunEndsTheScheduleAsItIsWhenTheRunEnds(t *testing.T) {
 			h.now = utc(10, 8)
 			inner := scheduleExecute
 			scheduleExecute = func(c *cobra.Command, s schedule.Store, x schedule.Schedule, occ time.Time, manual bool) schedule.Fire {
-				h.now = utc(10, 9)
-				tc.during(t, h, sc.ID)
+				if len(h.runs) == 0 {
+					h.now = utc(10, 9)
+					tc.during(t, h, sc.ID)
+				}
 				return inner(c, s, x, occ, manual)
 			}
 			must(t, fire(t, sc.ID))
