@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -79,6 +80,12 @@ if [ -s secrets.env ]; then
 fi
 echo "the model key is $TEST_MODEL_API_KEY" >&2
 [ -n "$RUNHOST_TEST_HANG" ] && { trap '' INT; sleep 30; }
+if [ -n "$RUNHOST_TEST_LONG" ]; then
+  # Past what one line of narration may be, and then more than a pipe holds.
+  head -c 1100000 /dev/zero | tr '\0' x >&2; echo >&2
+  head -c 300000 /dev/zero | tr '\0' '\n' >&2
+  touch "$RUNHOST_TEST_DIR/wrote-it-all"
+fi
 echo "harness: working" >&2
 printf '{"agentry":"1","status":"ok","exitCode":0,"runId":"run123","ref":"acme/demo@1.0.0","outDir":"%s","receipts":{"dir":"%s/receipts"},"result":"done"}\n' "$out" "$out"
 exit "${RUNHOST_TEST_EXIT:-0}"
@@ -288,6 +295,31 @@ func TestARunhostJobsSecretsLeaveNoFileBehind(t *testing.T) {
 	sweepRunCredentials(home)
 	if found := leftover(); len(found) > 0 {
 		t.Errorf("the start's sweep left %v", found)
+	}
+}
+
+// A line of the run's narration that is too long to send is said to be left
+// out, with what follows it. The run's output is read to its end all the
+// same, or the run would wait on its next line for good.
+func TestARunhostReadsOnPastALineItCannotSend(t *testing.T) {
+	srv := newRunhostServer(t)
+	t.Setenv("RUNHOST_TEST_LONG", "1")
+	j, archive := unsignedJob(t, "0123456789abcdef")
+	ended := make(chan jobAnswer, 1)
+	go func() { ended <- sendJob(t, j, archive) }()
+	select {
+	case a := <-ended:
+		if a.err != nil || a.code != 0 {
+			t.Errorf("the job ended with %d: %v", a.code, a.err)
+		}
+		if !slices.Contains(a.out, "the rest of the run's narration is left out: a line of it is too long to send") {
+			t.Errorf("the device was told %q", a.out)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the job waits on a line nobody reads")
+	}
+	if _, err := os.Stat(filepath.Join(srv.dir, "wrote-it-all")); err != nil {
+		t.Errorf("the run did not write its narration to the end: %v", err)
 	}
 }
 
