@@ -912,6 +912,65 @@ func TestRegistrySearchScansEveryAnswer(t *testing.T) {
 	}
 }
 
+// TestTheCheckSaysNoAdvisoriesOnlyWhereTheRegistryDid: the registry's two
+// words for a version with no known advisory read alike and neither is
+// repeated, a failed check is said to be one, and a status the tool does not
+// know reads as neither.
+func TestTheCheckSaysNoAdvisoriesOnlyWhereTheRegistryDid(t *testing.T) {
+	const clear = "npm:p@1.0.0: no known advisories when the registry last checked (2026-12-29).\n"
+	for status, want := range map[string]string{
+		"not_affected": clear,
+		"safe":         clear,
+		"error":        "npm:p@1.0.0: the registry's last check failed (2026-12-29); the advisories last known:\n",
+		"cleared":      "npm:p@1.0.0: the registry answered a status this tool does not know (\"cleared\"), so do not read it as having no advisories. The advisories it lists:\n",
+		"":             "npm:p@1.0.0: the registry answered a status this tool does not know (\"\"), so do not read it as having no advisories. The advisories it lists:\n",
+	} {
+		body := `{"ecosystem":"npm","package":"p","version":"1.0.0","status":"` + status + `","advisories":[],"lastCheckedAt":"2026-12-29"}`
+		if got := renderRegistry("/api/v1/mcp-servers/scan", http.StatusOK, []byte(body), "", ""); got != want {
+			t.Errorf("%q:\n got %q\nwant %q", status, got, want)
+		}
+	}
+}
+
+// TestTheCheckNamesTheGatesRating: the registry's check of a server's
+// version names what its gate rates each advisory, with the advisory's own
+// severity and score, where the registry serves it, and only the advisory's
+// own where it does not. An unknown word is no rating, and nothing lowers a
+// critical advisory.
+func TestTheCheckNamesTheGatesRating(t *testing.T) {
+	const head = `{"ecosystem":"npm","package":"@acme/mcp","version":"1.0.0","lastCheckedAt":"2026-09-25","maxSeverity":"high",`
+	for name, c := range map[string]struct{ body, want string }{
+		"rated lower than the advisory": {
+			`"status":"vulnerable","advisories":[{"id":"GHSA-71","severity":"high","gateSeverity":"medium","cvssScore":7.1,"summary":"s","fixedIn":["1.26.0"]}]}`,
+			"npm:@acme/mcp@1.0.0: 1 known advisory(ies), the worst rated medium by the gate, when the registry last checked (2026-09-25):\n" +
+				"- GHSA-71 [advisory high, CVSS 7.1; the gate rates it medium]: s; fixed in 1.26.0\n"},
+		"rated as the advisory is, one with no score": {
+			`"status":"vulnerable","advisories":[{"id":"GHSA-87","severity":"high","gateSeverity":"high","cvssScore":8.7,"summary":"s"},{"id":"GHSA-ns","severity":"low","gateSeverity":"low","summary":"t"}]}`,
+			"npm:@acme/mcp@1.0.0: 2 known advisory(ies), the worst rated high by the gate, when the registry last checked (2026-09-25):\n" +
+				"- GHSA-87 [advisory high, CVSS 8.7]: s\n- GHSA-ns [advisory low]: t\n"},
+		"a critical served a lower rating": {
+			`"status":"vulnerable","advisories":[{"id":"GHSA-cr","severity":"critical","gateSeverity":"low","summary":"s"}]}`,
+			"npm:@acme/mcp@1.0.0: 1 known advisory(ies), the worst rated critical by the gate, when the registry last checked (2026-09-25):\n" +
+				"- GHSA-cr [advisory critical]: s\n"},
+		"the last known after a failed check": {
+			`"status":"error","advisories":[{"id":"GHSA-71","severity":"high","gateSeverity":"medium","cvssScore":7.1,"summary":"s"}]}`,
+			"npm:@acme/mcp@1.0.0: the registry's last check failed (2026-09-25); the advisories last known:\n" +
+				"- GHSA-71 [advisory high, CVSS 7.1; the gate rates it medium]: s\n"},
+		"no rating served": {
+			`"status":"vulnerable","advisories":[{"id":"GHSA-71","severity":"high","summary":"s","fixedIn":["1.26.0"]}]}`,
+			"npm:@acme/mcp@1.0.0: 1 known advisory(ies), the worst high, when the registry last checked (2026-09-25):\n" +
+				"- GHSA-71 (high): s; fixed in 1.26.0\n"},
+		"a rating outside the known words": {
+			`"status":"vulnerable","advisories":[{"id":"GHSA-71","severity":"high","gateSeverity":"severe","cvssScore":7.1,"summary":"s"}]}`,
+			"npm:@acme/mcp@1.0.0: 1 known advisory(ies), the worst high, when the registry last checked (2026-09-25):\n" +
+				"- GHSA-71 (high): s\n"},
+	} {
+		if got := renderRegistry("/api/v1/mcp-servers/scan", http.StatusOK, []byte(head+c.body), "", ""); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, c.want)
+		}
+	}
+}
+
 // TestRegistrySearchReadsTheMCPServerList: mcp_server reads the registry
 // site's MCP server list anonymously with GET, says each record's status in
 // the list's own terms with its date, quotes a failure's log only so far,

@@ -770,6 +770,140 @@ func TestBuildRefusals(t *testing.T) {
 	})
 }
 
+// TestABuildThatFindsNothingNewIsNotAFailure: the Creator read documents the
+// pack already holds, wrote no page and left a note saying so. The build
+// succeeds with that note, in the result and in the pack's log, and names no
+// file as written; the pack's pages stand. A run that left no note, one that
+// asks for a removal the pack cannot take, and one over a new pack fail as a
+// run that wrote nothing does, and change nothing.
+func TestABuildThatFindsNothingNewIsNotAFailure(t *testing.T) {
+	const note = "every claim is already in the pack"
+	changes := func(more string) string {
+		return `{"schema":"` + knowledge.ChangesSchema + `"` + more + `}`
+	}
+	// built is a pack of two pages over the fixture's documents, one
+	// linking to the other, ready for a further build.
+	built := func(t *testing.T) *fixture {
+		t.Helper()
+		fx := newFixture(t, &dockerx.FakeForeground{Stdout: finalMessage})
+		fx.fake.Foreground["-agent"].Before = writes(fx.opts.OutDir, map[string]string{
+			"wiki/topics/power-loss.md": page("Power loss", "incident-report.pdf") + "\nSee [the runbook](runbook.md).\n",
+			"wiki/topics/runbook.md":    page("Runbook", "runbook.md"),
+			"wiki/topics/aside.md":      page("Aside", "runbook.md"),
+		})
+		if _, err := Build(context.Background(), fx.fake, fx.opts); err != nil {
+			t.Fatal(err)
+		}
+		fx.opts.OutDir, fx.opts.Name = t.TempDir(), ""
+		return fx
+	}
+	read := func(t *testing.T, fx *fixture, rel string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(fx.opts.PackDir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	t.Run("a note, and the documents held already", func(t *testing.T) {
+		fx := built(t)
+		before := read(t, fx, "wiki/topics/power-loss.md")
+		fx.fake.Foreground["-agent"].Before = writes(fx.opts.OutDir, map[string]string{knowledge.ChangesFile: changes(`,"summary":"` + note + `"`)})
+		res, err := Build(context.Background(), fx.fake, fx.opts)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if res.NothingNew != note || res.Applied == nil || len(res.Applied.Written) != 0 || res.Applied.Manifest.Pages != 3 {
+			t.Errorf("nothing new %q, applied %+v", res.NothingNew, res.Applied)
+		}
+		if !strings.Contains(read(t, fx, "wiki/log.md"), note) {
+			t.Error("the pack's log does not hold the note")
+		}
+		if read(t, fx, "wiki/topics/power-loss.md") != before {
+			t.Error("a page changed")
+		}
+		if _, err := knowledge.Load(fx.opts.PackDir); err != nil {
+			t.Errorf("the pack does not load: %v", err)
+		}
+	})
+	t.Run("a note, and a document the pack did not hold", func(t *testing.T) {
+		fx := built(t)
+		writeFile(t, filepath.Join(fx.docs, "again.md"), "# The runbook, said again\n")
+		fx.opts.Documents = append(fx.opts.Documents, filepath.Join(fx.docs, "again.md"))
+		fx.fake.Foreground["-agent"].Before = writes(fx.opts.OutDir, map[string]string{knowledge.ChangesFile: changes(`,"summary":"` + note + `"`)})
+		res, err := Build(context.Background(), fx.fake, fx.opts)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if strings.Join(res.Applied.Written, ",") != "sources/again.md" || read(t, fx, "sources/again.md") != "# The runbook, said again\n" {
+			t.Errorf("written %v, want the new document alone", res.Applied.Written)
+		}
+	})
+	t.Run("a note, and a page it removes", func(t *testing.T) {
+		fx := built(t)
+		fx.fake.Foreground["-agent"].Before = writes(fx.opts.OutDir, map[string]string{knowledge.ChangesFile: changes(`,"summary":"` + note + `","delete":["wiki/topics/aside.md"]`)})
+		res, err := Build(context.Background(), fx.fake, fx.opts)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if strings.Join(res.Applied.Deleted, ",") != "wiki/topics/aside.md" || res.Applied.Manifest.Pages != 2 {
+			t.Errorf("applied %+v, want the page removed", res.Applied)
+		}
+	})
+	t.Run("a note is one bounded line", func(t *testing.T) {
+		fx := built(t)
+		b, _ := json.Marshal("two\nlines \x1b[31m" + strings.Repeat("x", 2*maxNote))
+		fx.fake.Foreground["-agent"].Before = writes(fx.opts.OutDir, map[string]string{knowledge.ChangesFile: changes(`,"summary":` + string(b))})
+		res, err := Build(context.Background(), fx.fake, fx.opts)
+		if err != nil {
+			t.Fatalf("Build: %v", err)
+		}
+		if !strings.HasPrefix(res.NothingNew, "two lines [31mxx") || len([]rune(res.NothingNew)) != maxNote+1 {
+			t.Errorf("note %q", res.NothingNew)
+		}
+	})
+	for name, body := range map[string]string{
+		"no changes.json":                           "",
+		"a changes.json with no summary":            changes(""),
+		"a blank summary":                           changes(`,"summary":"  \n "`),
+		"a removal another page needs":              changes(`,"summary":"` + note + `","delete":["wiki/topics/runbook.md"]`),
+		"a removal of a document, never the run's":  changes(`,"summary":"` + note + `","delete":["sources/runbook.md"]`),
+		"a removal the pack takes, with no summary": changes(`,"delete":["wiki/topics/aside.md"]`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := built(t)
+			manifest := read(t, fx, knowledge.ManifestFile)
+			files := map[string]string{}
+			if body != "" {
+				files[knowledge.ChangesFile] = body
+			}
+			fx.fake.Foreground["-agent"].Before = writes(fx.opts.OutDir, files)
+			res, err := Build(context.Background(), fx.fake, fx.opts)
+			var ce *engine.ClassifiedError
+			if !errors.As(err, &ce) || ce.Code != engine.ExitHarness || !strings.Contains(err.Error(), "wrote no page") {
+				t.Fatalf("err = %v", err)
+			}
+			if res.NothingNew != "" || res.Applied != nil {
+				t.Errorf("a failed build says nothing new %q, applied %+v", res.NothingNew, res.Applied)
+			}
+			if read(t, fx, knowledge.ManifestFile) != manifest {
+				t.Error("the pack changed")
+			}
+		})
+	}
+	t.Run("a note over a new pack", func(t *testing.T) {
+		fx := newFixture(t, &dockerx.FakeForeground{Stdout: finalMessage})
+		fx.fake.Foreground["-agent"].Before = writes(fx.opts.OutDir, map[string]string{knowledge.ChangesFile: changes(`,"summary":"` + note + `"`)})
+		if _, err := Build(context.Background(), fx.fake, fx.opts); err == nil || !strings.Contains(err.Error(), "wrote no page") {
+			t.Fatalf("err = %v", err)
+		}
+		if _, err := os.Stat(fx.opts.PackDir); err == nil {
+			t.Fatal("a pack was made from nothing")
+		}
+	})
+}
+
 // The Creator's reports are written by the run, so a link among them is
 // refused, never followed: a wiki/ that is a link to a directory outside,
 // or a changes.json that is a link to a file outside, contributes nothing.

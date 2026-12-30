@@ -24,6 +24,7 @@ import (
 
 	"github.com/blaktron/agentry/pkg/manifest"
 
+	"github.com/blaktron/agentry-cli/internal/secretmask"
 	"github.com/blaktron/agentry-cli/pkg/runner/adapter"
 	"github.com/blaktron/agentry-cli/pkg/runner/dockerx"
 	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
@@ -147,6 +148,9 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 		// writes under s.mu and skips a nil file, so a later write is
 		// dropped, never made to a closed file.
 		s.mu.Lock()
+		if s.kept != nil {
+			s.kept.Flush()
+		}
 		if s.eventsFile != nil {
 			_ = s.eventsFile.Close()
 			s.eventsFile = nil
@@ -227,10 +231,11 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 		return fail(err)
 	}
 	rd.sources = sourceIDs(srcRuns)
-	if s.dec, err = decodeInputs(ctx, d, p, rd); err != nil {
+	s.dec, err = decodeInputs(ctx, d, p, rd)
+	s.dec.lines(env.CapabilitiesEnforced)
+	if err != nil {
 		return fail(err)
 	}
-	s.dec.lines(env.CapabilitiesEnforced)
 	sourceLines(env.CapabilitiesEnforced, srcRuns, s.dec)
 	// The session store: the persistent agent's own volume, or one of the
 	// run's (sessionStore).
@@ -272,6 +277,7 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 	// the System Prompt names them (spec.PHSecretsAbsent), and so does the
 	// receipt.
 	rd.secretsAbsent = absentSecrets(p.Plan, secrets)
+	rd.secretsGranted = grantedSecrets(p.Plan, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withAbsentNote(env.CapabilitiesEnforced, rd.secretsAbsent)
 	env.CapabilitiesEnforced = withWithheldNote(env.CapabilitiesEnforced, withheldSecrets(p))
 	token, err := newToken()
@@ -293,6 +299,9 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 	infraErr := startInfra(ctx, d, p, rd, td, runID, token, rep, &served)
 	if line := modelHostsLine(rd.modelHosts); line != "" {
 		env.CapabilitiesEnforced["llm-proxy.hosts"] = line
+	}
+	if rd.refusedTools != "" {
+		env.CapabilitiesEnforced[refusedToolsKey] = rd.refusedTools
 	}
 	if infraErr != nil {
 		env.CapabilitiesEnforced["daemon"] = daemonLine(rd)
@@ -334,6 +343,11 @@ func startSession(ctx context.Context, d dockerx.Client, p Params) (session.Sess
 // machine does.
 var pumpEventHook func()
 
+// harnessExitHook runs once a harness that exited has had its output
+// closed, before the session is told it ended; nil outside tests, which set
+// it to hold the two apart as a loaded machine does.
+var harnessExitHook func()
+
 // liveSession is the engine's session.Session.
 type liveSession struct {
 	d   dockerx.Client
@@ -356,6 +370,11 @@ type liveSession struct {
 	start  time.Time
 	runID  string
 	redact *redactor
+	// pieces and kept mask a value that streams over several events, for
+	// the consumer and for the receipt (emitAs); ready are the events pieces
+	// has let go, for the emit under way to send. All under mu.
+	pieces, kept *secretmask.Stream
+	ready        []session.Event
 
 	budgets spec.SessionBudgets
 
@@ -367,8 +386,13 @@ type liveSession struct {
 	stdinW   io.Closer
 	exited   chan struct{} // closed when the harness has exited
 	exitCode int
-	token    string
-	rep      *strings.Replacer
+	// gone says the harness has exited, and not because a restart ended it.
+	// It is set, with exitCode and harnessErr, before the harness's output
+	// is closed: a turn fails the moment it closes, and a client that then
+	// ends the session must not end it as one the person left.
+	gone  bool
+	token string
+	rep   *strings.Replacer
 	// signInSum is the model sign-in's token file's digest when the
 	// harness started; restarting is set while the restart route ends the
 	// harness on purpose, and restarts counts them (the receipt says so).
@@ -383,6 +407,10 @@ type liveSession struct {
 	stderrPath       string
 
 	events chan session.Event
+	// emitMu is one emit at a time, its sends included: an event that
+	// waited is sent by a later emit, which can be another goroutine's, and
+	// still goes ahead of what came after it. Taken before mu.
+	emitMu sync.Mutex
 	// eventsMu orders emit's send against End's close(events);
 	// eventsClosed is set under it when the channel closes.
 	eventsMu     sync.RWMutex
@@ -1173,19 +1201,26 @@ func (s *liveSession) launch(again bool) (io.ReadWriteCloser, error) {
 	}
 	exited := make(chan struct{})
 	s.mu.Lock()
-	s.stdinW, s.exited = stdinW, exited
+	s.stdinW, s.exited, s.gone = stdinW, exited, false
 	s.mu.Unlock()
 	go func() {
 		code, rerr := run()
+		s.mu.Lock()
+		s.exitCode, s.gone = code, true
+		if rerr != nil {
+			s.harnessErr = rerr.Error()
+		} else if code == dockerx.ExitKilled && p.Plan.Harness.Host == nil && s.agentCtx.Err() == nil {
+			s.harnessErr = p.exitWords(s.agentCtx, code)
+		}
+		s.mu.Unlock()
 		_ = stdoutW.Close()
 		_ = stdinR.Close()
+		if harnessExitHook != nil {
+			harnessExitHook()
+		}
 		_ = stderrFile.Close()
 		s.redact.File(s.stderrPath)
 		s.mu.Lock()
-		s.exitCode = code
-		if rerr != nil {
-			s.harnessErr = rerr.Error()
-		}
 		restarting := s.restarting
 		close(exited)
 		s.mu.Unlock()
@@ -1250,6 +1285,9 @@ func (s *liveSession) restartOnRenewal(ctx context.Context) error {
 	case <-rctx.Done():
 		return fmt.Errorf("restart on the renewed token: the harness did not exit: %w", rctx.Err())
 	}
+	s.mu.Lock()
+	s.gone = false
+	s.mu.Unlock()
 	if ended, _ := s.Ended(); ended {
 		return session.ErrEnded
 	}
@@ -1409,8 +1447,9 @@ func (s *liveSession) handle(ev adapter.Event) {
 		}
 	case adapter.EventToolResult:
 		// A session's transcript keeps the result's raw line; its text
-		// says only what the event is, never what the tool returned.
-		s.emit(session.Event{Kind: session.KindOther, Text: string(ev.Kind), Raw: ev.Raw})
+		// says only what the event is, never what the tool returned. The
+		// result is whole.
+		s.emitAs(session.Event{Kind: session.KindOther, Text: string(ev.Kind), Raw: ev.Raw}, partWhole)
 	case adapter.EventPermissionGranted:
 		s.emit(session.Event{Kind: session.KindPermissionGranted, Text: ev.Text, Raw: ev.Raw})
 	case adapter.EventPermissionDenied:
@@ -1581,29 +1620,108 @@ func (s *liveSession) watch() {
 }
 
 // emit records an event (redacted) and delivers it to the consumer.
-func (s *liveSession) emit(ev session.Event) {
-	ev.Time = time.Now().UTC()
-	ev.Text = s.redact.String(ev.Text)
-	if len(ev.Raw) > 0 {
-		raw := []byte(ev.Raw)
-		if s.p.Plan.Capabilities.Desktop.HasComputerUse() {
-			raw = dropImages(raw)
-		}
-		ev.Raw = json.RawMessage(s.redact.String(string(raw)))
+func (s *liveSession) emit(ev session.Event) { s.emitAs(ev, partOf(ev.Kind)) }
+
+// part is how an event stands to the reply the harness is streaming.
+type part int
+
+const (
+	// partWhole ends the reply, or is no part of one: nothing after it goes
+	// on from a chunk before it.
+	partWhole part = iota
+	// partPiece can hold a piece of the reply, of the model's reasoning or
+	// of a call's arguments.
+	partPiece
+	// partAside is said by someone else, at any moment of the reply.
+	partAside
+)
+
+// partOf is the part an event of a kind has.
+func partOf(k session.Kind) part {
+	switch k {
+	case session.KindAssistantText, session.KindOther:
+		// KindOther is where the harness's reasoning and the pieces of a
+		// call's arguments pass, in Raw.
+		return partPiece
+	case session.KindSteer, session.KindInputAdded, session.KindOverseer, session.KindNotice, session.KindQuestion, session.KindTell:
+		return partAside
 	}
+	return partWhole
+}
+
+// emitAs is emit for an event whose part its kind alone does not say.
+//
+// A secret value the harness streams in pieces is masked in each. The
+// receipt takes its events from kept, where a piece that ends in what could
+// be the start of a value waits, and what came after it behind it, until the
+// next piece or the end of the reply decides. The consumer takes them from
+// pieces, where one waits for pieceHold at most, since someone may be
+// reading; every event that is no piece leaves at once, behind the pieces
+// that waited.
+func (s *liveSession) emitAs(ev session.Event, as part) {
+	ev.Time = time.Now().UTC()
+	if len(ev.Raw) > 0 && s.p.Plan.Capabilities.Desktop.HasComputerUse() {
+		ev.Raw = dropImages(ev.Raw)
+	}
+	s.emitMu.Lock()
+	defer s.emitMu.Unlock()
 	s.mu.Lock()
 	if s.ended && ev.Kind != session.KindSessionEnd {
 		s.mu.Unlock()
 		return
 	}
-	s.log = append(s.log, ev)
 	if ev.Kind == session.KindAssistantText || ev.Kind == session.KindToolCall || ev.Kind == session.KindUserTurn {
 		s.lastActivity = time.Now()
 	}
-	if s.eventsFile != nil {
-		if b, err := json.Marshal(ev); err == nil {
-			_, _ = s.eventsFile.Write(append(b, '\n'))
-		}
+	if s.pieces == nil {
+		s.pieces, s.kept = s.redact.stream(pieceHold), s.redact.stream(0)
+	}
+	shown, kept := ev, ev
+	show, keep := func() { s.ready = append(s.ready, shown) }, func() { s.record(kept) }
+	switch as {
+	case partPiece:
+		s.pieces.Add(ownText(&shown), (*[]byte)(&shown.Raw), show)
+		s.kept.Add(ownText(&kept), (*[]byte)(&kept.Raw), keep)
+	case partAside:
+		s.pieces.Release()
+		show()
+		s.kept.Add(nil, nil, keep)
+	default:
+		s.pieces.Flush()
+		show()
+		s.kept.Flush()
+		keep()
+	}
+	s.sendReady()
+}
+
+// ownText is the text of an event that is itself a piece of the reply: any
+// other says in its text what it is.
+func ownText(ev *session.Event) *string {
+	if ev.Kind == session.KindAssistantText {
+		return &ev.Text
+	}
+	return nil
+}
+
+// letGoPieces sends the chunks that have waited long enough for an event
+// after them: the harness paused, and someone may be reading.
+func (s *liveSession) letGoPieces() {
+	s.emitMu.Lock()
+	defer s.emitMu.Unlock()
+	s.mu.Lock()
+	s.pieces.LetGo()
+	s.sendReady()
+}
+
+// sendReady delivers the events that are ready, masked. emitMu and mu are
+// held; mu is released before the first send.
+func (s *liveSession) sendReady() {
+	s.pieces.Watch(s.letGoPieces)
+	ready := s.ready
+	s.ready = nil
+	for i := range ready {
+		s.mask(&ready[i])
 	}
 	s.mu.Unlock()
 	// Ordered against End's close of the channel: a send that loses the
@@ -1611,12 +1729,40 @@ func (s *liveSession) emit(ev session.Event) {
 	// leaves when done closes, which End does before it closes events.
 	s.eventsMu.RLock()
 	defer s.eventsMu.RUnlock()
-	if s.eventsClosed {
-		return
+	for _, ev := range ready {
+		if s.eventsClosed {
+			return
+		}
+		select {
+		case s.events <- ev:
+		case <-s.done:
+		}
 	}
-	select {
-	case s.events <- ev:
-	case <-s.done:
+}
+
+// mask masks the values that are whole in one event.
+func (s *liveSession) mask(ev *session.Event) {
+	ev.Text = s.redact.String(ev.Text)
+	ev.Detail = s.redact.String(ev.Detail)
+	if len(ev.Raw) > 0 {
+		ev.Raw = json.RawMessage(s.redact.String(string(ev.Raw)))
+	}
+}
+
+// record keeps one event, masked, in the events receipt and, when the
+// transcript shows it, in the log, without the harness's line: a tool's
+// results would otherwise fill the memory of a long session. mu is held.
+func (s *liveSession) record(ev session.Event) {
+	s.mask(&ev)
+	if session.InTranscript(ev.Kind) {
+		line := ev
+		line.Raw = nil
+		s.log = append(s.log, line)
+	}
+	if s.eventsFile != nil {
+		if b, err := json.Marshal(ev); err == nil {
+			_, _ = s.eventsFile.Write(append(b, '\n'))
+		}
 	}
 }
 
@@ -2032,11 +2178,16 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 		if finish && s.p.Plan.Harness.ResultKind == "json" {
 			_ = s.turn(ctx, "Reply now with your final result as JSON matching the declared output schema, and nothing else.", true)
 		}
+		reason := session.EndQuit
 		if finish {
-			s.endWith(session.EndFinished)
-		} else {
-			s.endWith(session.EndQuit)
+			reason = session.EndFinished
 		}
+		s.mu.Lock()
+		if s.gone && !s.restarting {
+			reason = session.EndHarness
+		}
+		s.mu.Unlock()
+		s.endWith(reason)
 	}
 	_, exited := s.harness()
 	select {
@@ -2060,18 +2211,21 @@ func (s *liveSession) End(ctx context.Context, finish bool) (*receipt.Envelope, 
 	if s.eventsFile != nil {
 		_ = s.eventsFile.Close()
 	}
-	if logs, lerr := s.d.Logs(ctx, containerName(s.runID, "gateway"), 2000); lerr == nil && logs != "" {
+	// The receipts are the point of ending: the logs are collected whole,
+	// under a context that survives a cancelled end, before the teardown.
+	keep := context.WithoutCancel(ctx)
+	if logs, lerr := s.d.Logs(keep, containerName(s.runID, "gateway"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(s.rd.receiptsDir, "gateway.log"), []byte(s.redact.String(logs)), 0o644)
 	}
-	if logs, lerr := s.d.Logs(ctx, containerName(s.runID, "proxy"), 2000); lerr == nil && logs != "" {
+	if logs, lerr := s.d.Logs(keep, containerName(s.runID, "proxy"), dockerx.LogsAll); lerr == nil && logs != "" {
 		_ = os.WriteFile(filepath.Join(s.rd.receiptsDir, "proxy.log"), []byte(s.redact.String(logs)), 0o644)
 	}
 	copyHostLogs(s.rd, s.env)
 	s.rd.desktop.writeLines(s.env)
-	collectBrowseProxyLog(ctx, s.d, s.rd, s.env)
+	collectBrowseProxyLog(keep, s.d, s.rd, s.env)
 	copyBrowserOut(s.rd, s.p.Stderr)
 	// The harness is gone, so the servers save nothing more.
-	s.copyShareOut(context.WithoutCancel(ctx))
+	s.copyShareOut(keep)
 	writeMeta(s.rd.receiptsDir, s.runID, s.p, s.start, "")
 	daemon := daemonLine(s.rd)
 	if s.rd.pdfLedger != "" {

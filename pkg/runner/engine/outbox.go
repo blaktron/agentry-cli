@@ -70,7 +70,7 @@ func prepareShareOut(p Params, rd *runDirs) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("the share outbox: %w", err))
 	}
-	if err := gatewayCanMount(dir, gatewayOS); err != nil {
+	if err := CheckMountable(dir, gatewayOS); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("the share outbox %s: %w", dir, err))
 	}
 	stderr := p.Stderr

@@ -402,7 +402,10 @@ func TestAServerRecordSubmitWouldLookUpAgainIsUnresolved(t *testing.T) {
 		s    mcpinstall.VulnStatus
 		want bool
 	}{
+		{mcpinstall.VulnStatus{Status: "not_affected", CheckedAt: now.Add(-time.Hour)}, false},
 		{mcpinstall.VulnStatus{Status: "safe", CheckedAt: now.Add(-time.Hour)}, false},
+		{mcpinstall.VulnStatus{Status: "cleared", CheckedAt: now.Add(-time.Hour)}, true},
+		{mcpinstall.VulnStatus{Status: "not_affected", CheckedAt: now.Add(-25 * time.Hour)}, true},
 		{mcpinstall.VulnStatus{Status: "vulnerable", CheckedAt: now.Add(-time.Hour)}, false},
 		{mcpinstall.VulnStatus{Status: "safe", CheckedAt: now.Add(-25 * time.Hour)}, true},
 		{mcpinstall.VulnStatus{Status: "safe", CheckedAt: now.Add(-23*time.Hour - 30*time.Minute)}, true},
@@ -489,12 +492,14 @@ func TestServerRecordsCarryTheCheckDateAndPlainWords(t *testing.T) {
 	rr := registryRules(&Prepared{Servers: []mcpinstall.VulnStatus{
 		{Ref: "npm:a@1", Status: "safe", CheckedAt: at},
 		{Ref: "npm:b@1", Status: "unreachable", Err: "registry answered 502"},
+		{Ref: "npm:c@1", Status: "not_affected", CheckedAt: at},
+		{Ref: "npm:d@1", Status: "cleared", CheckedAt: at},
 	}})
-	if len(rr.Servers) != 2 {
+	if len(rr.Servers) != 4 {
 		t.Fatalf("servers: %+v", rr.Servers)
 	}
 	b, err := json.Marshal(rr.Servers)
-	if err != nil || !strings.Contains(string(b), `"status":"safe","checkedAt":"2026-10-18T09:00:00Z"`) || strings.Count(string(b), "checkedAt") != 1 {
+	if err != nil || !strings.Contains(string(b), `"status":"safe","checkedAt":"2026-10-18T09:00:00Z"`) || !strings.Contains(string(b), `"status":"not_affected","checkedAt"`) || strings.Count(string(b), "checkedAt") != 3 {
 		t.Fatalf("JSON: %s %v", b, err)
 	}
 	if got, want := rr.Servers[0].Words(), "no known advisories (checked 2026-10-18)"; got != want {
@@ -502,6 +507,12 @@ func TestServerRecordsCarryTheCheckDateAndPlainWords(t *testing.T) {
 	}
 	if got, want := rr.Servers[1].Words(), "not checked: no answer from the registry (registry answered 502)"; got != want {
 		t.Fatalf("unreachable: %q, want %q", got, want)
+	}
+	if got, want := rr.Servers[2].Words(), rr.Servers[0].Words(); got != want {
+		t.Fatalf("not_affected: %q, want %q", got, want)
+	}
+	if got, want := rr.Servers[3].Words(), `an answer this CLI does not know ("cleared")`; got != want {
+		t.Fatalf("an unknown status: %q, want %q", got, want)
 	}
 }
 

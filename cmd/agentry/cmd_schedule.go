@@ -1231,7 +1231,7 @@ func scheduleFire(cmd *cobra.Command, id string) error {
 			_ = store.SaveState(id, st)
 		}
 		_, _ = fmt.Fprintf(errOut, "schedule %s: nothing due\n", id)
-		return endIfDone(store, sc, st, now, errOut)
+		return endIfDone(store, id, now, errOut)
 	}
 	won, err := store.Claim(id, run)
 	if err != nil {
@@ -1247,7 +1247,7 @@ func scheduleFire(cmd *cobra.Command, id string) error {
 		// schedule's count of runs is not.
 		_ = store.SaveState(id, st)
 		_ = store.AppendFire(id, schedule.Fire{Occurrence: run, Started: now, Ended: now, Outcome: schedule.Failed, ExitCode: engine.ExitPolicy, Message: reason})
-		_ = endIfDone(store, sc, st, run, errOut)
+		_ = endIfDone(store, id, run, errOut)
 		return heldError(reason, unsafe)
 	}
 	st.Runs++
@@ -1261,7 +1261,7 @@ func scheduleFire(cmd *cobra.Command, id string) error {
 	if err := store.AppendFire(id, rec); err != nil {
 		_, _ = fmt.Fprintf(errOut, "warning: record the run: %v\n", err)
 	}
-	_ = endIfDone(store, sc, st, run, errOut)
+	_ = endIfDone(store, id, run, errOut)
 	if rec.Outcome != schedule.Ran {
 		return &exitError{code: max(rec.ExitCode, 1), err: fmt.Errorf("scheduled run of %s failed: %s", sc.Ref, rec.Message)}
 	}
@@ -1269,11 +1269,29 @@ func scheduleFire(cmd *cobra.Command, id string) error {
 }
 
 // endIfDone marks a schedule ended, and removes its alarm, once its
-// calendar has no occurrence after t or it has made all its runs. A
-// signed-out schedule's sealed keys go with it, and linger with the last
-// one, last of all: turning linger off while nobody is signed in stops
-// the user manager this fire runs in.
-func endIfDone(store schedule.Store, sc schedule.Schedule, st schedule.State, t time.Time, errOut io.Writer) error {
+// calendar has no occurrence after t or it has made all its runs. It
+// decides from the schedule and the state as they are now: a run can take
+// hours, and a person who gave the schedule a new repeat meanwhile has one
+// that goes on. A signed-out schedule's sealed keys go with it, and linger
+// with the last one, last of all: turning linger off while nobody is signed
+// in stops the user manager this fire runs in.
+func endIfDone(store schedule.Store, id string, t time.Time, errOut io.Writer) error {
+	unlock, err := store.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	sc, err := store.Get(id)
+	if errors.Is(err, schedule.ErrNotFound) {
+		return nil // removed during its run, its alarm and its keys with it
+	}
+	if err != nil {
+		return err
+	}
+	st, err := store.State(id)
+	if err != nil {
+		return err
+	}
 	if _, ok := sc.When.Next(t); ok && sc.When.Remaining(st.Runs) != 0 {
 		return nil
 	}
@@ -1281,12 +1299,29 @@ func endIfDone(store schedule.Store, sc schedule.Schedule, st schedule.State, t 
 	if err := store.SaveState(sc.ID, st); err != nil {
 		return err
 	}
-	err := removeAlarm(sc.ID)
+	err = removeAlarm(sc.ID)
 	if sc.SignedOut {
 		err = errors.Join(err, dropCredential(store, sc.ID))
 		releaseLinger(nil, errOut, store)
 	}
 	return err
+}
+
+// keepEdit writes an edited schedule, with its state when the edit gave it a
+// new repeat: the two at once, so a run of it that ends meanwhile reads
+// both or neither.
+func keepEdit(store schedule.Store, sc schedule.Schedule, st schedule.State, newRepeat bool) error {
+	unlock, err := store.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if newRepeat {
+		if err := store.SaveState(sc.ID, st); err != nil {
+			return err
+		}
+	}
+	return store.Save(sc)
 }
 
 // installAlarmUnlessIdle writes sc's alarm unless it is paused or has
@@ -1680,6 +1715,7 @@ func newScheduleEditCmd() *cobra.Command {
 			}
 			f := cmd.Flags()
 			now := scheduleNow()
+			st, _ := store.State(sc.ID)
 			if when.given() {
 				r, err := when.recurrence(now)
 				if err != nil {
@@ -1687,11 +1723,7 @@ func newScheduleEditCmd() *cobra.Command {
 				}
 				sc.When = r
 				// A new repeat counts from now; what is past stays handled.
-				st, _ := store.State(sc.ID)
 				st.Ended, st.Last, st.Runs = false, now, 0
-				if err := store.SaveState(sc.ID, st); err != nil {
-					return err
-				}
 			} else if f.Changed("zone") || f.Changed("until") || f.Changed("times") || f.Changed("at") {
 				return errors.New("give the whole repeat again (--daily, --weekly … with --zone, --until or --times)")
 			}
@@ -1750,7 +1782,6 @@ func newScheduleEditCmd() *cobra.Command {
 			}
 			turnOn := f.Changed("signed-out") && signedOut && !sc.SignedOut
 			turnOff := f.Changed("signed-out") && !signedOut && sc.SignedOut
-			st, _ := store.State(sc.ID)
 			// A signed-out schedule that ended lost its sealed keys; given a
 			// new repeat, it is sealed and probed again like a new one.
 			reseal := sc.SignedOut && !turnOff && !st.Ended && !credentialKept(store, sc.ID)
@@ -1788,7 +1819,7 @@ func newScheduleEditCmd() *cobra.Command {
 					return err
 				}
 			}
-			if err := store.Save(sc); err != nil {
+			if err := keepEdit(store, sc, st, when.given()); err != nil {
 				if turnOn || reseal {
 					_ = dropCredential(store, sc.ID)
 				}
@@ -1852,6 +1883,11 @@ func newSchedulePauseCmd(pause bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			unlock, err := store.Lock()
+			if err != nil {
+				return err
+			}
+			defer unlock()
 			sc, err := store.Get(args[0])
 			if err != nil {
 				return err

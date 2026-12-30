@@ -283,7 +283,8 @@
             "TestInitFromSkillWithAnswers",
             "TestAskCapabilitiesUsesHintsAsDefaults",
             "TestInitFromServerJSON",
-            "TestInitFromGuards"
+            "TestInitFromGuards",
+            "TestInitTakesANameOfTheManifestsLength"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -1853,6 +1854,7 @@
           "path": "cmd/agentry/cmd_runhost_job_test.go",
           "tests": [
             "TestARunhostJobsSecretsLeaveNoFileBehind",
+            "TestARunhostMasksAJobsValuesInsideJSON",
             "TestARunhostJobRunsAndLeavesOnlyItsSealedOutput",
             "TestTheRunhostHoldsTheJobsNamesToTheArchive",
             "TestARunhostJobNeedsTheGVisorPolicy",
@@ -2008,6 +2010,19 @@
             "TestASignedOutScheduleSealsItsDestinationsCredentials",
             "TestAnEndedSignedOutScheduleKeepsNoSealedKeysThroughAnEdit",
             "TestARunTakesNoDefaultSetWhenToldNone"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "cmd/agentry/cmd_schedule_during_run_test.go",
+          "tests": [
+            "TestARunEndsTheScheduleAsItIsWhenTheRunEnds",
+            "TestARefusedEditLeavesTheStateAsItWas"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -2235,6 +2250,7 @@
             "TestDoctorWarnsOnAPlainHTTPModelEndpoint",
             "TestDoctorWarnsOnACustomModelWithNoContextWindow",
             "TestDoctorRatesDeclaredServersAsTheGate",
+            "TestDoctorReportsNoAdvisoriesOnlyWhereTheRegistrySaidSo",
             "TestDoctorChecksAModelSignInInItsStore"
           ],
           "fuzz": [],
@@ -2332,6 +2348,7 @@
           "path": "cmd/agentry/config_test.go",
           "tests": [
             "TestConfigRoundTripAndPermissions",
+            "TestSaveCLIConfigReplacesTheFileWhole",
             "TestLoadCLIConfigMissingFile",
             "TestUpsertAndFindRegistry",
             "TestCredentialForEnvOverrideWins",
@@ -2342,7 +2359,8 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "source/file contract",
+            "explicit skip"
           ]
         },
         {
@@ -2983,6 +3001,34 @@
           "dependencyHints": [
             "HTTP transport",
             "source/file contract",
+            "real-time wait"
+          ]
+        }
+      ]
+    },
+    {
+      "owner": "internal/secretmask",
+      "behavior": "A run's secret values found in what the run writes: in plain text, as JSON writes them, and in text a harness streams in pieces",
+      "disposition": "retain",
+      "files": [
+        {
+          "path": "internal/secretmask/secretmask_test.go",
+          "tests": [
+            "TestSpellingsCoverAValueInsideJSON",
+            "TestStreamMasksAValueInPieces",
+            "TestStreamMasksAnEscapedValueInPieces",
+            "TestStreamMasksEverySpellingAtEverySplit",
+            "TestStreamHoldsNothingWithoutAStartOfAValue",
+            "TestStreamHoldsAnEntryForTheLimitAtMost",
+            "TestStreamLetsGoByItself",
+            "TestStreamWithoutALimitWaitsForWhatFollows",
+            "TestStreamFollowsAValueAcrossWhatStandsBetween",
+            "TestStreamMasksTheTextAndItsLine"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
             "real-time wait"
           ]
         }
@@ -3651,13 +3697,18 @@
             "TestEnsureSkillFrontmatterEmptySummaryFallsBackToName",
             "TestUpsertAgentsMDSectionAppendAndReplace",
             "TestUpsertAgentsMDSectionPreservesOtherContent",
+            "TestAgentsMDSectionKeepsTextBelow",
+            "TestAgentsMDSectionKeepsAnEditedSection",
+            "TestRemoveAgentsMDSection",
+            "TestWriteAgentsMDTreeReplacesTheFileWhole",
             "TestWriteClaudeSkillTreeBody"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "source/file contract",
+            "explicit skip"
           ]
         },
         {
@@ -3699,6 +3750,7 @@
             "TestDiffCapabilitiesIdentical",
             "TestUndeclaredVsExplicitNone",
             "TestInstallStateRoundTrip",
+            "TestSaveReplacesTheStateWhole",
             "TestSnapshotAndDiffOfServerEnv",
             "TestCapabilitiesInvertsSnapshot",
             "TestMalformedServerIDStillReasks",
@@ -3747,6 +3799,7 @@
             "TestTheTaskSaysWhatTheBuildHas",
             "TestABuildWithTheWebGrantsItsToolsAlone",
             "TestBuildRefusals",
+            "TestABuildThatFindsNothingNewIsNotAFailure",
             "TestCollectRefusesLinksInTheReports",
             "TestBuildNamesAWorkDirectoryItCouldNotDelete",
             "TestABuildRemovesWhatAKilledBuildLeftInItsWorkDirectory",
@@ -5485,6 +5538,16 @@
           "dependencyHints": []
         },
         {
+          "path": "pkg/runner/adapter/lines_test.go",
+          "tests": [
+            "TestSessionsSayALineWasTooLong"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": []
+        },
+        {
           "path": "pkg/runner/adapter/notes_test.go",
           "tests": [
             "TestCompactionNotesOnlyForTheDefaultHarness",
@@ -6274,7 +6337,8 @@
             "TestAURLQuestionIsNamedInTheInputs",
             "TestAnUnreviewedAgentIsToldNothingReadsThePagesFirst",
             "TestTheSettingsLineGoesWithTheSettingsTools",
-            "TestAHarnessThatRunsCallsTogetherSaysSoWithoutGrowingThePrompt"
+            "TestAHarnessThatRunsCallsTogetherSaysSoWithoutGrowingThePrompt",
+            "TestTheCredentialsLineGrantsOnlyWhatTheRunHolds"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -6440,6 +6504,7 @@
             "TestAFindingIsNamedAndRefused",
             "TestCheckHoldsTheMalwareCheckToItsVocabulary",
             "TestRunFailures",
+            "TestAReportAtTheCapOfTheTreeAndOfGitIsTaken",
             "TestStage",
             "TestAStagedDocumentTheReportLeavesOutIsNotDecoded",
             "TestRunHoldsAnArchivesMembersToIt",
@@ -6788,7 +6853,8 @@
             "TestCLILogs",
             "TestRunSpecArgsRelabel",
             "TestRunSpecArgsHardening",
-            "TestRunSpecMountsLabelledAnonymousVolumes"
+            "TestRunSpecMountsLabelledAnonymousVolumes",
+            "TestExitCodesOfTheEngineAndOfTheContainer"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -7089,7 +7155,7 @@
             "TestGatewaySeesWindowsPathsItCanCheck",
             "TestGatewayReplacerIsTheReplacerOffWindows",
             "TestCodexConfigHoldsAWindowsPathTOMLCanRead",
-            "TestGatewayCanMount",
+            "TestCheckMountable",
             "TestRunRefusesAUNCRunnerHomeOnWindows"
           ],
           "fuzz": [],
@@ -7361,6 +7427,8 @@
             "TestRunsInUseNamesTheRunsALiveProcessHolds",
             "TestSweepRemovesTheNetworksOfARunKilledBeforeItsContainers",
             "TestSweepRemovesTheContainersOfARunItsLockProvesDead",
+            "TestSweepRemovesARunOfAServiceContainerThatWasReplaced",
+            "TestADeadRunIsNotForgottenWhileItsContainersStand",
             "TestSweepReachesTheRunsOfEveryInstallInTheRunnerHome"
           ],
           "fuzz": [],
@@ -7378,6 +7446,7 @@
           "path": "pkg/runner/engine/sweep_test.go",
           "tests": [
             "TestSweepRemovesOnlyWhatADeadRunLeft",
+            "TestSweepRemovesTheRelaysOfADeadRun",
             "TestRunSweepsBeforeItBuilds",
             "TestStartSessionSweepsBeforeItBuilds",
             "TestSweepRemovesTheSourceNetworkOfARunKilledMidFetch"
@@ -7889,6 +7958,18 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/stageinputs_test.go",
+          "tests": [
+            "TestAnInputsPlaceIsNeverTakenTwice"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/voice_test.go",
           "tests": [
             "TestVoiceIsStagedGrantedAndNamed",
@@ -8139,6 +8220,21 @@
       "disposition": "retain",
       "files": [
         {
+          "path": "pkg/runner/engine/agentexit_test.go",
+          "tests": [
+            "TestAnAgentKilledForMemorySaysSo",
+            "TestASessionWhoseAgentIsKilledSaysSo",
+            "TestEndingRightAfterTheHarnessDiedIsTheHarnesssEnd"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "real-time wait"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/agentryharness_session_test.go",
           "tests": [
             "TestASessionOnTheRunnersOwnHarness",
@@ -8209,6 +8305,7 @@
           "tests": [
             "TestAPackageServerReadsItsTokenFolderAndARenewalRewritesIt",
             "TestARefusedRenewalIsSaidAndAskedAgain",
+            "TestTheRunsEndStopsTheRenewerWhateverIsDue",
             "TestAnAccessTokenOutsideItsShapeIsNotHandedOver",
             "TestAPackageServerWithNoConnectionRefusesTheRunByName",
             "TestRenewAt",
@@ -8391,6 +8488,32 @@
           ]
         },
         {
+          "path": "pkg/runner/engine/logreceipts_test.go",
+          "tests": [
+            "TestARunKeepsItsWholeLogs",
+            "TestASessionKeepsItsWholeLogs"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/longline_test.go",
+          "tests": [
+            "TestAHarnessLineTooLongEndsTheRun"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)",
+            "source/file contract"
+          ]
+        },
+        {
           "path": "pkg/runner/engine/managed_test.go",
           "tests": [
             "TestRunRefusesAnUnsafePlanAManagedLockForbids",
@@ -8490,13 +8613,40 @@
             "TestRedactionNoteReadsServerScopedSecrets",
             "TestRedactorMasksTheGatewaysPartialMask",
             "TestGatewaySecretListingKeepsNoCharacterOfTheValue",
-            "TestRedactorMasksARemoteServersBearer"
+            "TestRedactorMasksARemoteServersBearer",
+            "TestRedactorMasksAValueInsideJSON",
+            "TestARunsEventsMaskAValueStreamedInPieces",
+            "TestASessionsChunksMaskAValueInPieces",
+            "TestChunksLeaveAtOnceWhateverTheRunsToken",
+            "TestASplitValueIsMaskedInEverySpelling",
+            "TestAChunkNeverWaitsForGood",
+            "TestAPauseInsideAValueLeavesNoPieceInARunsFiles",
+            "TestAPauseInsideAValueLeavesNoPieceInASessionsFiles",
+            "TestAToolsResultNeverWaits",
+            "TestChunksThatWaitKeepTheirOrder"
           ],
           "fuzz": [],
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": [
-            "source/file contract"
+            "docker interface (real or fake)",
+            "source/file contract",
+            "real-time wait"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/refusedtools_test.go",
+          "tests": [
+            "TestAToolTheGatewayCannotServeIsNamedAndTheRunGoesOn",
+            "TestOnlyTheGatewaysOwnLineNamesARefusedTool",
+            "TestAGatewayThatStopsOnAToolNamesItAndItsServer",
+            "TestTheServerOfAToolTheGatewayStoppedOnIsFoundByItsListing"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "docker interface (real or fake)"
           ]
         },
         {
@@ -8576,6 +8726,20 @@
           "tests": [
             "TestARunsSystemPromptSaysItIsAutonomous",
             "TestASessionsSystemPromptSaysItIsInteractive"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
+        },
+        {
+          "path": "pkg/runner/engine/secretsfile_test.go",
+          "tests": [
+            "TestASecretTheFileCannotCarryStopsTheRun",
+            "TestSecretLines",
+            "TestAServerStartedWithoutItsSecretStopsTheRun"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -8759,6 +8923,7 @@
             "TestARunThatWindsDownIsToldItsLimits",
             "TestTheLimitsAreSaidInOneSentence",
             "TestTheLastAskComesBeforeTheLimitWithItsOwnAllowance",
+            "TestAWindDownsMessagesWaitForTheirTimesAndAreRecordedFirst",
             "TestARunToldToFinishIsNotAskedAboutItsOpenSteps",
             "TestAHarnessStartedAgainIsNotToldTwice",
             "TestAnAnswerToTheLastAskWithAnOpenStepIsATimeout",
@@ -9603,7 +9768,8 @@
         {
           "path": "pkg/runner/localrun/persistent_installed_test.go",
           "tests": [
-            "TestAnInstalledReleaseRunsUnderItsOwnAttestation"
+            "TestAnInstalledReleaseRunsUnderItsOwnAttestation",
+            "TestASegmentTakesItsServersFromTheRosterAlone"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -10457,6 +10623,7 @@
             "TestTaskToolsRefuseWhatTheyDoNotTake",
             "TestAHeartbeatNotAgreedToFiresNothing",
             "TestATaskStillRunningSkipsItsNextTime",
+            "TestATaskRefusedWhenItIsDueIsRecorded",
             "TestOneHeartbeatPerAgent",
             "TestAFailedTaskTurnIsRecordedAsFailed",
             "TestATaskTellsThePersonApartFromItsWork"
@@ -10655,6 +10822,7 @@
             "TestStopFromAMessengerInterruptsTheTurn",
             "TestApprovalNeverAnsweredFromAMessenger",
             "TestMessengerReplyMaskedBeforeSplit",
+            "TestMaskValuesInsideJSON",
             "TestMessengerOutboundRateCapped",
             "TestMessengerReceiptsEveryMessage",
             "TestPolicyRefusesAMessenger",
@@ -10996,6 +11164,7 @@
           "tests": [
             "TestCheckSecretNameAndValue",
             "TestAStoredSecretIsAnEntryWhoseValueStaysInTheKeychain",
+            "TestAStoredSecretIsInASegmentsSecretsFileAlone",
             "TestASecretIsRefusedWhereItCannotBeKept",
             "TestRosterReachesEveryGateWithAStoredSecret",
             "TestASecretWithNoValueRefusesTheSegment",
@@ -11118,6 +11287,19 @@
             "docker interface (real or fake)",
             "source/file contract",
             "real-time wait"
+          ]
+        },
+        {
+          "path": "pkg/runner/persistent/transcript_test.go",
+          "tests": [
+            "TestTheTranscriptsLastEntries",
+            "TestTheTranscriptsStartIsNotRead"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
           ]
         },
         {
@@ -11706,7 +11888,8 @@
         {
           "path": "pkg/runner/session/transcript_test.go",
           "tests": [
-            "TestATranscriptReadsTheSameForARunAndASessionButForItsLastLine"
+            "TestATranscriptReadsTheSameForARunAndASessionButForItsLastLine",
+            "TestInTranscriptIsWhatTheTranscriptShows"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -12325,6 +12508,8 @@
             "TestPinFilesTellRegistryAddressesApart",
             "TestLegacyPinsAreCarriedOver",
             "TestPinRoundTrip",
+            "TestAPinFileWithoutAKeyIsRefused",
+            "TestPinnedKeysAreReplacedWhole",
             "TestPinAtLogin",
             "TestVerifyAttestationVerifiedAndPinning",
             "TestVerifyAttestationUnsigned",
@@ -12403,6 +12588,18 @@
           "benchmarks": [],
           "fixtureEntryPoint": false,
           "dependencyHints": []
+        },
+        {
+          "path": "pkg/validate/persistent_test.go",
+          "tests": [
+            "TestAPersistentOnlyReleaseDeclaresNoMCPServers"
+          ],
+          "fuzz": [],
+          "benchmarks": [],
+          "fixtureEntryPoint": false,
+          "dependencyHints": [
+            "source/file contract"
+          ]
         },
         {
           "path": "pkg/validate/unfinished_test.go",
@@ -12802,7 +12999,9 @@
             "TestAClamscanThatDiesLeavesEveryFileUnchecked",
             "TestValidSignature",
             "TestARepositorysInternalsAreCheckedButNeverDetected",
-            "TestARepositorysInternalsCountAgainstTheFileCap",
+            "TestARepositorysInternalsHaveAFileCapOfTheirOwn",
+            "TestAnArchivedRepositorysTreeIsReadPastItsInternals",
+            "TestCapPool",
             "TestInRepository",
             "TestTheScanRecordIsWrittenBeforeAnyDecoderRuns",
             "TestADecodeThatKeepsMembersCopiesEachReadMemberAsItWas"
@@ -13771,6 +13970,7 @@
             "TestRelayCredentialIsAPairingDocumentAlone",
             "TestRelayCertificateIsAlwaysVerified",
             "TestRelayPairingShowsTheRelaysCode",
+            "TestRelayPairsFromTheMomentItHasSignedIn",
             "TestRelayOnlyThePairedBindingBecomesATurn",
             "TestRelayAKindOtherThanSMSPassesStopAsText",
             "TestRelayRenewUnbindAndRejection",
@@ -13943,7 +14143,8 @@
             "TestBrowseTunnelDialsTheAddressItChecked",
             "TestBrowseRefusesWithAReason",
             "TestBrowseAPersonTypedLANSite",
-            "TestBrowseForwardsAPagesPlainHTTP"
+            "TestBrowseForwardsAPagesPlainHTTP",
+            "TestBrowseTriesEveryCheckedAddress"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -14179,6 +14380,7 @@
           "path": "runnerimage/sockfilter/reach_test.go",
           "tests": [
             "TestNothingReadsOrRunsInAContainerThatHoldsARoot",
+            "TestACreateThatJoinsANetworkIsGivenNoOfflineRoot",
             "TestACreateRunsNoHealthcheckCommand",
             "TestAHolderBindsExactlyItsEntrysFolders"
           ],
@@ -15191,6 +15393,7 @@
             "TestAGlobIsRelativeToTheNamedFolder",
             "TestAnInputsSearchReachesTheAgentUnchanged",
             "TestACallsGlobNeverBringsGitBack",
+            "TestGrepSearchesWhatACallNames",
             "TestAPacksManifestIsNotAnAnswer",
             "TestAnAnswerFitsTheResultBudget",
             "TestTheReviewsFindingsStayFixed",
@@ -15371,6 +15574,8 @@
             "TestWebSearchWithThePersonsBraveKey",
             "TestEveryProviderTheImageBuildsSearchesWithThePersonsKey",
             "TestRegistrySearchScansEveryAnswer",
+            "TestTheCheckSaysNoAdvisoriesOnlyWhereTheRegistryDid",
+            "TestTheCheckNamesTheGatesRating",
             "TestRegistrySearchReadsTheMCPServerList",
             "TestTheWebBudgets",
             "TestTheWebToolsAreGrantedOnlyWithWeb",

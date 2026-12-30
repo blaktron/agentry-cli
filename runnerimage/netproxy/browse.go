@@ -130,12 +130,13 @@ func lanAddress(a netip.Addr) bool {
 	return a.IsPrivate() || sharedSpace.Contains(a)
 }
 
-// scopedAddress judges one connection the browser asks for: the host in
-// scope on the port, then the address it resolves to, which is what is
-// dialled. reason is set when it is refused.
-func (p *Proxy) scopedAddress(ctx context.Context, host, port string) (netip.Addr, string) {
+// scopedAddresses judges one connection the browser asks for: the host in
+// scope on the port, then every address it resolves to, in the resolver's
+// order, which are what is dialled. One that is not allowed refuses the
+// host. reason is set when it is refused.
+func (p *Proxy) scopedAddresses(ctx context.Context, host, port string) (addrs []net.IP, reason string) {
 	if ok, why := p.Scope.inScope(host, port); !ok {
-		return netip.Addr{}, why
+		return nil, why
 	}
 	allow := netaddr.Public
 	if p.Scope.private(host) {
@@ -143,9 +144,9 @@ func (p *Proxy) scopedAddress(ctx context.Context, host, port string) (netip.Add
 	}
 	if a, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
 		if !allow(a) {
-			return netip.Addr{}, a.Unmap().String() + " is not a public address"
+			return nil, a.Unmap().String() + " is not a public address"
 		}
-		return a.Unmap(), ""
+		return []net.IP{a.Unmap().AsSlice()}, ""
 	}
 	var res Resolver = net.DefaultResolver
 	if p.Resolver != nil {
@@ -153,24 +154,21 @@ func (p *Proxy) scopedAddress(ctx context.Context, host, port string) (netip.Add
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	addrs, err := res.LookupIPAddr(ctx, host)
+	found, err := res.LookupIPAddr(ctx, host)
 	if err != nil {
-		return netip.Addr{}, "it does not resolve"
+		return nil, "it does not resolve"
 	}
-	if len(addrs) == 0 {
-		return netip.Addr{}, "it resolves to no address"
+	if len(found) == 0 {
+		return nil, "it resolves to no address"
 	}
-	var first netip.Addr
-	for i, ia := range addrs {
+	for _, ia := range found {
 		a, ok := netip.AddrFromSlice(ia.IP)
 		if !ok || !allow(a) {
-			return netip.Addr{}, fmt.Sprintf("it resolves to %s, which is not a public address", ia.IP)
+			return nil, fmt.Sprintf("it resolves to %s, which is not a public address", ia.IP)
 		}
-		if i == 0 {
-			first = a.Unmap()
-		}
+		addrs = append(addrs, a.Unmap().AsSlice())
 	}
-	return first, ""
+	return addrs, ""
 }
 
 // denyBrowse logs a refusal with its host, port and reason, marking one of
@@ -193,7 +191,7 @@ func (p *Proxy) forwardScoped(w http.ResponseWriter, r *http.Request) {
 		p.denyBrowse(w, "http ", host, port, "no host")
 		return
 	}
-	if _, why := p.scopedAddress(r.Context(), host, port); why != "" {
+	if _, why := p.scopedAddresses(r.Context(), host, port); why != "" {
 		p.denyBrowse(w, "http ", host, port, why)
 		return
 	}
@@ -202,7 +200,7 @@ func (p *Proxy) forwardScoped(w http.ResponseWriter, r *http.Request) {
 }
 
 // browseTransport is plain forwarding's transport for a scope: every
-// connection it opens is judged again and dialled at the address checked,
+// connection it opens is judged again and dialled at the addresses checked,
 // so no second answer from the name server slips in between.
 func (p *Proxy) browseTransport() *http.Transport {
 	p.tOnce.Do(func() {
@@ -213,11 +211,11 @@ func (p *Proxy) browseTransport() *http.Transport {
 				if err != nil {
 					return nil, err
 				}
-				a, why := p.scopedAddress(ctx, host, port)
+				addrs, why := p.scopedAddresses(ctx, host, port)
 				if why != "" {
 					return nil, fmt.Errorf("%s: %s", host, why)
 				}
-				return p.dialUpstream(ctx, net.JoinHostPort(a.String(), port))
+				return p.dialChecked(ctx, addrs, port)
 			},
 			DisableCompression:    true,
 			IdleConnTimeout:       90 * time.Second,

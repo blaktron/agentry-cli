@@ -29,7 +29,7 @@ func TestCheckVulnerabilities(t *testing.T) {
 				},
 			})
 		case "npm:@modelcontextprotocol/server-github@2026.1.2":
-			_ = json.NewEncoder(w).Encode(map[string]any{"status": "safe", "advisories": []any{}, "lastCheckedAt": "2026-09-06T10:00:00Z"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "not_affected", "advisories": []any{}, "lastCheckedAt": "2026-09-06T10:00:00Z"})
 		case "pypi:mcp-server-fetch@0.6.2":
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "vulnerable", "maxSeverity": "medium",
 				"advisories": []map[string]any{{"id": "PYSEC-1", "severity": "medium", "summary": "meh"}}})
@@ -54,7 +54,7 @@ func TestCheckVulnerabilities(t *testing.T) {
 	if got[0].Status != "vulnerable" || !got[0].Refuses() || got[0].FixedIn()[0] != "1.2.6" || got[0].Ref != "npm:minimist@1.2.5" {
 		t.Fatalf("minimist: %+v", got[0])
 	}
-	if got[1].Status != "safe" || got[1].Refuses() {
+	if got[1].Status != "not_affected" || !got[1].NoKnownAdvisories() || got[1].Refuses() {
 		t.Fatalf("server-github: %+v", got[1])
 	}
 	if got[2].Status != "vulnerable" || got[2].Refuses() {
@@ -77,13 +77,15 @@ func TestCheckVulnerabilities(t *testing.T) {
 			t.Fatalf("summary %q lacks %q", s, want)
 		}
 	}
-	if contains(s, "safe") {
-		t.Fatalf("summary %q shows the registry's word safe", s)
+	if contains(s, "safe") || contains(s, "not_affected") {
+		t.Fatalf("summary %q shows the registry's status word", s)
 	}
 }
 
-// A person never reads a status word: "safe" is no known advisories at the
-// registry's check date, and every other word has plain words too. The
+// A person never reads a status word: "not_affected", and the "safe" of a
+// registry of an earlier release, are no known advisories at the registry's
+// check date, and every other word has plain words too. Only those two are
+// no known advisories: a status the CLI does not know is said to be one. The
 // JSON keeps the wire value.
 func TestVulnStatusWords(t *testing.T) {
 	at := time.Date(2026, 9, 25, 23, 30, 0, 0, time.FixedZone("x", -3*3600))
@@ -91,7 +93,9 @@ func TestVulnStatusWords(t *testing.T) {
 		s    VulnStatus
 		want string
 	}{
+		{VulnStatus{Status: "not_affected", CheckedAt: at}, "no known advisories (checked 2026-09-26)"},
 		{VulnStatus{Status: "safe", CheckedAt: at}, "no known advisories (checked 2026-09-26)"},
+		{VulnStatus{Status: "not_affected"}, "no known advisories"},
 		{VulnStatus{Status: "safe"}, "no known advisories"},
 		{VulnStatus{Status: "vulnerable", Advisories: []VulnAdvisory{{ID: "GHSA-1", Severity: "high"}}}, "known advisories"},
 		{VulnStatus{Status: "error", Advisories: []VulnAdvisory{{ID: "GHSA-1", Severity: "high"}}}, "the registry's last lookup failed; it last knew advisories"},
@@ -100,18 +104,25 @@ func TestVulnStatusWords(t *testing.T) {
 		{VulnStatus{Status: "unreachable", Err: "dial tcp: refused"}, "not checked: no answer from the registry"},
 		{VulnStatus{Status: StatusRemote}, "not looked up: a remote server is its vendor's running service, not a package version"},
 		{VulnStatus{Status: "fine\x1b[2J"}, `an answer this CLI does not know ("fine\x1b[2J")`},
+		{VulnStatus{Status: "cleared", CheckedAt: at}, `an answer this CLI does not know ("cleared")`},
+		{VulnStatus{CheckedAt: at}, `an answer this CLI does not know ("")`},
 	}
 	for _, c := range cases {
 		if got := c.s.Words(); got != c.want {
 			t.Errorf("%q: Words() = %q, want %q", c.s.Status, got, c.want)
 		}
-		if c.s.Status != "safe" && contains(c.s.Words(), "safe") {
+		if contains(c.s.Words(), "safe") {
 			t.Errorf("%q: Words() = %q says safe", c.s.Status, c.s.Words())
 		}
+		if got, want := c.s.NoKnownAdvisories(), c.s.Status == "not_affected" || c.s.Status == "safe"; got != want {
+			t.Errorf("%q: NoKnownAdvisories() = %v", c.s.Status, got)
+		}
 	}
-	b, err := json.Marshal(VulnStatus{Ref: "npm:x@1", Status: "safe", CheckedAt: at})
-	if err != nil || !contains(string(b), `"status":"safe"`) {
-		t.Fatalf("the JSON keeps the wire value: %s %v", b, err)
+	for _, status := range []string{"not_affected", "safe"} {
+		b, err := json.Marshal(VulnStatus{Ref: "npm:x@1", Status: status, CheckedAt: at})
+		if err != nil || !contains(string(b), `"status":"`+status+`"`) {
+			t.Fatalf("the JSON keeps the wire value: %s %v", b, err)
+		}
 	}
 }
 

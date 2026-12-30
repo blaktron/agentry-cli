@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/blaktron/agentry/pkg/attest"
 
 	"github.com/blaktron/agentry-cli/internal/origin"
+	"github.com/blaktron/agentry-cli/internal/storefile"
 	"github.com/blaktron/agentry-cli/pkg/configdir"
 )
 
@@ -432,6 +434,9 @@ func pinFile(registryURL string) (string, error) {
 		}
 		return "", fmt.Errorf("read the pinned keys under the legacy name: %w", err)
 	}
+	if _, err := parsePins(legacy, data); err != nil {
+		return "", err
+	}
 	if err := writeNewFile(path, data); err != nil {
 		return "", fmt.Errorf("carry the pinned keys over to %s: %w", filepath.Base(path), err)
 	}
@@ -504,9 +509,21 @@ func loadPinnedFile(path string) (KeySet, error) {
 		}
 		return KeySet{}, err
 	}
+	return parsePins(path, data)
+}
+
+// parsePins reads a pin file's content. A file that is there always holds a
+// key, since none is written without one: without a key it is an error, and
+// never the empty set, which would let the next keys fetched be pinned as on
+// first use.
+func parsePins(path string, data []byte) (KeySet, error) {
 	var set KeySet
 	if err := yaml.Unmarshal(data, &set); err != nil {
-		return KeySet{}, fmt.Errorf("pinned keys: %w", err)
+		return KeySet{}, fmt.Errorf("pinned keys: %s: %w", path, err)
+	}
+	if len(set.Keys) == 0 {
+		return KeySet{}, fmt.Errorf("pinned keys: %s holds no signing key: it was cut short or changed. "+
+			"Restore it from a backup, or confirm the registry's keys with its operator, delete the file and log in again to pin them", path)
 	}
 	return set, nil
 }
@@ -520,16 +537,17 @@ func SavePinned(registryURL string, set KeySet) error {
 	return savePinnedFile(path, set)
 }
 
-// savePinnedFile writes one pin file (0600).
+// savePinnedFile writes one pin file (0600), whole or not at all: a write
+// that fails leaves the pins that were there.
 func savePinnedFile(path string, set KeySet) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+	if len(set.Keys) == 0 {
+		return errors.New("no signing key to pin")
 	}
 	data, err := yaml.Marshal(set)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	return storefile.WriteAtomic(path, data)
 }
 
 // PinAtLogin pins the registry's signing keys at login (TOFU). Pinning at

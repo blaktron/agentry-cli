@@ -369,6 +369,8 @@ func TestTheSystemPromptGuidesEachMode(t *testing.T) {
 		for _, want := range []string{
 			"**Autonomous.** Nobody answers while the run works.",
 			"deciding sensibly what they leave open and saying what you assumed.",
+			"A first message that opens like a conversation is still the whole task: no second one comes, so ask nothing.",
+			"Do what you can, say what is missing, and finish; if nothing can be done, end blocked, as above.",
 			"**Interactive.** A session with the person",
 			"Reply to their first message straight away.",
 			"Do not read through your inputs or knowledge before that first reply.",
@@ -491,5 +493,39 @@ func TestAHarnessThatRunsCallsTogetherSaysSoWithoutGrowingThePrompt(t *testing.T
 	const unchanged = "a page at a time: each page ends with a line giving the bytes it holds and the offset to continue from, and you read on by passing that offset."
 	if !strings.Contains(alone, unchanged) {
 		t.Error("the default harness's paragraph changed")
+	}
+}
+
+// TestTheCredentialsLineGrantsOnlyWhatTheRunHolds: which optional secrets a
+// run was given is known only when it starts, so a release that marks one of
+// its own optional leaves the granted names to the engine, and no name is
+// compiled in as granted. A release whose secrets are all required, or whose
+// optional one is a declared server's, keeps its names in the plan.
+func TestTheCredentialsLineGrantsOnlyWhatTheRunHolds(t *testing.T) {
+	line := func(f promptFacts) string {
+		f.caps = capsNone(false)
+		_, after, ok := strings.Cut(systemPrompt(f), "- **Credentials.** ")
+		if !ok {
+			t.Fatal("the prompt has no Credentials line")
+		}
+		line, _, _ := strings.Cut(after, "\n")
+		return line
+	}
+	got := line(promptFacts{secrets: []string{"OPT_KEY", "REQ_KEY"}, optional: []string{"OPT_KEY"}})
+	for _, want := range []string{
+		"This run is granted these secrets, by name: " + spec.PHSecretsGranted + ".",
+		"a run may go without them: OPT_KEY. Not given to this run: " + spec.PHSecretsAbsent + ".",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the line lacks %q: %s", want, got)
+		}
+	}
+	for name, f := range map[string]promptFacts{
+		"all required":                  {secrets: []string{"A_KEY", "REQ_KEY"}},
+		"a server's secret is optional": {secrets: []string{"A_KEY", "REQ_KEY"}, optional: []string{"SERVER_KEY"}},
+	} {
+		if got := line(f); !strings.Contains(got, "granted these secrets, by name: A_KEY, REQ_KEY.") || strings.Contains(got, spec.PHSecretsGranted) {
+			t.Errorf("%s: %s", name, got)
+		}
 	}
 }

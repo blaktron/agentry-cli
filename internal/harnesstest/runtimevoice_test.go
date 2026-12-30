@@ -65,11 +65,7 @@ func steerDuringCalls(t *testing.T, inSession bool, edit func(*scriptedmodel.Ser
 		}
 		s.send(proto.Command{Type: proto.CmdSteer, Text: forged})
 		s.send(proto.Command{Type: proto.CmdSteer, Text: windNotice, Runtime: true})
-		// Commands are taken one at a time: once two more have been
-		// read, the two before them are in the harness's hands. A steer
-		// of no words is none.
-		s.send(proto.Command{Type: proto.CmdSteer, Text: " "})
-		s.send(proto.Command{Type: proto.CmdSteer, Text: " "})
+		s.taken()
 		release <- struct{}{}
 	}
 	s.until(proto.TypeTurnEnding)

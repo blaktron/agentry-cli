@@ -91,6 +91,8 @@ Intro prose.
 
 Old text.
 
+Files: agents/helper
+
 ## other/agent (v2.0.0)
 
 Keep me.
@@ -107,6 +109,130 @@ Keep me.
 	// The replaced section must stay separated from the next heading.
 	if strings.Contains(got, "Files: agents/helper\n## ") {
 		t.Errorf("missing blank line before next section:\n%s", got)
+	}
+}
+
+// TestAgentsMDSectionKeepsTextBelow: an update and a removal take only
+// the lines a section is written with, whatever its summary and tools
+// note, and leave what somebody wrote below them, which no "## " heading
+// or marker need separate from it.
+func TestAgentsMDSectionKeepsTextBelow(t *testing.T) {
+	notes := []string{
+		"",
+		noHostTools,
+		hostToolsLead + "Read, Grep, Glob, Bash(g++:*), Bash(git:*), WebFetch(domain:*.example.com), WebFetch.",
+	}
+	below := map[string]string{
+		"a top-level heading":    "# House rules\n\nNever push to main.\n",
+		"a third-level heading":  "### Notes\n\nAsk Anna first.\n",
+		"plain text":             "Use it for changelogs only.\n",
+		"a list with blank rows": "- one\n- two\n\n\n- three\n",
+		"a line like the note":   hostToolsLead + "Read. Never use Bash.\n",
+		"a line like the files":  "Files: see docs/files.md\n",
+		"another agent":          "## acme/helper-two (v1.0.0)\n\nFiles: agents/helper-two\n\n# Mine\n",
+		"a heading of their own": "## acme/helper (how we use it)\n\nOn Fridays.\n",
+	}
+	for what, text := range below {
+		for _, note := range notes {
+			for _, summary := range []string{"", "Helps out"} {
+				old := "# Project\n\n" + AgentsMDSectionNote("acme", "helper", "1.0.0", summary, "agents/helper", note) + "\n" + text
+				for _, eol := range []string{"\n", "\r\n"} {
+					doc := strings.ReplaceAll(old, "\n", eol)
+					lf := func(b []byte) string { return strings.ReplaceAll(string(b), "\r\n", "\n") }
+
+					updated := UpsertAgentsMDSectionNote([]byte(doc), "acme", "helper", "1.1.0", "Helps more", "agents/helper", note)
+					want := "# Project\n\n" + AgentsMDSectionNote("acme", "helper", "1.1.0", "Helps more", "agents/helper", note) + "\n" + text
+					if lf(updated) != want {
+						t.Errorf("update above %s (note %q, summary %q, eol %q):\ngot  %q\nwant %q", what, note, summary, eol, updated, want)
+					}
+					if again := UpsertAgentsMDSectionNote(updated, "acme", "helper", "1.1.0", "Helps more", "agents/helper", note); string(again) != string(updated) {
+						t.Errorf("a second update above %s is not idempotent:\ngot  %q\nwant %q", what, again, updated)
+					}
+
+					left, removed := RemoveAgentsMDSection([]byte(doc), "acme", "helper")
+					if want := "# Project\n\n" + text; !removed || lf(left) != want {
+						t.Errorf("removal above %s (note %q, summary %q, eol %q): removed %v\ngot  %q\nwant %q", what, note, summary, eol, removed, left, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestAgentsMDSectionKeepsAnEditedSection: a section somebody rewrote is
+// no longer the lines it was written with, so only its heading goes and
+// their lines stay.
+func TestAgentsMDSectionKeepsAnEditedSection(t *testing.T) {
+	const doc = "## acme/helper (v1.0.0)\n\nHelps out.\nRun it before a release.\n\nFiles: agents/helper\n"
+	got := string(UpsertAgentsMDSection([]byte(doc), "acme", "helper", "1.1.0", "Helps more", "agents/helper"))
+	want := AgentsMDSection("acme", "helper", "1.1.0", "Helps more", "agents/helper") +
+		"\nHelps out.\nRun it before a release.\n\nFiles: agents/helper\n"
+	if got != want {
+		t.Errorf("update of an edited section:\ngot  %q\nwant %q", got, want)
+	}
+	left, removed := RemoveAgentsMDSection([]byte(doc), "acme", "helper")
+	if want := "Helps out.\nRun it before a release.\n\nFiles: agents/helper\n"; !removed || string(left) != want {
+		t.Errorf("removal of an edited section: removed %v\ngot  %q\nwant %q", removed, left, want)
+	}
+}
+
+// TestRemoveAgentsMDSection: a document with no section for the agent
+// comes back as it was; every section for it goes, and one that was the
+// whole document leaves nothing.
+func TestRemoveAgentsMDSection(t *testing.T) {
+	const none = "# Project\n\n## acme/helper-two (v1.0.0)\n\nFiles: agents/helper-two\n\n\n"
+	if got, removed := RemoveAgentsMDSection([]byte(none), "acme", "helper"); removed || string(got) != none {
+		t.Errorf("no section: removed %v, %q", removed, got)
+	}
+	section := AgentsMDSection("acme", "helper", "1.0.0", "Helps out", "agents/helper")
+	if got, removed := RemoveAgentsMDSection([]byte(section), "acme", "helper"); !removed || len(got) != 0 {
+		t.Errorf("the only section: removed %v, %q", removed, got)
+	}
+	twice := "Intro.\n\n" + section + "\n" + section + "\nBetween us.\n\n" + section
+	if got, removed := RemoveAgentsMDSection([]byte(twice), "acme", "helper"); !removed || string(got) != "Intro.\n\nBetween us.\n" {
+		t.Errorf("repeated sections: removed %v, %q", removed, got)
+	}
+}
+
+// TestWriteAgentsMDTreeReplacesTheFileWhole: the project's AGENTS.md is
+// replaced through a file beside it, which leaves its permissions, a
+// symbolic link that names it, and no other file behind.
+func TestWriteAgentsMDTreeReplacesTheFileWhole(t *testing.T) {
+	staging, project := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(staging, "AGENT.md"), []byte("Help.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	real, link := filepath.Join(project, "CLAUDE.md"), filepath.Join(project, "AGENTS.md")
+	if err := os.WriteFile(real, []byte("# Project\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("CLAUDE.md", link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	before, err := os.Stat(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &manifest.Manifest{Name: "helper", Summary: "Helps out"}
+	if err := WriteAgentsMDTree(staging, filepath.Join(project, "agents", "helper"), link, m, "acme", "1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(link); err != nil || target != "CLAUDE.md" {
+		t.Errorf("the link is now %q (%v)", target, err)
+	}
+	after, err := os.Stat(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Mode() != before.Mode() || os.SameFile(before, after) {
+		t.Errorf("mode %v, was %v; written in place %v", after.Mode(), before.Mode(), os.SameFile(before, after))
+	}
+	doc, err := os.ReadFile(real)
+	if err != nil || !strings.HasPrefix(string(doc), "# Project\n\n## acme/helper (v1.0.0)\n") {
+		t.Errorf("document %q (%v)", doc, err)
+	}
+	if entries, err := os.ReadDir(project); err != nil || len(entries) != 3 {
+		t.Errorf("left beside it: %v (%v)", entries, err)
 	}
 }
 

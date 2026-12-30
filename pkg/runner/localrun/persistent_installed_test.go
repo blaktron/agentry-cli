@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/policy"
 	"github.com/blaktron/agentry-cli/pkg/runner/receipt"
 	"github.com/blaktron/agentry-cli/pkg/trust"
+	"github.com/blaktron/agentry/pkg/manifest"
 )
 
 // layInstalled lays a persistent release that ships a pack down in home,
@@ -283,5 +285,51 @@ func TestAnInstalledReleaseRunsUnderItsOwnAttestation(t *testing.T) {
 	}
 	if _, _, err := (Segment{Builtin: Assistant(), Release: &Installed{Dir: t.TempDir()}, Policy: pol, Grants: gog}).imageSpecs(); err == nil || !strings.Contains(err.Error(), "which "+Assistant().Ref()+" does not offer") {
 		t.Errorf("a release whose manifest cannot be read was given the built-in's servers: %v", err)
+	}
+}
+
+// TestASegmentTakesItsServersFromTheRosterAlone: a release that declares a
+// package server with an optional secret and an OAuth one with help for
+// signing in starts without them and says so: they are its runs', and the agent has no store to install
+// one into. A server the person added is the plan's only one, the one the
+// release declares included.
+func TestASegmentTakesItsServersFromTheRosterAlone(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test-key-9876")
+	home := t.TempDir()
+	const declared = "capabilities:\n  optionalSecrets: [LOOKUP_KEY]\n  mcpServers:\n" +
+		"    - npm: \"@acme/lookup-mcp\"\n      version: 1.2.3\n      secrets: [LOOKUP_KEY]\n" +
+		"    - url: https://mcp.example.com/mcp\n      auth: oauth\n" +
+		"guide:\n  connect:\n    \"url:https://mcp.example.com/mcp\": Make an app at the vendor.\n"
+	rel := layInstalledManifest(t, home, "local", trust.StateLocal, guidedManifest(declared))
+	seg := Segment{Release: &rel, Home: home, Policy: policy.Default(), PolicySHA: "s", Build: "test"}
+	remote := manifest.MCPServer{URL: "https://mcp.example.com/mcp", Auth: manifest.AuthOAuth}
+	added := manifest.MCPServer{URL: "https://other.example.com/mcp", Auth: manifest.AuthNone}
+	for _, tc := range []struct {
+		name   string
+		roster []manifest.MCPServer
+		want   []string
+	}{
+		{"an empty roster", nil, nil},
+		{"a server the person added", []manifest.MCPServer{added}, []string{"https://other.example.com/mcp"}},
+		{"the release's own server, added", []manifest.MCPServer{remote}, []string{"https://mcp.example.com/mcp"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seg.Grants = Grants{Servers: tc.roster}
+			var out strings.Builder
+			sp, err := seg.Plan(context.Background(), &out)
+			if err != nil {
+				t.Fatalf("plan: %v", err)
+			}
+			var got []string
+			for _, s := range sp.Plan.MCPServers {
+				got = append(got, s.Package)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("the plan's servers are %v, want %v", got, tc.want)
+			}
+			if !strings.Contains(out.String(), "declares MCP servers for its runs (npm:@acme/lookup-mcp, url:https://mcp.example.com/mcp)") || !strings.Contains(out.String(), "--add-server") {
+				t.Errorf("the start said %q, want the servers it left out", out.String())
+			}
+		})
 	}
 }

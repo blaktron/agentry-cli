@@ -1,11 +1,14 @@
 package messenger
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -472,6 +475,67 @@ func TestRelayPairingShowsTheRelaysCode(t *testing.T) {
 	if fr.Bound == nil || fr.Bound.ID != "b9" || fr.Bound.Token != "tok-b9" || fr.Bound.Display != "+1555" {
 		t.Fatalf("bound = %+v, want the offer's binding, never the stray one", fr)
 	}
+}
+
+// A role that has signed in takes a pairing at once: the supervisor may ask
+// for one before the role has begun to read what the relay sends, and the
+// code, and the pairing made with it, are taken when it does.
+func TestRelayPairsFromTheMomentItHasSignedIn(t *testing.T) {
+	f, cred := newRelayFixture(t)
+	c, err := newRelayClient(KindSMS, f.wsURL(), cred, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.closeAll)
+	if _, err := c.connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	made := make(chan OfferMade, 1)
+	go func() { made <- c.offer(t.Context(), 300, "assistant") }()
+	var asked *relayproto.Frame
+	select {
+	case asked = <-f.frames:
+	case m := <-made:
+		t.Fatalf("the offer ended before the relay was asked: %+v", m)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay was not asked for a pairing")
+	}
+
+	pr, pw := io.Pipe()
+	bound := make(chan *Bound, 1)
+	go func() {
+		for dec := json.NewDecoder(pr); ; {
+			var fr FromRole
+			if dec.Decode(&fr) != nil {
+				return
+			}
+			if fr.Bound != nil {
+				bound <- fr.Bound
+			}
+		}
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	listening := make(chan error, 1)
+	go func() { listening <- c.listen(ctx, &role{w: NewWriter(pw)}) }()
+	p := f.peer(t)
+	f.send(p, &relayproto.Frame{Type: relayproto.TypeAck, Ref: asked.ID, PairCode: "ABCD-EFGH-JKM", ExpiresUnix: time.Now().Unix() + 300})
+	if m := <-made; m.Error != "" || m.Code != "ABCD-EFGH-JKM" {
+		t.Fatalf("offer = %+v, want the relay's code", m)
+	}
+	f.send(p, &relayproto.Frame{Type: relayproto.TypeBound, ID: asked.ID, Token: "tok-b1", Binding: &relayproto.Binding{ID: "b1", Kind: relayproto.KindSMS}})
+	select {
+	case b := <-bound:
+		if b.ID != "b1" || b.Token != "tok-b1" {
+			t.Errorf("bound = %+v", b)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the pairing made with the code was not taken")
+	}
+	cancel()
+	if err := <-listening; !errors.Is(err, context.Canceled) {
+		t.Errorf("listen = %v, want its stop", err)
+	}
+	_ = pw.Close()
 }
 
 func TestRelayOnlyThePairedBindingBecomesATurn(t *testing.T) {

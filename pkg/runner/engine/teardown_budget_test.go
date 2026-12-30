@@ -18,9 +18,10 @@ type liveCtxClient struct {
 	removed map[string]bool
 	order   []string
 	swept   bool
-	// firstStop is when the first stop began; lastDeadline the latest
-	// deadline any stop was given.
-	firstStop, lastDeadline time.Time
+	// firstStop is when the first stop began; deadlines are the ones the
+	// stops were given, in order.
+	firstStop time.Time
+	deadlines []time.Time
 }
 
 func (c *liveCtxClient) Stop(ctx context.Context, name string, _ int) error {
@@ -28,8 +29,8 @@ func (c *liveCtxClient) Stop(ctx context.Context, name string, _ int) error {
 	if c.firstStop.IsZero() {
 		c.firstStop = time.Now()
 	}
-	if dl, ok := ctx.Deadline(); ok && dl.After(c.lastDeadline) {
-		c.lastDeadline = dl
+	if dl, ok := ctx.Deadline(); ok {
+		c.deadlines = append(c.deadlines, dl)
 	}
 	c.order = append(c.order, "stop "+name)
 	c.mu.Unlock()
@@ -112,9 +113,19 @@ func TestTheSweepRunsAfterTheTeardownStepsHitTheirCeiling(t *testing.T) {
 		t.Errorf("teardown took %v: the steps' ceiling did not hold", took)
 	}
 	// No step was given a context that outlives the ceiling, which counts
-	// from the start of the first: 20 steps of 40ms would otherwise run on
-	// to 800ms.
-	if over := c.lastDeadline.Sub(c.firstStop); over > 100*time.Millisecond {
+	// from just before the first: 20 steps of 40ms would otherwise run on
+	// to 800ms. The third step begins 80ms in at the soonest, so it and
+	// every step after it end at the ceiling, which is one instant.
+	if len(c.deadlines) != 20 {
+		t.Fatalf("%d steps were given a deadline, want 20", len(c.deadlines))
+	}
+	ceiling := c.deadlines[2]
+	if over := ceiling.Sub(c.firstStop); over > teardownStepsBudget {
 		t.Errorf("a step was given a deadline %v after the first began, past the %v ceiling", over, teardownStepsBudget)
+	}
+	for i, dl := range c.deadlines[3:] {
+		if !dl.Equal(ceiling) {
+			t.Errorf("step %d was given a deadline %v past the ceiling", i+4, dl.Sub(ceiling))
+		}
 	}
 }

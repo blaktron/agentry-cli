@@ -98,7 +98,7 @@ func preparePersistentFolders(p Params, rd *runDirs) error {
 	if err := ShareFolderUsable(p.Persistent.Share); err != nil {
 		return Classify(ExitCLI, err)
 	}
-	if err := gatewayCanMount(p.Persistent.Share, gatewayOS); err != nil {
+	if err := CheckMountable(p.Persistent.Share, gatewayOS); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("the share folder %s: %w", p.Persistent.Share, err))
 	}
 	rd.share = p.Persistent.Share
@@ -140,7 +140,7 @@ func prepareDependencyDB(p Params, rd *runDirs) error {
 	if err != nil || !fi.IsDir() {
 		return Classify(ExitCLI, fmt.Errorf("the dependency databases' folder %s is not a folder", dir))
 	}
-	if err := gatewayCanMount(dir, gatewayOS); err != nil {
+	if err := CheckMountable(dir, gatewayOS); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("the dependency databases' folder %s: %w", dir, err))
 	}
 	stderr := p.Stderr
@@ -171,7 +171,7 @@ func prepareSkills(p Params, rd *runDirs) error {
 	if err != nil || !fi.IsDir() {
 		return Classify(ExitCLI, fmt.Errorf("the skills folder %s is not a folder", dir))
 	}
-	if err := gatewayCanMount(dir, gatewayOS); err != nil {
+	if err := CheckMountable(dir, gatewayOS); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("the skills folder %s: %w", dir, err))
 	}
 	stderr := p.Stderr
@@ -207,7 +207,7 @@ func prepareShippedSkills(p Params, rd *runDirs) error {
 	case !fi.IsDir():
 		return Classify(ExitVerify, fmt.Errorf("the release's skills folder %s is not a folder", dir))
 	}
-	if err := gatewayCanMount(dir, gatewayOS); err != nil {
+	if err := CheckMountable(dir, gatewayOS); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("the skills folder %s: %w", dir, err))
 	}
 	stderr := p.Stderr
@@ -238,7 +238,7 @@ func prepareShareMirror(p Params, rd *runDirs) error {
 	if err != nil {
 		return Classify(ExitCLI, err)
 	}
-	if err := gatewayCanMount(m.dir, gatewayOS); err != nil {
+	if err := CheckMountable(m.dir, gatewayOS); err != nil {
 		return Classify(ExitCLI, fmt.Errorf("the share mirror %s: %w", m.dir, err))
 	}
 	// The mirror is the runner's own, so it is labelled for the servers'

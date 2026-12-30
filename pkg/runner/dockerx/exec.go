@@ -34,7 +34,7 @@ func (c *CLI) ExecStream(ctx context.Context, container string, argv []string, s
 	var exitErr *exec.ExitError
 	if asExitError(err, &exitErr) {
 		code := exitErr.ExitCode()
-		if code >= 125 && ctx.Err() == nil {
+		if engineFailure(code) && ctx.Err() == nil {
 			return code, fmt.Errorf("docker exec in %s failed (exit %d)", container, code)
 		}
 		return code, nil

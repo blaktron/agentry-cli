@@ -442,6 +442,14 @@ func TestMessengerReplyMaskedBeforeSplit(t *testing.T) {
 	}
 }
 
+func TestMaskValuesInsideJSON(t *testing.T) {
+	const v = `pa"ss\word&1<2`
+	b, _ := json.Marshal(map[string]string{"password": v})
+	if got, want := maskValues("it is "+v+" in "+string(b), []string{"short", v}), `it is [redacted] in {"password":"[redacted]"}`; got != want {
+		t.Fatalf("masked as %s, want %s", got, want)
+	}
+}
+
 func TestMessengerOutboundRateCapped(t *testing.T) {
 	home := shortHome(t)
 	keys := withTelegram(t, home, true)

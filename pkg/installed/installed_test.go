@@ -322,6 +322,33 @@ func TestInstallStateRoundTrip(t *testing.T) {
 // and re-asks for consent; a dropped one narrows; the same env twice is no
 // diff, and a record written before env existed compares as "no env" rather
 // than as corrupt.
+// The install state is replaced whole, so a write that fails leaves the one
+// before it.
+func TestSaveReplacesTheStateWhole(t *testing.T) {
+	t.Setenv(configdir.EnvVar, t.TempDir())
+	path, err := StatePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []os.FileInfo
+	for range 2 {
+		if err := Save(State{}); err != nil {
+			t.Fatal(err)
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, fi)
+	}
+	if os.SameFile(files[0], files[1]) {
+		t.Error("the state was written in place")
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+		t.Errorf("files left beside the state: %v", entries)
+	}
+}
+
 func TestSnapshotAndDiffOfServerEnv(t *testing.T) {
 	m, err := manifest.Parse([]byte(`schemaVersion: "2"
 name: snap

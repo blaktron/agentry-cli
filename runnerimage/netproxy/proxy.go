@@ -152,19 +152,17 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("malformed CONNECT target %q (want host:port)", target), http.StatusBadRequest)
 		return
 	}
-	dialHost := host
-	// The addresses the proxy checked, tried in turn: a host whose name
-	// resolves to an IPv6 address first, on a machine with no IPv6 route,
-	// is reached at its IPv4 one.
+	// The addresses the proxy checked, none for a host it leaves to the
+	// resolver at the dial.
 	var checked []net.IP
 	switch {
 	case p.Scope != nil:
-		a, why := p.scopedAddress(r.Context(), host, port)
+		ips, why := p.scopedAddresses(r.Context(), host, port)
 		if why != "" {
 			p.denyBrowse(w, "", host, port, why)
 			return
 		}
-		dialHost = a.String()
+		checked = ips
 	case !p.permits(host, port):
 		p.logf("deny %s:%s", host, port)
 		http.Error(w, fmt.Sprintf("forbidden: %s:%s is not in the egress allowlist", host, port), http.StatusForbidden)
@@ -181,13 +179,9 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	p.logf("allow %s:%s", host, port)
 	var upstream net.Conn
 	if len(checked) > 0 {
-		for _, ip := range checked {
-			if upstream, err = p.dialUpstream(r.Context(), net.JoinHostPort(ip.String(), port)); err == nil {
-				break
-			}
-		}
+		upstream, err = p.dialChecked(r.Context(), checked, port)
 	} else {
-		upstream, err = p.dialUpstream(r.Context(), net.JoinHostPort(dialHost, port))
+		upstream, err = p.dialUpstream(r.Context(), net.JoinHostPort(host, port))
 	}
 	if err != nil {
 		if msg := p.unresolvedMessage(host, err); msg != "" {
@@ -248,6 +242,19 @@ func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	<-done
 	_ = client.Close()
 	_ = upstream.Close()
+}
+
+// dialChecked opens the connection to the first of the checked addresses
+// that answers, tried in turn: a host whose name resolves to an IPv6
+// address first, on a machine with no IPv6 route, is reached at its IPv4
+// one.
+func (p *Proxy) dialChecked(ctx context.Context, addrs []net.IP, port string) (conn net.Conn, err error) {
+	for _, ip := range addrs {
+		if conn, err = p.dialUpstream(ctx, net.JoinHostPort(ip.String(), port)); err == nil {
+			return conn, nil
+		}
+	}
+	return nil, err
 }
 
 // dialUpstream opens the connection to the address the proxy judged.

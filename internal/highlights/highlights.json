@@ -1,6 +1,15 @@
 {
   "versions": [
     {
+      "version": "0.7.78",
+      "highlights": [
+        "Updating a QuickAgent keeps the text you wrote below its section in AGENTS.md.",
+        "A run warns you when it has to leave out a tool of an MCP server, and says which tool and why.",
+        "A task over 4 MiB is refused before the run starts, where it was cut short without notice.",
+        "A schedule you give a new repeat during its last run carries on with the new repeat."
+      ]
+    },
+    {
       "version": "0.7.77",
       "highlights": [
         "Google Chat over Pub/Sub now fits the Windows keychain, because only the key fields it uses are stored."

@@ -95,7 +95,7 @@ func TestKnowledgeStoreCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "runbooks kept on this computer") || !strings.Contains(out, "which Agentry holds") {
+	if !strings.Contains(out, "runbooks kept on this computer") || !strings.Contains(out, "encrypted to a key the registry at ") || !strings.Contains(out, " keeps for your account") {
 		t.Fatalf("import said: %q", out)
 	}
 	if _, _, err := kn("import", pack); err == nil {
@@ -308,7 +308,7 @@ func TestKnowledgeCreateAndAddKeepThePackSealed(t *testing.T) {
 	}
 
 	out, _, err := runCLI(t, nil, "knowledge", "create", "runbooks", "--file", doc, "--policy", policyPath, "--registry", reg.URL)
-	if err != nil || !strings.Contains(out, "kept on this computer, encrypted to your account's key") {
+	if err != nil || !strings.Contains(out, "kept on this computer, encrypted to a key the registry at ") {
 		t.Fatalf("create: %q %v", out, err)
 	}
 	private := filepath.Join(home, store.Dir, ".open-")
@@ -479,7 +479,7 @@ func TestSharedKnowledgeCommands(t *testing.T) {
 	}
 	out, _, err = runCLI(t, nil, "--json", "knowledge", "list", "--registry", reg.URL)
 	var listed struct{ Packs []knowledgeEntryJSON }
-	if err != nil || json.Unmarshal([]byte(out), &listed) != nil || len(listed.Packs) != 1 || listed.Packs[0].Org != "acme" || !strings.Contains(listed.Packs[0].Key, "acme's organization key") {
+	if err != nil || json.Unmarshal([]byte(out), &listed) != nil || len(listed.Packs) != 1 || listed.Packs[0].Org != "acme" || !strings.Contains(listed.Packs[0].Key, " keeps for acme; it opens the pack's key only for the organization's current members") {
 		t.Fatalf("list --json: %q %v", out, err)
 	}
 

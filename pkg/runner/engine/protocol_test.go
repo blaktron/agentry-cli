@@ -301,7 +301,7 @@ func TestProtocolMatchesTheSessionAPI(t *testing.T) {
 				}
 
 				// Through the protocol.
-				s2, _, f2 := startAdapterSession(t, ctx, name, nil)
+				s2, p2, f2 := startAdapterSession(t, ctx, name, nil)
 				d := serveProtocol(t, ctx, s2, protocol.Options{InputsDir: inputs})
 				d.send(`{"send":{"text":"hello"}}`)
 				d.until(isKind(session.KindAssistantTurn))
@@ -376,7 +376,7 @@ func TestProtocolMatchesTheSessionAPI(t *testing.T) {
 				if !strings.Contains(joined, "You said: hello") {
 					t.Errorf("the harness's answer never reached the protocol: %s", joined)
 				}
-				assertTornDown(t, f2)
+				assertTornDown(t, p2, f2)
 			})
 		}
 	}
@@ -387,12 +387,20 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-// assertTornDown: removing the run network is a teardown step the fake
-// records, so its presence proves the session's teardown ran.
-func assertTornDown(t *testing.T, f *dockerx.Fake) {
+// assertTornDown: the session's teardown ran. Removing the run network is a
+// step the fake records, and the run's folder, which the fixture keeps, is
+// left without the secrets file.
+func assertTornDown(t *testing.T, p Params, f *dockerx.Fake) {
 	t.Helper()
 	if !strings.Contains(strings.Join(f.Ops(), "\n"), "NetworkRemove:agentry-5e5510-net") {
 		t.Errorf("teardown did not run: %v", f.Ops())
+	}
+	run := filepath.Join(p.RunRoot, "runs", p.RunID)
+	if _, err := os.Stat(run); err != nil {
+		t.Errorf("the run's folder was not kept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(run, "cfg", "gateway", "secrets.env")); !os.IsNotExist(err) {
+		t.Errorf("the secrets file outlived the session (%v)", err)
 	}
 }
 
@@ -436,7 +444,7 @@ func TestProtocolReachesEveryEndReason(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			s, _, f := startAdapterSession(t, ctx, adapter.DefaultName, tc.tune)
+			s, p, f := startAdapterSession(t, ctx, adapter.DefaultName, tc.tune)
 			d := serveProtocol(t, ctx, s, protocol.Options{})
 			for _, c := range tc.commands {
 				d.send(c)
@@ -482,7 +490,7 @@ func TestProtocolReachesEveryEndReason(t *testing.T) {
 			if tc.wantErr != "" && (d.err == nil || !strings.Contains(d.err.Error(), tc.wantErr)) {
 				t.Errorf("Serve = %v, want it to say %q", d.err, tc.wantErr)
 			}
-			assertTornDown(t, f)
+			assertTornDown(t, p, f)
 		})
 	}
 }
@@ -495,7 +503,7 @@ func TestProtocolReachesEveryEndReason(t *testing.T) {
 func TestProtocolRefusesWithoutEndingTheSession(t *testing.T) {
 	ctx := context.Background()
 	gate := make(chan struct{})
-	s, _, f := startAdapterSession(t, ctx, adapter.DefaultName, func(_ *Params, h *fakeHarness) { h.gate = gate })
+	s, p, f := startAdapterSession(t, ctx, adapter.DefaultName, func(_ *Params, h *fakeHarness) { h.gate = gate })
 	inputs := t.TempDir()
 	d := serveProtocol(t, ctx, s, protocol.Options{InputsDir: inputs})
 
@@ -585,7 +593,7 @@ func TestProtocolRefusesWithoutEndingTheSession(t *testing.T) {
 	if strings.Contains(string(b), "refused") || strings.Contains(string(b), "unknown command") {
 		t.Errorf("a refusal reached the receipt: %s", b)
 	}
-	assertTornDown(t, f)
+	assertTornDown(t, p, f)
 
 	// The refusals are the protocol's own, made before the session is asked:
 	// a session that takes any file it is given never sees one the protocol
@@ -640,7 +648,7 @@ func (a *addRecorder) added() []string {
 // staging directory adds nothing, whatever path it sends.
 func TestProtocolTakesNoFilesWithoutAnInputsDirectory(t *testing.T) {
 	ctx := context.Background()
-	s, _, f := startAdapterSession(t, ctx, adapter.DefaultName, nil)
+	s, p, f := startAdapterSession(t, ctx, adapter.DefaultName, nil)
 	d := serveProtocol(t, ctx, s, protocol.Options{})
 	file := stagedInput(t, t.TempDir(), "notes.txt", "the notes")
 	d.send(`{"add":{"path":` + jsonString(file) + `}}`)
@@ -655,7 +663,7 @@ func TestProtocolTakesNoFilesWithoutAnInputsDirectory(t *testing.T) {
 			t.Errorf("a file was added: %+v", ev)
 		}
 	}
-	assertTornDown(t, f)
+	assertTornDown(t, p, f)
 }
 
 // TestProtocolNeverWaitsForTheReader: a driver that keeps descriptor 3 open
@@ -665,7 +673,7 @@ func TestProtocolTakesNoFilesWithoutAnInputsDirectory(t *testing.T) {
 // events feed the pump that enforces the budgets).
 func TestProtocolNeverWaitsForTheReader(t *testing.T) {
 	ctx := context.Background()
-	s, _, f := startAdapterSession(t, ctx, adapter.DefaultName, func(p *Params, _ *fakeHarness) {
+	s, p, f := startAdapterSession(t, ctx, adapter.DefaultName, func(p *Params, _ *fakeHarness) {
 		p.Plan.Harness.Session.Budgets.IdleTimeoutSeconds = 1
 	})
 	stuckR, stuckW := io.Pipe() // nothing ever reads stuckR
@@ -693,7 +701,7 @@ func TestProtocolNeverWaitsForTheReader(t *testing.T) {
 	if env == nil || !errors.As(err, &ce) || ce.Code != ExitTimeout {
 		t.Errorf("Serve = %v, %+v; want the idle cap's timeout", err, env)
 	}
-	assertTornDown(t, f)
+	assertTornDown(t, p, f)
 }
 
 // TestProtocolHoldsSendsDuringTheOpeningTurn: a session started with a task
@@ -702,7 +710,7 @@ func TestProtocolNeverWaitsForTheReader(t *testing.T) {
 func TestProtocolHoldsSendsDuringTheOpeningTurn(t *testing.T) {
 	ctx := context.Background()
 	gate := make(chan struct{})
-	s, _, f := startAdapterSession(t, ctx, adapter.DefaultName, func(p *Params, h *fakeHarness) {
+	s, p, f := startAdapterSession(t, ctx, adapter.DefaultName, func(p *Params, h *fakeHarness) {
 		h.gate = gate
 		p.Task = strings.NewReader("the opening task")
 	})
@@ -723,7 +731,7 @@ func TestProtocolHoldsSendsDuringTheOpeningTurn(t *testing.T) {
 	if d.env == nil || d.env.Usage.UserTurns != 2 {
 		t.Errorf("envelope %+v, want two user turns (the opening and one)", d.env)
 	}
-	assertTornDown(t, f)
+	assertTornDown(t, p, f)
 }
 
 // TestProtocolNarratesUsage: a driver meters a session as it meters a run —

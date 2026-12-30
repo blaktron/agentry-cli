@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +34,7 @@ type acpSession struct {
 	events    chan Event
 	eventGate eventGate // orders sends against close(events)
 	readDone  chan struct{}
+	readErr   error // why the reader stopped before the output did; read once readDone is closed
 	closeOnce sync.Once
 
 	// permit says whether a permission request for a tool is granted. Nil
@@ -383,7 +383,7 @@ func (s *acpSession) call(ctx context.Context, method string, params any) (json.
 	}
 	answered := func(m rpcMessage, ok bool) (json.RawMessage, error) {
 		if !ok {
-			return nil, fmt.Errorf("%s: harness ended the session before answering", method)
+			return nil, endedEarly(method, s.readErr)
 		}
 		if m.Error != nil {
 			return nil, &harnessRPCError{method: method, rpc: m.Error}
@@ -404,7 +404,7 @@ func (s *acpSession) call(ctx context.Context, method string, params any) (json.
 		case m, ok := <-ch:
 			return answered(m, ok)
 		default:
-			return nil, fmt.Errorf("%s: harness ended the session before answering", method)
+			return nil, endedEarly(method, s.readErr)
 		}
 	}
 }
@@ -413,8 +413,8 @@ func (s *acpSession) call(ctx context.Context, method string, params any) (json.
 // harness sends on its own.
 func (s *acpSession) readLoop() {
 	defer close(s.readDone)
-	sc := bufio.NewScanner(s.rw)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	sc := Lines(s.rw)
+	defer func() { s.readErr = LinesErr(sc) }()
 	for sc.Scan() {
 		line := sc.Bytes()
 		if len(strings.TrimSpace(string(line))) == 0 {

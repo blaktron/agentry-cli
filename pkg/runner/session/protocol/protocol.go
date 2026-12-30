@@ -20,11 +20,12 @@
 // a turn once the one in flight has ended.
 //
 // End of input is an end without a result. Every event line is one
-// session.Event exactly as the session emitted it, redacted as it reaches
-// events.ndjson, with the harness's raw message left out. A command the
-// protocol refuses is answered with an event of kind "error" carrying
-// Refused, the class of the refusal; a refusal never ends the session and
-// is not a session event, so the receipts do not record it.
+// session.Event as the session emitted it, redacted, with the harness's raw
+// message left out: the lines of events.ndjson, save that a secret value
+// streamed with a pause inside it can have its mask in another of its chunks
+// there. A command the protocol refuses is answered with an event of kind
+// "error" carrying Refused, the class of the refusal; a refusal never ends
+// the session and is not a session event, so the receipts do not record it.
 package protocol
 
 import (

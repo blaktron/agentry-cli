@@ -13,6 +13,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/blaktron/agentry-cli/internal/storefile"
 	"github.com/blaktron/agentry-cli/pkg/runner/modelkey"
 	"gopkg.in/yaml.v3"
 
@@ -111,25 +112,23 @@ func loadCLIConfig() (cliConfig, error) {
 }
 
 // saveCLIConfig writes the config file with 0600 permissions (it may carry
-// a PAT when the keyring is unavailable).
+// a PAT when the keyring is unavailable), whole or not at all.
 func saveCLIConfig(cfg cliConfig) error {
 	path, err := configPath()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
-	}
 	raw, err := yaml.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("encode config: %w", err)
 	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
+	// A config.yaml kept elsewhere behind a link is written there, and the
+	// link stays.
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
 	}
-	// The file may predate this write with wider permissions; tighten.
-	if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("chmod %s: %w", path, err)
+	if err := storefile.WriteAtomic(path, raw); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }

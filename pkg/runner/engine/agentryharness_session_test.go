@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -28,6 +29,7 @@ import (
 	"github.com/blaktron/agentry-cli/pkg/runner/session/protocol"
 	"github.com/blaktron/agentry-cli/pkg/runner/spec"
 	"github.com/blaktron/agentry-cli/runnerimage/harness"
+	"github.com/blaktron/agentry-cli/runnerimage/harness/proto"
 )
 
 // A session on the runner's own harness, with nothing played: the plan is
@@ -42,13 +44,16 @@ type scriptedGateway struct {
 	srv   *httptest.Server
 	tools []string
 	call  func(ctx context.Context, name string) string
+	// steers has one for each message the harness has taken during a turn,
+	// which a test waits for before it lets a call it holds go.
+	steers chan struct{}
 
 	mu     sync.Mutex
 	called []string
 }
 
 func newScriptedGateway(t *testing.T, tools ...string) *scriptedGateway {
-	g := &scriptedGateway{tools: tools, call: func(context.Context, string) string { return "ok" }}
+	g := &scriptedGateway{tools: tools, call: func(context.Context, string) string { return "ok" }, steers: make(chan struct{}, 16)}
 	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var msg struct {
 			ID     *int64 `json:"id"`
@@ -97,6 +102,53 @@ func (g *scriptedGateway) calls() []string {
 	return append([]string(nil), g.called...)
 }
 
+// awaitSteers waits until the harness has taken n messages sent during a
+// turn. The session has sent a message once the harness has read it, and
+// recorded it before that, both of which come before the message has its
+// place: a call let go by then can be answered first.
+func (g *scriptedGateway) awaitSteers(t *testing.T, n int) {
+	t.Helper()
+	for i := range n {
+		select {
+		case <-g.steers:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("the harness took %d of the %d messages sent during the turn", i, n)
+		}
+	}
+}
+
+// watchSteers is stdin for the harness, which reports on g.steers each
+// message sent during a turn once the harness has taken it. Commands are
+// taken one at a time, so once two more have been read the one before them
+// is in the harness's hands, and a message of no words is none.
+func (g *scriptedGateway) watchSteers(stdin io.Reader) *io.PipeReader {
+	r, w := io.Pipe()
+	nothing, _ := json.Marshal(proto.Command{Type: proto.CmdSteer})
+	nothing = append(nothing, '\n')
+	go func() {
+		in := bufio.NewReader(stdin)
+		for {
+			line, err := in.ReadBytes('\n')
+			if len(line) > 0 {
+				_, _ = w.Write(line)
+			}
+			if err != nil {
+				_ = w.CloseWithError(err)
+				return
+			}
+			var cmd proto.Command
+			if json.Unmarshal(line, &cmd) != nil || cmd.Type != proto.CmdSteer {
+				continue
+			}
+			for range 2 {
+				_, _ = w.Write(nothing)
+			}
+			g.steers <- struct{}{}
+		}
+	}()
+	return r
+}
+
 // agentryHarnessContainer plays the agent container of a plan compiled for
 // the runner's own harness: the harness itself, on the configuration the
 // run rendered, with the addresses a container would resolve on the run
@@ -142,10 +194,12 @@ func agentryHarnessContainer(t *testing.T, model *scriptedmodel.Server, g *scrip
 		}
 		env := func(name string) string { return r.Env[name] }
 		args := append([]string{"--config", path}, r.Argv[4:]...)
+		commands := g.watchSteers(stdin)
+		defer func() { _ = commands.Close() }()
 		if r.Argv[1] == "serve" {
-			return harness.Serve(ctx, args, stdin, stdout, stderr, env), nil
+			return harness.Serve(ctx, args, commands, stdout, stderr, env), nil
 		}
-		return harness.Run(ctx, args, stdin, stdout, stderr, env), nil
+		return harness.Run(ctx, args, commands, stdout, stderr, env), nil
 	}
 }
 
@@ -389,6 +443,7 @@ func TestAMessageSentDuringATurnJoinsItAfterTheCallsResult(t *testing.T) {
 	if err := st.Steer(ctx, "   "); err == nil {
 		t.Error("a blank message was taken")
 	}
+	g.awaitSteers(t, 2)
 	close(release)
 	if err := <-sent; err != nil {
 		t.Fatalf("the turn: %v", err)
@@ -499,6 +554,7 @@ func TestTheCapOnAPersonsMessagesHoldsForOnesSentDuringATurn(t *testing.T) {
 		t.Errorf("a message over the cap: %v", err)
 	}
 	// The refusal ends nothing: the turn in flight is answered.
+	g.awaitSteers(t, 2)
 	close(release)
 	if err := <-sent; err != nil {
 		t.Fatalf("the turn: %v", err)
@@ -672,6 +728,7 @@ func TestTheSessionProtocolSteersATurnOnTheRunnersOwnHarness(t *testing.T) {
 	if last := said[len(said)-1]; last.Text != "and is there a date in it?" || last.Synthetic {
 		t.Fatalf("the steer event: %+v", last)
 	}
+	g.awaitSteers(t, 1)
 	close(release)
 	rest := d.until(isKind(session.KindAssistantTurn))
 	joined := false

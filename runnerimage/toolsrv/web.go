@@ -1021,33 +1021,38 @@ func renderRegistry(path string, status int, body []byte, ref, server string) st
 		b.WriteByte('\n')
 	case "/api/v1/mcp-servers/scan":
 		var r struct {
-			Ecosystem   string `json:"ecosystem"`
-			Package     string `json:"package"`
-			Version     string `json:"version"`
-			Status      string `json:"status"`
-			MaxSeverity string `json:"maxSeverity"`
-			Advisories  []struct {
-				ID       string   `json:"id"`
-				Severity string   `json:"severity"`
-				Summary  string   `json:"summary"`
-				FixedIn  []string `json:"fixedIn"`
-			} `json:"advisories"`
-			LastCheckedAt string `json:"lastCheckedAt"`
+			Ecosystem     string             `json:"ecosystem"`
+			Package       string             `json:"package"`
+			Version       string             `json:"version"`
+			Status        string             `json:"status"`
+			MaxSeverity   string             `json:"maxSeverity"`
+			Advisories    []registryAdvisory `json:"advisories"`
+			LastCheckedAt string             `json:"lastCheckedAt"`
 		}
 		if err := json.Unmarshal(body, &r); err != nil {
 			return "The registry's answer was not the check's shape."
 		}
 		id := r.Ecosystem + ":" + r.Package + "@" + r.Version
 		switch r.Status {
-		case "safe":
+		// Two words for the same answer: a registry of an earlier release
+		// says "safe", which claims more than a lookup finds, so neither
+		// word is repeated.
+		case "not_affected", "safe":
 			fmt.Fprintf(&b, "%s: no known advisories when the registry last checked (%s).\n", id, r.LastCheckedAt)
 		case "vulnerable":
-			fmt.Fprintf(&b, "%s: %d known advisory(ies), the worst %s, when the registry last checked (%s):\n", id, len(r.Advisories), r.MaxSeverity, r.LastCheckedAt)
-		default:
+			worst := r.MaxSeverity
+			if gated := gateWorst(r.Advisories); gated != "" {
+				worst = "rated " + gated + " by the gate"
+			}
+			fmt.Fprintf(&b, "%s: %d known advisory(ies), the worst %s, when the registry last checked (%s):\n", id, len(r.Advisories), worst, r.LastCheckedAt)
+		case "error":
 			fmt.Fprintf(&b, "%s: the registry's last check failed (%s); the advisories last known:\n", id, r.LastCheckedAt)
+		default:
+			status, _ := cutText(r.Status, 40)
+			fmt.Fprintf(&b, "%s: the registry answered a status this tool does not know (%q), so do not read it as having no advisories. The advisories it lists:\n", id, status)
 		}
 		for _, adv := range r.Advisories {
-			fmt.Fprintf(&b, "- %s (%s): %s", adv.ID, adv.Severity, adv.Summary)
+			fmt.Fprintf(&b, "- %s: %s", adv.label(), adv.Summary)
 			if len(adv.FixedIn) > 0 {
 				fmt.Fprintf(&b, "; fixed in %s", strings.Join(adv.FixedIn, ", "))
 			}
@@ -1057,6 +1062,68 @@ func renderRegistry(path string, status int, body []byte, ref, server string) st
 		return renderMCPList(body)
 	}
 	return b.String()
+}
+
+// registryAdvisory is one advisory of the registry's check of a declared
+// server's version.
+type registryAdvisory struct {
+	ID string `json:"id"`
+	// Severity is the advisory's own word.
+	Severity string `json:"severity"`
+	// GateSeverity is what the registry's gate rates it, which decides
+	// whether a version that declares the server publishes and runs; empty
+	// from a registry that does not serve it.
+	GateSeverity string   `json:"gateSeverity"`
+	CVSSScore    *float64 `json:"cvssScore"`
+	Summary      string   `json:"summary"`
+	FixedIn      []string `json:"fixedIn"`
+}
+
+// severityRanks orders the ratings the runner knows; it weighs any other
+// word as no rating at all.
+var severityRanks = map[string]int{"info": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
+
+// rating is the severity the runner weighs the advisory at before a run:
+// the gate's where the registry serves one the runner knows, else the
+// advisory's own. A critical advisory is critical whatever was served.
+func (a registryAdvisory) rating() string {
+	if a.Severity == "critical" || severityRanks[a.GateSeverity] == 0 {
+		return a.Severity
+	}
+	return a.GateSeverity
+}
+
+// label names the advisory with its severity and, where the registry serves
+// the gate's rating, the score behind it and that rating where it differs,
+// so an agent choosing a version sees what decides whether it will run.
+func (a registryAdvisory) label() string {
+	if severityRanks[a.GateSeverity] == 0 {
+		return a.ID + " (" + a.Severity + ")"
+	}
+	l := a.ID + " [advisory " + a.Severity
+	if a.CVSSScore != nil {
+		l += fmt.Sprintf(", CVSS %.1f", *a.CVSSScore)
+	}
+	if r := a.rating(); r != a.Severity {
+		l += "; the gate rates it " + r
+	}
+	return l + "]"
+}
+
+// gateWorst is the highest rating among advisories, or "" when the registry
+// serves the gate's rating of none of them.
+func gateWorst(advs []registryAdvisory) string {
+	worst, served := "", false
+	for _, a := range advs {
+		served = served || severityRanks[a.GateSeverity] > 0
+		if r := a.rating(); severityRanks[r] > severityRanks[worst] {
+			worst = r
+		}
+	}
+	if !served {
+		return ""
+	}
+	return worst
 }
 
 // The registry site's MCP server list: what a survey saw of each npm

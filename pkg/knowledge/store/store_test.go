@@ -406,21 +406,39 @@ func TestDownloadWhileScanningIsRefused(t *testing.T) {
 }
 
 // The words the clients show about who holds a key follow the copy rule:
-// what holds it, never a claim of safety.
+// what holds it, by the kind of its wrapping, never a claim of safety. Only
+// a certificate's key is the account's (or the organization's) own, held by
+// Agentry; a registry that wraps under a key of its own is named as that.
 func TestKeyHolderWords(t *testing.T) {
 	banned := regexp.MustCompile(`(?i)\b(safe|secure|private)\b`)
-	for _, e := range []store.Entry{
-		{Key: store.KeyRecord{Wrapper: store.WrapperRegistry, Registry: "https://dev.secureagentry.net"}},
-		{Key: store.KeyRecord{Wrapper: store.WrapperMachine}},
+	const host = "https://registry.example.com"
+	const members = "; it opens the pack's key only for the organization's current members"
+	for name, c := range map[string]struct {
+		key  store.KeyRecord
+		want string
+	}{
+		"the account's certificate": {store.KeyRecord{Wrapper: store.WrapperRegistry, Registry: host, WrappedKey: store.WrappedKey{Kind: store.KindCertificate}},
+			"your account's key at registry.example.com, which Agentry holds"},
+		"the deployment's key": {store.KeyRecord{Wrapper: store.WrapperRegistry, Registry: host, WrappedKey: store.WrappedKey{Kind: store.KindDeployment}},
+			"a key the registry at registry.example.com keeps for your account"},
+		"a kind this client does not know": {store.KeyRecord{Wrapper: store.WrapperRegistry, Registry: host, WrappedKey: store.WrappedKey{Kind: "quorum"}},
+			"a key the registry at registry.example.com holds"},
+		"an organization's certificate": {store.KeyRecord{Wrapper: store.WrapperRegistry, Registry: host, Org: "acme", WrappedKey: store.WrappedKey{Kind: store.KindCertificate}},
+			"acme's organization key at registry.example.com, which Agentry holds" + members},
+		"the deployment's key for an organization": {store.KeyRecord{Wrapper: store.WrapperRegistry, Registry: host, Org: "acme", WrappedKey: store.WrappedKey{Kind: store.KindDeployment}},
+			"a key the registry at registry.example.com keeps for acme" + members},
+		"an unknown kind for an organization": {store.KeyRecord{Wrapper: store.WrapperRegistry, Registry: host, Org: "acme", WrappedKey: store.WrappedKey{Kind: "quorum"}},
+			"a key the registry at registry.example.com holds for acme" + members},
+		"this computer's key": {store.KeyRecord{Wrapper: store.WrapperMachine, WrappedKey: store.WrappedKey{Kind: string(store.WrapperMachine)}},
+			"this computer's key, in its keychain (not portable; rewrapped to your account at your next sign-in)"},
 	} {
-		w := e.KeyHolder()
-		if banned.MatchString(strings.ReplaceAll(w, "secureagentry", "")) {
-			t.Fatalf("%q claims more than it holds", w)
+		got := store.Entry{Key: c.key}.KeyHolder()
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
-	}
-	reg := store.Entry{Key: store.KeyRecord{Wrapper: store.WrapperRegistry, Registry: "https://dev.secureagentry.net"}}
-	if !strings.Contains(reg.KeyHolder(), "which Agentry holds") {
-		t.Fatalf("%q", reg.KeyHolder())
+		if banned.MatchString(got) {
+			t.Errorf("%s: %q claims more than it holds", name, got)
+		}
 	}
 }
 

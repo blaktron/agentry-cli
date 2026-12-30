@@ -331,7 +331,8 @@ const (
 	// decoder's own cut, a whole knowledge pack.
 	MaxTextBytes = 10 << 20
 	// maxReportBytes bounds decode.json: the uploads' 2,000 files and
-	// members, and an input source's 20,000.
+	// members, and an input source's 20,000, with as many again of each
+	// inside .git folders.
 	maxReportBytes = 64 << 20
 	// Timeout ends a whole decode.
 	Timeout = 30 * time.Minute
@@ -720,10 +721,9 @@ func checkReport(in, out string, checked bool, opt Options) (runnerdecode.Report
 	for i, f := range rep.Files {
 		if f.In != "" {
 			// Each pool's members are held to its cap: the uploads', or
-			// an input source's own.
-			pool, limit := "", runnerdecode.DefaultMaxFiles
-			if runnerdecode.InSource(f.Path, sources) {
-				pool, _, _ = strings.Cut(f.Path, "/")
+			// an input source's own, those inside .git folders apart.
+			pool, limit := runnerdecode.CapPool(f.Path, sources), runnerdecode.DefaultMaxFiles
+			if runnerdecode.SourcePool(pool) {
 				limit = runnerdecode.DefaultSourceMaxFiles
 			}
 			if members[pool]++; members[pool] > limit {
@@ -1047,7 +1047,7 @@ var (
 		runnerdecode.WhyDamaged:     "damaged, or not the archive it appears to be",
 		runnerdecode.WhyUnreadable:  "bsdtar could not read it: it is encrypted or damaged",
 		runnerdecode.WhyTooDeep:     fmt.Sprintf("an archive nested more than %d deep is not unpacked", runnerdecode.MaxDepth),
-		runnerdecode.WhyTooMany:     "unpacking stopped at the file cap",
+		runnerdecode.WhyTooMany:     "the file cap was reached before all of it was unpacked",
 		runnerdecode.WhySourceImage: "an image in an input source is not read with OCR; read its original",
 		runnerdecode.WhyTooLarge:    "unpacking stopped at the cap on unpacked bytes",
 		runnerdecode.WhyUnsafePath:  "a member's path is absolute, climbs out with .., or is not a plain name, so nothing in it was unpacked",

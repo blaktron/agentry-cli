@@ -220,7 +220,7 @@ func (c *CLI) StartAttached(ctx context.Context, name string, interactive bool, 
 	var exitErr *exec.ExitError
 	if asExitError(err, &exitErr) {
 		code := exitErr.ExitCode()
-		if code >= 125 && ctx.Err() == nil {
+		if engineFailure(code) && ctx.Err() == nil {
 			return code, fmt.Errorf("%s start %s failed (exit %d)", c.name(), name, code)
 		}
 		return code, nil

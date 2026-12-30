@@ -1052,17 +1052,42 @@ func (s Segment) withDesktop(m *manifest.Manifest) *manifest.Manifest {
 	return &out
 }
 
-// withServers is the built-in's manifest with the servers the person added
-// and has on declared beside its own, so they compile, are consented and
-// are held as a release's declared servers are. The built-in's own files
-// are unchanged: the segment's receipt names what the roster added.
+// withServers is the release's manifest with the roster's servers declared
+// in it, so they compile, are consented and are held as a run's declared
+// servers are. They are all the servers a segment has: those the release
+// declares are its runs', and are left out, so a server the person never put
+// on the roster cannot keep the agent from starting. What the release says of
+// them goes too: the guide, which may help with a sign-in, and an optional
+// secret that was theirs. The release's own files are unchanged: the
+// segment's receipt names what the roster added.
 func (s Segment) withServers(m *manifest.Manifest) *manifest.Manifest {
-	if len(s.Grants.Servers) == 0 {
+	if len(s.Grants.Servers) == 0 && len(m.Capabilities.MCPServers) == 0 {
 		return m
 	}
 	out := *m
-	out.Capabilities.MCPServers = append(append([]manifest.MCPServer(nil), m.Capabilities.MCPServers...), s.Grants.Servers...)
+	out.Capabilities.MCPServers = slices.Clone(s.Grants.Servers)
+	if len(m.Capabilities.MCPServers) > 0 {
+		out.Guide = nil
+		out.Capabilities.OptionalSecrets = slices.DeleteFunc(slices.Clone(m.Capabilities.OptionalSecrets), func(name string) bool {
+			return !slices.Contains(m.Capabilities.Secrets, name) &&
+				!slices.ContainsFunc(s.Grants.Servers, func(srv manifest.MCPServer) bool { return slices.Contains(srv.Secrets, name) })
+		})
+	}
 	return &out
+}
+
+// noteRunServers says which servers the release declares for its runs, which
+// the agent starts without, and how the person gives it one.
+func (s Segment) noteRunServers(m *manifest.Manifest, logw io.Writer) {
+	if len(m.Capabilities.MCPServers) == 0 || logw == nil {
+		return
+	}
+	names := make([]string, 0, len(m.Capabilities.MCPServers))
+	for _, srv := range m.Capabilities.MCPServers {
+		names = append(names, srv.SourceID())
+	}
+	_, _ = fmt.Fprintf(logw, "note: %s declares MCP servers for its runs (%s), and a persistent agent is given only those on its roster: add one with agentry agent configure --add-server\n",
+		s.ref(), strings.Join(names, ", "))
 }
 
 // checkManifest refuses a segment whose release, as it ships, the
@@ -1197,9 +1222,9 @@ func InstallServer(ctx context.Context, d dockerx.Client, pol *policy.Policy, st
 	return nil
 }
 
-// Plan materializes the built-in and compiles the segment's plan from it and
-// the roster's grants: the servers the person has on are declared beside the
-// built-in's own, and its folders are mounted, the share when it is on. It
+// Plan materializes the release and compiles the segment's plan from it and
+// the roster's grants: the servers the person has on are its declared
+// servers, and its folders are mounted, the share when it is on. It
 // touches no container engine; a package server is resolved from the agent's
 // store, or from the registries when the store does not hold its pin.
 func (s Segment) Plan(ctx context.Context, logw io.Writer) (*SegmentPlan, error) {
@@ -1234,6 +1259,7 @@ func (s Segment) Plan(ctx context.Context, logw io.Writer) (*SegmentPlan, error)
 	if err := s.checkManifest(meta.Ref, m); err != nil {
 		return nil, err
 	}
+	s.noteRunServers(m, logw)
 	m = s.withDesktop(s.withServers(m))
 	adapterName := cmp.Or(s.Adapter, ImageAdapter(adapter.DefaultFor(s.Policy)))
 	ad, err := adapter.Get(adapterName)

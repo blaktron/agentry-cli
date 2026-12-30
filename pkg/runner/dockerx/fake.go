@@ -504,10 +504,21 @@ func (f *Fake) PSLabels(_ context.Context, label string, keys []string) ([]Label
 	return out, nil
 }
 
-// Logs implements Client.
-func (f *Fake) Logs(_ context.Context, name string, _ int) (string, error) {
+// Logs implements Client: the last tail lines of LogsByName, all of them
+// for LogsAll, and none for a context that is over.
+func (f *Fake) Logs(ctx context.Context, name string, tail int) (string, error) {
 	f.record("Logs", name, RunSpec{})
-	return f.LogsByName[name], nil
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	lines := strings.SplitAfter(f.LogsByName[name], "\n")
+	if n := len(lines) - 1; lines[n] == "" {
+		lines = lines[:n]
+	}
+	if tail > 0 && len(lines) > tail {
+		lines = lines[len(lines)-tail:]
+	}
+	return strings.Join(lines, ""), nil
 }
 
 // Port implements Client.

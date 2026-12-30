@@ -28,3 +28,18 @@ func TestATranscriptReadsTheSameForARunAndASessionButForItsLastLine(t *testing.T
 		t.Errorf("a run's transcript:\n%s", got)
 	}
 }
+
+// InTranscript names the kinds Transcript shows, so what a session keeps in
+// memory for it leaves none of them out.
+func TestInTranscriptIsWhatTheTranscriptShows(t *testing.T) {
+	env := &receipt.Envelope{}
+	none := Transcript(env, nil)
+	for _, k := range []Kind{KindUserTurn, KindAssistantText, KindAssistantTextWithdrawn, KindAssistantTurn, KindToolCall, KindUsage,
+		KindPermissionGranted, KindPermissionDenied, KindInputAdded, KindIntake, KindSteer, KindSteered, KindSessionEnd, KindError,
+		KindOther, KindOverseer, KindNotice, KindQuestion, KindTell} {
+		shown := Transcript(env, []Event{{Kind: k, Text: "words", Detail: "words", Path: "/inputs/x", Reason: EndQuit}}) != none
+		if shown != InTranscript(k) {
+			t.Errorf("%s: shown %v, InTranscript %v", k, shown, InTranscript(k))
+		}
+	}
+}

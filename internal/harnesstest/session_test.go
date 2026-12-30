@@ -140,6 +140,16 @@ func (s *session) send(cmd proto.Command) {
 	}
 }
 
+// taken returns once the harness has in hand every command sent so far.
+// Commands are taken one at a time, so once two more have been read the ones
+// before them are taken. A steer of no words is none.
+func (s *session) taken() {
+	s.t.Helper()
+	for range 2 {
+		s.send(proto.Command{Type: proto.CmdSteer, Text: " "})
+	}
+}
+
 // until reads events up to and including the next of type typ, and returns
 // it with the ones read on the way.
 func (s *session) until(typ string) (proto.Event, []proto.Event) {
@@ -498,6 +508,7 @@ func TestASteerJoinsTheConversationAtTheNextBoundary(t *testing.T) {
 	<-started
 	// While the call runs.
 	s.send(proto.Command{Type: proto.CmdSteer, Text: "Write the summary in French."})
+	s.taken()
 	close(release)
 	if ev, _ := s.until(proto.TypeSteered); ev.Count != 1 {
 		t.Fatalf("steered: %+v", ev)

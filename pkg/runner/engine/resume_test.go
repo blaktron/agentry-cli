@@ -47,11 +47,15 @@ type pagedHarness struct {
 	finalText string
 }
 
+// harnessStart is one start: at is when, and ends the time it is given.
 type harnessStart struct {
 	conversation, message string
+	at, ends              time.Time
 }
 
-func (h *pagedHarness) handler(_ context.Context, r dockerx.RunSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+func (h *pagedHarness) handler(ctx context.Context, r dockerx.RunSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	at := time.Now()
+	ends, _ := ctx.Deadline()
 	msg, _ := io.ReadAll(stdin)
 	conversation := ""
 	for i, a := range r.Argv {
@@ -65,7 +69,7 @@ func (h *pagedHarness) handler(_ context.Context, r dockerx.RunSpec, stdin io.Re
 		h.store, h.executed = map[string]int{}, map[int]int{}
 	}
 	n := len(h.starts)
-	h.starts = append(h.starts, harnessStart{conversation: conversation, message: string(msg)})
+	h.starts = append(h.starts, harnessStart{conversation: conversation, message: string(msg), at: at, ends: ends})
 	read, ok := h.store[conversation]
 	switch {
 	case string(msg) != resumeMessage:
@@ -311,21 +315,30 @@ func TestTheConversationStoreGoesWithAFailedRun(t *testing.T) {
 }
 
 // The timeout runs from the first start: resumes do not renew it, and the
-// last one that would end past it is not begun.
+// last one that would end past it is not begun. The harness's own time is
+// held to it; what the run takes before and after its harness is not.
 func TestTheTimeoutRunsFromTheFirstStartAcrossResumes(t *testing.T) {
 	h := &pagedHarness{pages: 100, failure: "Error: model failed: 502 Bad Gateway", failAfter: []int{1, 1, 1, 1, 1, 1}}
 	p, f := pagedFixture(t, h)
 	resumeWaits = []time.Duration{400 * time.Millisecond, 400 * time.Millisecond, 400 * time.Millisecond, 400 * time.Millisecond, 400 * time.Millisecond}
+	const timeout = 2 * time.Second
 	p.Budgets.TimeoutSeconds = 2
-	start := time.Now()
+	begun := time.Now()
 	if _, err := Run(context.Background(), f, p); err == nil {
 		t.Fatal("the run succeeded")
 	}
-	if took := time.Since(start); took > 2500*time.Millisecond {
-		t.Fatalf("the run took %s, past its 2s timeout", took)
-	}
-	if starts, _ := h.snapshot(); len(starts) >= 1+len(resumeWaits) || len(starts) < 2 {
+	starts, _ := h.snapshot()
+	if len(starts) >= 1+len(resumeWaits) || len(starts) < 2 {
 		t.Fatalf("the harness started %d times, want fewer than %d and more than one", len(starts), 1+len(resumeWaits))
+	}
+	first := starts[0]
+	if first.ends.Before(begun.Add(timeout)) || first.ends.After(first.at.Add(timeout)) {
+		t.Errorf("the first start, at %s, is given until %s", first.at, first.ends)
+	}
+	for i, s := range starts[1:] {
+		if !s.ends.Equal(first.ends) || !s.at.Before(s.ends) {
+			t.Errorf("start %d, at %s, is given until %s, want the first start's %s", i+2, s.at, s.ends, first.ends)
+		}
 	}
 }
 

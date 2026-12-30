@@ -791,6 +791,18 @@ func (c *CLI) RunDetached(ctx context.Context, r RunSpec) error {
 	return nil
 }
 
+// engineFailure says an exit code of the client is its own and not the
+// container's: 125 when the engine failed, 126 and 127 when the command
+// could not be started. It is reported as an error, so a caller tells an
+// environment that failed from a program that did. A code past 128 is the
+// container's: a signal ended its program.
+func engineFailure(code int) bool { return code >= 125 && code <= 127 }
+
+// ExitKilled is the exit code of a container whose program was killed
+// (SIGKILL): by the kernel when it passed the container's memory limit,
+// unless someone stopped it.
+const ExitKilled = 137
+
 // RunForeground implements Client.
 func (c *CLI) RunForeground(ctx context.Context, r RunSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	named, err := c.podmanPrepare(ctx, r)
@@ -807,10 +819,7 @@ func (c *CLI) RunForeground(ctx context.Context, r RunSpec, stdin io.Reader, std
 	var exitErr *exec.ExitError
 	if asExitError(err, &exitErr) {
 		code := exitErr.ExitCode()
-		// 125/126/127 are docker-client failures, not the container's
-		// own exit; report them as errors so the engine classifies them
-		// as environment (13), not agent (14).
-		if code >= 125 && ctx.Err() == nil {
+		if engineFailure(code) && ctx.Err() == nil {
 			return code, fmt.Errorf("%s run %s failed (exit %d)", c.name(), r.Name, code)
 		}
 		return code, nil
