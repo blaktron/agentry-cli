@@ -10,6 +10,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -282,6 +283,34 @@ func TestARefusedRenewalIsSaidAndAskedAgain(t *testing.T) {
 	expired := ConnectionToken{AccessToken: renewedAccessToken, ExpiresAt: time.Now().Add(-time.Minute)}
 	if h, _, _, before := renewal(false, expired); h.due.Before(before.Add(renewRetry)) {
 		t.Errorf("a token already expired is asked for again at %s, sooner than %s after the last", h.due.Sub(before), renewRetry)
+	}
+}
+
+// A renewal the end of the run overtakes is the last: its token stays due,
+// and the renewer still asks for no other, for that connection or for the
+// next one due. Each round would ask again half the time if the stop only
+// raced the timer.
+func TestTheRunsEndStopsTheRenewerWhateverIsDue(t *testing.T) {
+	due := time.Now().Add(-time.Second)
+	for range 50 {
+		asked := make(chan struct{}, 100)
+		held := func() *heldToken {
+			return &heldToken{
+				what: "the test connection", due: due,
+				ask: func(ctx context.Context) (ConnectionToken, error) {
+					asked <- struct{}{}
+					<-ctx.Done()
+					return ConnectionToken{AccessToken: renewedAccessToken, ExpiresAt: time.Now().Add(time.Hour)}, nil
+				},
+				write: func(context.Context, ConnectionToken) error { return nil },
+			}
+		}
+		stop := renewConnections(context.Background(), Params{Stderr: io.Discard}, &runDirs{conns: []*heldToken{held(), held()}})
+		<-asked
+		stop()
+		if n := len(asked); n != 0 {
+			t.Fatalf("%d more renewals were asked for once the run had ended", n)
+		}
 	}
 }
 

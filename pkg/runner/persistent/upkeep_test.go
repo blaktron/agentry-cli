@@ -1118,6 +1118,20 @@ func turnsSinceBecomes(t *testing.T, sv *Supervisor, want int) {
 	t.Fatalf("turns since the last compaction = %d, want %d", got, want)
 }
 
+// answerTaken waits until the supervisor has taken the answer to the last
+// turn, which reaches it after the turn has returned: the conversation's
+// cache is warm from then on.
+func answerTaken(t *testing.T, sv *Supervisor) {
+	t.Helper()
+	if !waitUntil(func() bool {
+		sv.mu.Lock()
+		defer sv.mu.Unlock()
+		return time.Since(sv.upkeep.LastResponse) < time.Hour
+	}) {
+		t.Fatal("the turn's answer was never taken")
+	}
+}
+
 // goneCold puts the conversation back past the prompt cache's life and over
 // the floor, leaving the turn count as it is.
 func goneCold(sv *Supervisor) {
@@ -1173,17 +1187,7 @@ func TestAColdPauseRightAfterACompactionWaitsForATurn(t *testing.T) {
 	turnsSinceBecomes(t, sv, 0)
 	// The upkeep turn's answer is taken before the cache is made cold, so
 	// only the turn count can hold the compaction back.
-	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		sv.mu.Lock()
-		answered := !sv.upkeep.LastResponse.IsZero()
-		sv.mu.Unlock()
-		if answered {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the upkeep turn's answer was never taken")
-		}
-	}
+	answerTaken(t, sv)
 	goneCold(sv)
 	if err := sv.Send(context.Background(), "back after lunch"); err != nil {
 		t.Fatal(err)
@@ -1192,6 +1196,9 @@ func TestAColdPauseRightAfterACompactionWaitsForATurn(t *testing.T) {
 		t.Fatalf("upkeep turns = %d, want the requested one alone", n)
 	}
 	turnsSinceBecomes(t, sv, 1)
+	// So is the person's turn's: the turn is counted before it is answered,
+	// and an answer taken after goneCold would make the cache warm again.
+	answerTaken(t, sv)
 	goneCold(sv)
 	if err := sv.Send(context.Background(), "back after dinner"); err != nil {
 		t.Fatal(err)

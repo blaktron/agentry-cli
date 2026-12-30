@@ -341,8 +341,14 @@ func TestHelperRunAsksPerNewVersion(t *testing.T) {
 	for len(host.ran()) < 3 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := host.ran(); len(got) != 3 || got[2].Exact != "acme/tool@1.1.0" {
-		t.Errorf("runs: %+v", got)
+	// Each run starts on its own, so they reach the host in any order.
+	var versions []string
+	for _, r := range host.ran() {
+		versions = append(versions, r.Exact)
+	}
+	slices.Sort(versions)
+	if !slices.Equal(versions, []string{"acme/tool@1.0.0", "acme/tool@1.0.0", "acme/tool@1.1.0"}) {
+		t.Errorf("runs: %v", versions)
 	}
 }
 

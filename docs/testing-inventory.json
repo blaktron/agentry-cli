@@ -283,7 +283,8 @@
             "TestInitFromSkillWithAnswers",
             "TestAskCapabilitiesUsesHintsAsDefaults",
             "TestInitFromServerJSON",
-            "TestInitFromGuards"
+            "TestInitFromGuards",
+            "TestInitTakesANameOfTheManifestsLength"
           ],
           "fuzz": [],
           "benchmarks": [],
@@ -8294,6 +8295,7 @@
           "tests": [
             "TestAPackageServerReadsItsTokenFolderAndARenewalRewritesIt",
             "TestARefusedRenewalIsSaidAndAskedAgain",
+            "TestTheRunsEndStopsTheRenewerWhateverIsDue",
             "TestAnAccessTokenOutsideItsShapeIsNotHandedOver",
             "TestAPackageServerWithNoConnectionRefusesTheRunByName",
             "TestRenewAt",
@@ -10602,6 +10604,7 @@
             "TestTaskToolsRefuseWhatTheyDoNotTake",
             "TestAHeartbeatNotAgreedToFiresNothing",
             "TestATaskStillRunningSkipsItsNextTime",
+            "TestATaskRefusedWhenItIsDueIsRecorded",
             "TestOneHeartbeatPerAgent",
             "TestAFailedTaskTurnIsRecordedAsFailed",
             "TestATaskTellsThePersonApartFromItsWork"
@@ -11142,6 +11145,7 @@
           "tests": [
             "TestCheckSecretNameAndValue",
             "TestAStoredSecretIsAnEntryWhoseValueStaysInTheKeychain",
+            "TestAStoredSecretIsInASegmentsSecretsFileAlone",
             "TestASecretIsRefusedWhereItCannotBeKept",
             "TestRosterReachesEveryGateWithAStoredSecret",
             "TestASecretWithNoValueRefusesTheSegment",
@@ -14356,6 +14360,7 @@
           "path": "runnerimage/sockfilter/reach_test.go",
           "tests": [
             "TestNothingReadsOrRunsInAContainerThatHoldsARoot",
+            "TestACreateThatJoinsANetworkIsGivenNoOfflineRoot",
             "TestACreateRunsNoHealthcheckCommand",
             "TestAHolderBindsExactlyItsEntrysFolders"
           ],

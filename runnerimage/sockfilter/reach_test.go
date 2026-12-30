@@ -1,6 +1,7 @@
 package sockfilter
 
 import (
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -93,6 +94,54 @@ func TestNothingReadsOrRunsInAContainerThatHoldsARoot(t *testing.T) {
 	} {
 		if code, got := g.do(t, c.method, "/containers/runa-holds-conn"+c.op, nil); code == http.StatusForbidden {
 			t.Errorf("%s %s on a holder: %s", c.method, c.op, got)
+		}
+	}
+}
+
+// TestACreateThatJoinsANetworkIsGivenNoOfflineRoot: whether a container is
+// offline is read from the create itself, its network mode and its endpoints
+// alike, so one that joins a network either way binds no offline root,
+// neither as a bind nor as a mount; one that joins none does.
+func TestACreateThatJoinsANetworkIsGivenNoOfflineRoot(t *testing.T) {
+	g := newReachRig(t)
+	on := func(name string) map[string]any {
+		return map[string]any{"EndpointsConfig": map[string]any{name: map[string]any{}}}
+	}
+	for _, tc := range []struct {
+		name string
+		// mode is the host config's network mode; nil names none.
+		mode      any
+		endpoints map[string]any
+		offline   bool
+	}{
+		{"no network", "none", nil, true},
+		{"no network named", nil, nil, true},
+		{"no endpoints", "none", map[string]any{"EndpointsConfig": map[string]any{}}, true},
+		{"the run's network", "runa-net", nil, false},
+		{"a relay network", intNet, nil, false},
+		{"an endpoint and no mode", nil, on("runa-net"), false},
+		{"an endpoint beside the mode none", "none", on("runa-net"), false},
+	} {
+		for how, storage := range map[string]map[string]any{
+			"bind":  {"Binds": []string{g.mirror + ":/agent/share:ro"}},
+			"mount": {"Mounts": []any{map[string]any{"Type": "bind", "Source": g.mirror, "Target": "/agent/share", "ReadOnly": true}}},
+		} {
+			hc := maps.Clone(storage)
+			if tc.mode != nil {
+				hc["NetworkMode"] = tc.mode
+			}
+			create := map[string]any{"Image": "python:3.13-slim", "Cmd": []string{"/x"}, "HostConfig": hc}
+			if tc.endpoints != nil {
+				create["NetworkingConfig"] = tc.endpoints
+			}
+			name := tc.name + ", by a " + how
+			if !tc.offline {
+				g.refused(t, name, "POST", "/containers/create", create, "given only to a container that joins no network")
+				continue
+			}
+			if code, got := g.do(t, "POST", "/containers/create", create); code != http.StatusCreated {
+				t.Errorf("%s: %d %s", name, code, got)
+			}
 		}
 	}
 }

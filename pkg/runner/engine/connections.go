@@ -299,6 +299,12 @@ func renewConnections(ctx context.Context, p Params, rd *runDirs) (stop func()) 
 			case <-timer.C:
 			}
 			for _, h := range held {
+				// A renewal the stop overtook leaves its token due, so
+				// the timer is ready beside ctx: the stop is what counts,
+				// and no vendor is asked for a token nobody will use.
+				if ctx.Err() != nil {
+					return
+				}
 				if !time.Now().Before(h.due) {
 					renewOne(ctx, p, rd, h)
 				}

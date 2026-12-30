@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -510,6 +512,79 @@ func TestATaskStillRunningSkipsItsNextTime(t *testing.T) {
 	}
 	c.set(time.Date(2026, 10, 21, 14, 45, 0, 0, time.UTC))
 	eventually(t, "the next time fires", func() bool { return len(seg.sentTurns()) == 2 })
+}
+
+// TestATaskRefusedWhenItIsDueIsRecorded: a task that came due while a turn
+// was in flight, and may not run by the time that turn ends, sends no turn
+// and is named in the segment's receipts as skipped, with the reason.
+func TestATaskRefusedWhenItIsDueIsRecorded(t *testing.T) {
+	due := time.Date(2026, 10, 21, 14, 15, 0, 0, time.UTC)
+	change := func(op string) func(*testing.T, string, *Supervisor) {
+		return func(t *testing.T, home string, _ *Supervisor) {
+			if _, running, err := ChangeTaskOf(context.Background(), home, assistantAgent(t), ClientCLI, TaskOp{ID: "t1", Op: op}); err != nil || !running {
+				t.Fatalf("%s: %v (running %v)", op, err, running)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name, reason string
+		// refuse makes the task one that may not run, once it is due.
+		refuse func(t *testing.T, home string, sv *Supervisor)
+	}{
+		{"paused", "it was paused", change(TaskOpPause)},
+		{"removed", "it was removed", change(TaskOpRemove)},
+		{"over the daily cap", fmt.Sprintf("the tasks fired %d times in the last day, the most they may", MaxTaskFiresPerDay), func(t *testing.T, _ string, sv *Supervisor) {
+			if err := sv.updateTasks(func(ts *Tasks) error {
+				ts.Fires = slices.Repeat([]time.Time{due.Add(-time.Hour)}, MaxTaskFiresPerDay)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"the heartbeat off", "the heartbeat was switched off", func(t *testing.T, _ string, sv *Supervisor) {
+			if _, err := sv.Change(Change{Switch: &Switch{ID: EntryHeartbeat, On: false}}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := shortHome(t)
+			enableHeartbeat(t, home, true)
+			c := &clock{t: due.Add(-12 * time.Minute)}
+			hold := make(chan struct{})
+			st := &starter{hold: hold}
+			sv := startTicking(t, home, st, c)
+			if a := callTask(t, sv, applink.TaskAdd, `{"name":"Check","cron":"15 14 * * *","instruction":"Check in."}`); a.IsError {
+				t.Fatal(a.Text)
+			}
+			seg := st.lastSegment()
+			sent := make(chan error, 1)
+			go func() { sent <- sv.Send(context.Background(), "a long question") }()
+			eventually(t, "the person's turn in flight", func() bool { return len(seg.sentTurns()) == 1 })
+			c.set(due)
+			eventually(t, "the task found due", func() bool {
+				ts, err := LoadTasks(home, "assistant")
+				return err == nil && ts.Checked.Equal(due)
+			})
+			tc.refuse(t, home, sv)
+			if n := len(beats(t, sv)); n != 0 {
+				t.Fatalf("%d heartbeat lines while the turn before still ran", n)
+			}
+			close(hold)
+			if err := <-sent; err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the refusal recorded", func() bool { return len(beats(t, sv)) > 0 })
+			got := beats(t, sv)
+			if b := got[0]; len(got) != 1 || b["outcome"] != beatSkipped || b["reason"] != tc.reason || b["task"] != "t1" || b["name"] != "Check" ||
+				b["due"] != due.Format(time.RFC3339) || b["run"] != sv.Status().Run {
+				t.Errorf("the heartbeat's receipt = %v, want one skipped line for %q", got, tc.reason)
+			}
+			if turns := seg.sentTurns(); len(turns) != 1 {
+				t.Errorf("a refused task sent a turn: %q", turns)
+			}
+		})
+	}
 }
 
 // TestOneHeartbeatPerAgent: a second supervisor of the agent is refused, so

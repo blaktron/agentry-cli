@@ -137,7 +137,7 @@ func runInitFrom(cmd *cobra.Command, dir, name, namespace string, ff fromFlags) 
 		imp.Name = name
 	}
 	if !manifest.ValidName(imp.Name) {
-		return fmt.Errorf("agent name %q (from the source) is invalid (lowercase [a-z0-9-], 1-64 chars); pass --name", imp.Name)
+		return fmt.Errorf("agent name %q (from the source) is invalid (lowercase [a-z0-9-], 1-%d chars); pass --name", imp.Name, manifest.MaxNameLength)
 	}
 	if namespace == "" {
 		namespace = defaultNamespace()
